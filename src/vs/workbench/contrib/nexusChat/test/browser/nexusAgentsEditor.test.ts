@@ -10,6 +10,7 @@ import { URI } from '../../../../../base/common/uri.js';
 import { mock } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IAIService } from '../../../../../platform/ai/common/ai.js';
+import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { TestDialogService } from '../../../../../platform/dialogs/test/common/testDialogService.js';
 import { IFileService } from '../../../../../platform/files/common/files.js';
@@ -19,6 +20,7 @@ import { IEditorService } from '../../../../services/editor/common/editorService
 import { IWorkbenchLayoutService, Parts } from '../../../../services/layout/browser/layoutService.js';
 import { TestEditorGroupView, workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 import { createFileStat } from '../../../../test/common/workbenchTestServices.js';
+import { nexusAccountStatusEntries } from '../../browser/nexusAccountStatus.contribution.js';
 import { INexusAgentsDocumentService, NexusAgentsDocumentService } from '../../browser/nexusAgentsDocumentService.js';
 import { NexusAgentsEditorInput, NexusAgentsEditorPane, NexusAgentsEditorSerializer, nexusAgentsFolder, nexusAgentsResource, showNexusAgentsChat } from '../../browser/nexusAgentsEditor.js';
 import { TestAIService } from '../common/testAIService.js';
@@ -59,6 +61,16 @@ suite('NexusAgentsEditor', () => {
 			({ uri, trusted: trustedFolders.some(folder => folder.toString() === uri.toString()) }));
 		const documents = store.add(instantiationService.createInstance(NexusAgentsDocumentService));
 		instantiationService.stub(INexusAgentsDocumentService, documents);
+		const commands: string[] = [];
+		instantiationService.stub(ICommandService, {
+			_serviceBrand: undefined,
+			onWillExecuteCommand: () => ({ dispose() { } }),
+			onDidExecuteCommand: () => ({ dispose() { } }),
+			executeCommand: async (id: string) => {
+				commands.push(id);
+				return undefined;
+			},
+		} satisfies ICommandService);
 
 		const pane = store.add(instantiationService.createInstance(NexusAgentsEditorPane, new TestEditorGroupView(0)));
 		const parent = document.createElement('div');
@@ -81,7 +93,7 @@ suite('NexusAgentsEditor', () => {
 			const element = parent.querySelector<HTMLElement>('.nexus-chat-trust');
 			return element?.style.display === 'none' ? undefined : { text: element?.textContent, hasTrustButton: !!element?.querySelector('.monaco-button') };
 		};
-		return { aiService, parent, open, send, banner, documents, instantiationService };
+		return { aiService, parent, open, send, banner, documents, instantiationService, commands };
 	}
 
 	test('the chat starts in Agent mode and works in the folder it was opened for', async () => {
@@ -97,6 +109,37 @@ suite('NexusAgentsEditor', () => {
 		assert.ok(documents.snapshot.conversations.some(conversation => conversation.origin === 'agents' && conversation.messages.some(message => message.text === 'clean up')));
 		assert.strictEqual(parent.querySelector('.nexus-agents-customize')?.textContent, 'Customize is not available yet.');
 		assert.strictEqual(parent.querySelector('.nexus-agents-project'), null, 'Projects appear after sign-in');
+		assert.ok(parent.querySelector('.nexus-agents-account .nexus-agents-sign-in'), 'Sign In stays in the account footer');
+		assert.ok(parent.querySelector('.nexus-agents-account .nexus-agents-settings'), 'Settings stays in the account footer');
+		assert.strictEqual(parent.querySelector('.nexus-agents-list-body .nexus-agents-sign-in'), null);
+	});
+
+	test('the account footer signs in and opens Settings', async () => {
+		const { parent, documents, commands } = await createPane([project]);
+
+		parent.querySelector<HTMLButtonElement>('.nexus-agents-account .nexus-agents-settings')!.click();
+		assert.deepStrictEqual(commands, ['workbench.action.openSettings']);
+
+		parent.querySelector<HTMLButtonElement>('.nexus-agents-account .nexus-agents-sign-in')!.click();
+		assert.strictEqual(documents.snapshot.signedIn, true);
+		assert.ok(parent.querySelector('.nexus-agents-account .nexus-agents-signed-in'));
+		assert.strictEqual(parent.querySelector('.nexus-agents-account .nexus-agents-sign-in'), null);
+		assert.ok(parent.querySelector('.nexus-agents-account .nexus-agents-settings'));
+	});
+
+	test('the IDE status bar shows Sign In and Settings, and the Agents window does not repeat them', () => {
+		const ide = nexusAccountStatusEntries(false, false);
+		assert.strictEqual(ide.account?.text, '$(account) Sign In');
+		assert.strictEqual(ide.account?.command, 'nexusChat.signIn');
+		assert.strictEqual(ide.settings?.command, 'workbench.action.openSettings');
+		assert.strictEqual(ide.settings?.text, '$(settings-gear)');
+
+		const signedIn = nexusAccountStatusEntries(true, false);
+		assert.strictEqual(signedIn.account?.text, '$(account) Signed in');
+		assert.strictEqual(signedIn.account?.command, undefined);
+		assert.ok(signedIn.settings);
+
+		assert.deepStrictEqual(nexusAccountStatusEntries(false, true), {});
 	});
 
 	test('the chat sends nothing for a folder that is not trusted, and cannot trust it itself', async () => {

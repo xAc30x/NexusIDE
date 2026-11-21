@@ -325,9 +325,59 @@
 .nexus-agents-list {
 	width: 240px;
 	flex: none;
-	overflow: auto;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	height: 100%;
 	box-sizing: border-box;
+}
+
+.nexus-agents-list-body {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
 	padding: 8px;
+}
+
+.nexus-agents-account {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 6px 8px;
+	border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border));
+}
+
+.nexus-agents-account button,
+.nexus-agents-signed-in {
+	color: var(--vscode-foreground);
+	background: transparent;
+	border: none;
+	border-radius: 4px;
+	font: inherit;
+}
+
+.nexus-agents-account button {
+	cursor: pointer;
+}
+
+.nexus-agents-account button:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.nexus-agents-sign-in,
+.nexus-agents-signed-in {
+	flex: 1;
+	min-width: 0;
+	padding: 4px 6px;
+	text-align: start;
+}
+
+.nexus-agents-settings {
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	flex: none;
 }
 
 .nexus-agents-main {

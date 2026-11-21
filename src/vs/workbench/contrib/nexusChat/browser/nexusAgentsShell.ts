@@ -4,10 +4,13 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { $, append, clearNode } from '../../../../base/browser/dom.js';
+import { Codicon } from '../../../../base/common/codicons.js';
 import { Disposable, IDisposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import Severity from '../../../../base/common/severity.js';
+import { ThemeIcon } from '../../../../base/common/themables.js';
 import { URI } from '../../../../base/common/uri.js';
 import { localize } from '../../../../nls.js';
+import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { IDialogService, IFileDialogService } from '../../../../platform/dialogs/common/dialogs.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
@@ -27,6 +30,8 @@ export class NexusAgentsShell extends Disposable {
 
 	private readonly root: HTMLElement;
 	private readonly list: HTMLElement;
+	private readonly listBody: HTMLElement;
+	private readonly accountBar: HTMLElement;
 	private readonly toolbar: HTMLElement;
 	private readonly status: HTMLElement;
 	private readonly chat: HTMLElement;
@@ -46,10 +51,13 @@ export class NexusAgentsShell extends Disposable {
 		@IFileService private readonly fileService: IFileService,
 		@IEditorService private readonly editorService: IEditorService,
 		@IWorkspaceTrustManagementService private readonly workspaceTrustManagementService: IWorkspaceTrustManagementService,
+		@ICommandService private readonly commandService: ICommandService,
 	) {
 		super();
 		this.root = append(container, $('.nexus-agents'));
 		this.list = append(this.root, $('.nexus-agents-list'));
+		this.listBody = append(this.list, $('.nexus-agents-list-body'));
+		this.accountBar = append(this.list, $('.nexus-agents-account'));
 		const main = append(this.root, $('.nexus-agents-main'));
 		this.toolbar = append(main, $('.nexus-agents-toolbar'));
 		this.status = append(main, $('.nexus-agents-status'));
@@ -113,13 +121,14 @@ export class NexusAgentsShell extends Disposable {
 			return;
 		}
 		this.listSignature = signature;
-		clearNode(this.list);
+		clearNode(this.listBody);
 		this.renderAccount();
 		this.renderConversations();
 		this.renderProjects();
 		this.renderAutomations();
-		const customize = append(this.list, $('.nexus-agents-customize'));
+		const customize = append(this.listBody, $('.nexus-agents-customize'));
 		customize.textContent = localize('nexusAgents.customizeLater', "Customize is not available yet.");
+		this.renderAccountBar();
 	}
 
 	private listKey(): string {
@@ -139,16 +148,15 @@ export class NexusAgentsShell extends Disposable {
 	private renderAccount(): void {
 		const document = this.documents.snapshot;
 		if (!document.signedIn) {
-			this.button(this.list, 'nexus-agents-sign-in', localize('nexusAgents.signIn', "Sign In"), () => this.report(this.documents.signIn()));
 			return;
 		}
 		if (!document.githubConnected) {
-			this.button(this.list, 'nexus-agents-github', localize('nexusAgents.github', "Connect GitHub"), () => this.report(this.documents.connectGitHub()));
+			this.button(this.listBody, 'nexus-agents-github', localize('nexusAgents.github', "Connect GitHub"), () => this.report(this.documents.connectGitHub()));
 		}
 		if (!document.slackConnected) {
-			this.button(this.list, 'nexus-agents-slack', localize('nexusAgents.slack', "Connect Slack"), () => this.report(this.documents.connectSlack()));
+			this.button(this.listBody, 'nexus-agents-slack', localize('nexusAgents.slack', "Connect Slack"), () => this.report(this.documents.connectSlack()));
 		}
-		const pulls = append(this.list, $('label.nexus-agents-pulls'));
+		const pulls = append(this.listBody, $('label.nexus-agents-pulls'));
 		const checkbox = append(pulls, $('input')) as HTMLInputElement;
 		checkbox.type = 'checkbox';
 		checkbox.checked = document.alwaysCreatePullRequests;
@@ -156,14 +164,32 @@ export class NexusAgentsShell extends Disposable {
 		pulls.append(localize('nexusAgents.alwaysPr', "Always create pull requests"));
 	}
 
+	/** Sign In and Settings stay pinned under the list, in both signed-in states. */
+	private renderAccountBar(): void {
+		clearNode(this.accountBar);
+		if (this.documents.snapshot.signedIn) {
+			const signedIn = append(this.accountBar, $('.nexus-agents-signed-in'));
+			signedIn.textContent = localize('nexusAgents.signedIn', "Signed in");
+		} else {
+			this.button(this.accountBar, 'nexus-agents-sign-in', localize('nexusAgents.signIn', "Sign In"), () => this.report(this.documents.signIn()));
+		}
+		const settings = this.button(this.accountBar, 'nexus-agents-settings', '', () => {
+			void this.commandService.executeCommand('workbench.action.openSettings');
+		});
+		settings.classList.add(...ThemeIcon.asClassNameArray(Codicon.settingsGear));
+		const settingsLabel = localize('nexusAgents.settings', "Settings");
+		settings.setAttribute('aria-label', settingsLabel);
+		settings.title = settingsLabel;
+	}
+
 	private renderConversations(): void {
-		append(this.list, $('.nexus-agents-heading')).textContent = localize('nexusAgents.folders', "Folders");
-		this.button(this.list, 'nexus-agents-new-conversation', localize('nexusAgents.newConversation', "New Conversation"), () => void this.newConversation());
+		append(this.listBody, $('.nexus-agents-heading')).textContent = localize('nexusAgents.folders', "Folders");
+		this.button(this.listBody, 'nexus-agents-new-conversation', localize('nexusAgents.newConversation', "New Conversation"), () => void this.newConversation());
 		for (const row of folderRows(this.documents.snapshot)) {
-			const folder = append(this.list, $('.nexus-agents-folder'));
+			const folder = append(this.listBody, $('.nexus-agents-folder'));
 			folder.textContent = row.folder;
 			for (const conversation of row.conversations) {
-				this.button(this.list, 'nexus-agents-conversation', `${conversation.title} (${conversation.runtime})`, () => {
+				this.button(this.listBody, 'nexus-agents-conversation', `${conversation.title} (${conversation.runtime})`, () => {
 					this.documents.select({ kind: 'conversation', id: conversation.id });
 				});
 			}
@@ -174,8 +200,8 @@ export class NexusAgentsShell extends Disposable {
 		if (!this.documents.snapshot.signedIn) {
 			return;
 		}
-		append(this.list, $('.nexus-agents-heading')).textContent = localize('nexusAgents.projects', "Projects");
-		const form = append(this.list, $('form.nexus-agents-new-project'));
+		append(this.listBody, $('.nexus-agents-heading')).textContent = localize('nexusAgents.projects', "Projects");
+		const form = append(this.listBody, $('form.nexus-agents-new-project'));
 		const name = this.field(form, localize('nexusAgents.projectName', "Project name"));
 		const repository = this.field(form, localize('nexusAgents.repository', "owner/repo"));
 		const model = this.field(form, localize('nexusAgents.model', "Model"));
@@ -187,9 +213,9 @@ export class NexusAgentsShell extends Disposable {
 			this.report(this.documents.createProject(name.value, repository.value, model.value));
 		});
 		for (const project of visibleProjects(this.documents.snapshot)) {
-			this.button(this.list, 'nexus-agents-project', project.name, () => this.documents.select({ kind: 'project', id: project.id }));
+			this.button(this.listBody, 'nexus-agents-project', project.name, () => this.documents.select({ kind: 'project', id: project.id }));
 			for (const agent of project.agents) {
-				this.button(this.list, 'nexus-agents-agent', `${agent.branch} (${agent.status})`, () => this.documents.select({ kind: 'agent', projectId: project.id, agentId: agent.id }));
+				this.button(this.listBody, 'nexus-agents-agent', `${agent.branch} (${agent.status})`, () => this.documents.select({ kind: 'agent', projectId: project.id, agentId: agent.id }));
 			}
 		}
 	}
@@ -198,8 +224,8 @@ export class NexusAgentsShell extends Disposable {
 		if (!this.documents.snapshot.signedIn) {
 			return;
 		}
-		append(this.list, $('.nexus-agents-heading')).textContent = localize('nexusAgents.automations', "Automations");
-		const form = append(this.list, $('form.nexus-agents-new-automation'));
+		append(this.listBody, $('.nexus-agents-heading')).textContent = localize('nexusAgents.automations', "Automations");
+		const form = append(this.listBody, $('form.nexus-agents-new-automation'));
 		const name = this.field(form, localize('nexusAgents.automationName', "Automation name"));
 		const model = this.field(form, localize('nexusAgents.model', "Model"));
 		const prompt = this.field(form, localize('nexusAgents.prompt', "Prompt"));
@@ -231,7 +257,7 @@ export class NexusAgentsShell extends Disposable {
 			this.report(this.documents.createAutomation({ name: name.value, prompt: prompt.value, model: model.value, triggers, repositories: repos, mcp }));
 		});
 		for (const automation of visibleAutomations(this.documents.snapshot)) {
-			this.button(this.list, 'nexus-agents-automation', automation.name, () => this.documents.select({ kind: 'automation', id: automation.id }));
+			this.button(this.listBody, 'nexus-agents-automation', automation.name, () => this.documents.select({ kind: 'automation', id: automation.id }));
 		}
 	}
 
