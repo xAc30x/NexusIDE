@@ -328,13 +328,13 @@ function isStoredAssistantResponsePart(part: unknown): part is StoredAssistantRe
 
 // ---- Promise wrappers around callback-based @vscode/sqlite3 API -----------
 
-function dbExec(db: Database, sql: string): Promise<void> {
+export function dbExec(db: Database, sql: string): Promise<void> {
 	return new Promise((resolve, reject) => {
 		db.exec(sql, err => err ? reject(err) : resolve());
 	});
 }
 
-function dbRun(db: Database, sql: string, params: unknown[]): Promise<{ changes: number; lastID: number }> {
+export function dbRun(db: Database, sql: string, params: unknown[]): Promise<{ changes: number; lastID: number }> {
 	return new Promise((resolve, reject) => {
 		db.run(sql, params, function (this: RunResult, err: Error | null) {
 			if (err) {
@@ -356,7 +356,7 @@ function dbGet(db: Database, sql: string, params: unknown[]): Promise<Record<str
 	});
 }
 
-function dbAll(db: Database, sql: string, params: unknown[]): Promise<Record<string, unknown>[]> {
+export function dbAll(db: Database, sql: string, params: unknown[]): Promise<Record<string, unknown>[]> {
 	return new Promise((resolve, reject) => {
 		db.all(sql, params, (err: Error | null, rows: Record<string, unknown>[]) => {
 			if (err) {
@@ -367,13 +367,13 @@ function dbAll(db: Database, sql: string, params: unknown[]): Promise<Record<str
 	});
 }
 
-function dbClose(db: Database): Promise<void> {
+export function dbClose(db: Database): Promise<void> {
 	return new Promise((resolve, reject) => {
 		db.close(err => err ? reject(err) : resolve());
 	});
 }
 
-function dbOpen(path: string): Promise<Database> {
+export function dbOpen(path: string): Promise<Database> {
 	return new Promise((resolve, reject) => {
 		import('@vscode/sqlite3').then(sqlite3 => {
 			const db = new sqlite3.default.Database(path, (err: Error | null) => {

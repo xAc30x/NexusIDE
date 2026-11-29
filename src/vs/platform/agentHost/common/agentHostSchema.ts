@@ -702,6 +702,15 @@ export const AgentHostPrewarmSessionsConfigKey = 'prewarmSessions';
 
 export const AgentHostShowExternalSessionsConfigKey = 'showExternalSessions';
 
+/**
+ * Root config keys forwarded from the renderer's `chat.agentHost.codebaseIndex.*` settings. They control the local
+ * codebase index that the Agent Host builds in a worker thread and serves through the `codebase_search` server tool.
+ */
+export const AgentHostCodebaseIndexEnabledConfigKey = 'codebaseIndexEnabled';
+export const AgentHostCodebaseIndexGlobalIgnoreConfigKey = 'codebaseIndexGlobalIgnore';
+export const AgentHostCodebaseIndexMaxFilesConfigKey = 'codebaseIndexMaxFiles';
+export const AgentHostCodebaseIndexMaxFileSizeConfigKey = 'codebaseIndexMaxFileSize';
+
 export { ChatExternalSessionsMode as AgentHostExternalSessionsMode };
 
 /** Root config key controlling automatic archival of inactive sessions with merged pull requests. */
@@ -1113,6 +1122,31 @@ export const platformRootSchema = createSchema({
 		title: localize('agentHost.config.prewarmSessions.title', "Prewarm Sessions"),
 		description: localize('agentHost.config.prewarmSessions.description', "Whether new Copilot chats start their runtime and MCP servers before the first message."),
 		default: true,
+	}),
+	[AgentHostCodebaseIndexEnabledConfigKey]: schemaProperty<boolean>({
+		type: 'boolean',
+		title: localize('agentHost.config.codebaseIndexEnabled.title', "Codebase Index"),
+		description: localize('agentHost.config.codebaseIndexEnabled.description', "Whether the Agent Host indexes trusted working folders locally and offers agents the codebase search tool."),
+		default: true,
+	}),
+	[AgentHostCodebaseIndexGlobalIgnoreConfigKey]: schemaProperty<readonly string[]>({
+		type: 'array',
+		title: localize('agentHost.config.codebaseIndexGlobalIgnore.title', "Codebase Index Global Ignore"),
+		description: localize('agentHost.config.codebaseIndexGlobalIgnore.description', "Patterns in .gitignore syntax that the codebase index skips in every folder."),
+		items: { type: 'string', title: localize('agentHost.config.codebaseIndexGlobalIgnore.item', "Ignore Pattern") },
+		default: [],
+	}),
+	[AgentHostCodebaseIndexMaxFilesConfigKey]: schemaProperty<number>({
+		type: 'number',
+		title: localize('agentHost.config.codebaseIndexMaxFiles.title', "Codebase Index File Limit"),
+		description: localize('agentHost.config.codebaseIndexMaxFiles.description', "The most files the codebase index reads from one folder. Past it, search results are partial."),
+		default: 50_000,
+	}),
+	[AgentHostCodebaseIndexMaxFileSizeConfigKey]: schemaProperty<number>({
+		type: 'number',
+		title: localize('agentHost.config.codebaseIndexMaxFileSize.title', "Codebase Index File Size Limit"),
+		description: localize('agentHost.config.codebaseIndexMaxFileSize.description', "The largest file, in bytes, that the codebase index reads. Larger files are skipped."),
+		default: 1_048_576,
 	}),
 	[AgentHostShowExternalSessionsConfigKey]: schemaProperty<ChatExternalSessionsMode>({
 		type: 'string',

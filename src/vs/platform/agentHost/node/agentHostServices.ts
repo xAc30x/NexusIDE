@@ -36,6 +36,7 @@ import { CopilotApiService, ICopilotApiService } from './shared/copilotApiServic
 import { CopilotAccountService, ICopilotAccountService } from './copilot/copilotAccountService.js';
 import { AgentHostUtilityModelService, IAgentHostUtilityModelService } from './agentHostUtilityModelService.js';
 import { AgentHostFileMonitorService, IAgentHostFileMonitorService } from './agentHostFileMonitorService.js';
+import { CodebaseIndexService, IAgentHostCodebaseIndexService } from './codebaseIndex/codebaseIndexService.js';
 import { AgentHostGitService } from './agentHostGitService.js';
 import { AgentPluginManager } from './agentPluginManager.js';
 import { AgentSdkDownloader, IAgentSdkDownloader } from './agentSdkDownloader.js';
@@ -112,6 +113,13 @@ export function registerAgentHostCoreServices(services: ServiceCollection, input
 	services.set(IAgentHostArtifactEventService, new SyncDescriptor(AgentHostArtifactEventService));
 	services.set(IAgentHostArtifactIntegrationDirectory, new SyncDescriptor(AgentHostArtifactIntegrationDirectory));
 	services.set(IAgentHostFileMonitorService, new SyncDescriptor(AgentHostFileMonitorService));
+	// The index lives next to the orchestrator database; without one (tests), it is kept in memory.
+	const codebaseIndexDirectory = inputs.rootConfigResource ? dirname(inputs.rootConfigResource).fsPath : undefined;
+	services.set(IAgentHostCodebaseIndexService, new SyncDescriptor(CodebaseIndexService, [
+		inputs.rootConfigResource ? joinPath(dirname(inputs.rootConfigResource), 'codebase-index.db').fsPath : ':memory:',
+		codebaseIndexDirectory,
+		undefined,
+	]));
 	services.set(INetworkDiagnosticsService, new SyncDescriptor(NetworkDiagnosticsService));
 	services.set(IDiffComputeService, new SyncDescriptor(NodeWorkerDiffComputeService));
 	services.set(IAgentEditAttributionService, new SyncDescriptor(AgentEditAttributionService, [undefined, undefined]));

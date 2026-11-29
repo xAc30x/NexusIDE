@@ -41,6 +41,10 @@ import {
 	AgentHostSystemProxyEnabledSettingId,
 	AgentHostWorkspaceSnapshotEnabledSettingId,
 	AgentHostMcpSkillsEnabledSettingId,
+	AgentHostCodebaseIndexEnabledSettingId,
+	AgentHostCodebaseIndexGlobalIgnoreSettingId,
+	AgentHostCodebaseIndexMaxFilesSettingId,
+	AgentHostCodebaseIndexMaxFileSizeSettingId,
 } from './agentService.js';
 import {
 	AgentHostAhpJsonlLoggingEnabledConfigKey,
@@ -60,6 +64,10 @@ import {
 	AgentHostSystemProxyEnabledConfigKey,
 	AgentHostWorkspaceSnapshotEnabledConfigKey,
 	AgentHostMcpSkillsEnabledConfigKey,
+	AgentHostCodebaseIndexEnabledConfigKey,
+	AgentHostCodebaseIndexGlobalIgnoreConfigKey,
+	AgentHostCodebaseIndexMaxFilesConfigKey,
+	AgentHostCodebaseIndexMaxFileSizeConfigKey,
 } from './agentHostSchema.js';
 import { AgentMergeConfigKey, AgentMergeSettingId, AGENT_MERGE_SETTING_TAG } from './agentMerge.js';
 import { ChatProvidersConfigKey, ChatProvidersSettingId } from './agentHostChatProviders.js';
@@ -291,6 +299,39 @@ configurationRegistry.registerConfiguration({
 			tags: ['experimental', 'advanced'],
 			experiment: { mode: 'auto' },
 			agentHost: { key: AgentHostOverlapProviderPreparationConfigKey },
+		},
+		[AgentHostCodebaseIndexEnabledSettingId]: {
+			type: 'boolean',
+			markdownDescription: nls.localize('chat.agentHost.codebaseIndex.enabled', "When enabled, the Agent Host indexes trusted working folders on this machine and offers agents a codebase search tool. The index honors `.gitignore`, `.ignore`, `.rgignore`, and a root `.nexusignore` or `.cursorignore`, and is never built for untrusted folders."),
+			default: true,
+			scope: ConfigurationScope.APPLICATION,
+			agentHost: { key: AgentHostCodebaseIndexEnabledConfigKey },
+		},
+		[AgentHostCodebaseIndexGlobalIgnoreSettingId]: {
+			type: 'array',
+			items: { type: 'string' },
+			markdownDescription: nls.localize('chat.agentHost.codebaseIndex.globalIgnore', "Patterns in `.gitignore` syntax that the Agent Host codebase index skips in every folder, for example `**/*.pem`. A root `.nexusignore` can re-include a path with `!`."),
+			default: [],
+			scope: ConfigurationScope.APPLICATION,
+			agentHost: { key: AgentHostCodebaseIndexGlobalIgnoreConfigKey },
+		},
+		[AgentHostCodebaseIndexMaxFilesSettingId]: {
+			type: 'number',
+			minimum: 1,
+			description: nls.localize('chat.agentHost.codebaseIndex.maxFiles', "The most files the Agent Host codebase index reads from one folder. Past this limit, codebase search reports that its results are partial."),
+			default: 50_000,
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['advanced'],
+			agentHost: { key: AgentHostCodebaseIndexMaxFilesConfigKey },
+		},
+		[AgentHostCodebaseIndexMaxFileSizeSettingId]: {
+			type: 'number',
+			minimum: 1,
+			description: nls.localize('chat.agentHost.codebaseIndex.maxFileSize', "The largest file, in bytes, that the Agent Host codebase index reads. Larger files are skipped."),
+			default: 1_048_576,
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['advanced'],
+			agentHost: { key: AgentHostCodebaseIndexMaxFileSizeConfigKey },
 		},
 		[AgentHostPrewarmSessionsSettingId]: {
 			type: 'boolean',
