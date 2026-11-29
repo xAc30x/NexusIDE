@@ -8,7 +8,7 @@ import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join } from '../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { cacheDirectory } from '../../node/instantGrep/instantGrepGit.js';
 import { InstantGrepHost, dispatchInstantGrep, type IInstantGrepRequest } from '../../node/instantGrep/instantGrepHost.js';
@@ -48,6 +48,31 @@ suite('Instant Grep', function () {
 		for (const gram of covering) {
 			assert.ok(produced.has(gram.text), gram.text);
 		}
+	});
+
+	test('the index returns the same matches as the direct scan for optional, grouped and escaped patterns', async () => {
+		const repo = createRepo('differential');
+		const lines = [
+			'const paymentServiceColorHandler = 1;', 'const paymentServiceColourHandler = 2;',
+			'const paymentAlphaServiceHandler = 3;', 'const paymentBravoServiceHandler = 4;', 'const serviceHandlerAlone = 5;',
+			'const PaymentServiceHandler = 6;', 'const paymentServicHandler = 7;', 'const paymentServiceeeHandler = 8;',
+			'const paymentServiceXHandler = 9;', 'const paymentService]Handler = 10;',
+		];
+		lines.forEach((line, index) => writeFileSync(join(repo, 'src', `file${index}.ts`), `${line}\n`));
+		commit(repo, 'differential');
+		const host = new InstantGrepHost({ watch: false });
+		const patterns = [
+			'paymentServiceColou?rHandler', '(paymentAlpha|paymentBravo)ServiceHandler', '\\x50aymentServiceHandler',
+			'paymentServicee*Handler', 'paymentServiceX{0,1}Handler', 'paymentService[\\]X]Handler',
+		];
+		const indexed: Record<string, string> = {};
+		const scanned: Record<string, string> = {};
+		for (const pattern of patterns) {
+			indexed[pattern] = (await dispatchInstantGrep(host, request(repo, 'grep', pattern))).text;
+			scanned[pattern] = (await dispatchInstantGrep(host, request(repo, 'grep', pattern, { enabled: false }))).text;
+		}
+		assert.deepStrictEqual(indexed, scanned);
+		host.dispose();
 	});
 
 	test('an ignored path is absent and a nexusignore negation brings it back', async () => {

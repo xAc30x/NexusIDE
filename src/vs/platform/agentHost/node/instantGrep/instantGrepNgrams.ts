@@ -123,6 +123,11 @@ export function literalGroups(pattern: string): readonly (readonly string[])[] |
 	return groups;
 }
 
+/**
+ * Literal runs every match of one `|`-free branch must contain. A run only ever loses characters to stay safe: the
+ * character before `?`, `*` or `{` may be absent, a group may be an alternation, and an alphanumeric escape such as
+ * `\x41` or `\d` is not the text it spells.
+ */
 function extractLiterals(pattern: string): string[] {
 	const literals: string[] = [];
 	let current = '';
@@ -136,29 +141,35 @@ function extractLiterals(pattern: string): string[] {
 		const char = pattern[i];
 		if (char === '\\') {
 			const next = pattern[i + 1];
-			if (next === undefined) {
+			i++;
+			if (next === undefined || /[A-Za-z0-9]/.test(next)) {
 				flush();
-				break;
-			}
-			if ('ntrdwsDWSbB'.includes(next)) {
-				flush();
+				i = skipEscapeBody(pattern, i);
 			} else {
 				current += next;
 			}
-			i++;
 			continue;
 		}
 		if (char === '[') {
 			flush();
-			const close = pattern.indexOf(']', i + 1);
-			i = close === -1 ? pattern.length : close;
+			i = skipClass(pattern, i);
 			continue;
 		}
 		if (char === '(') {
 			flush();
+			i = skipGroup(pattern, i);
 			continue;
 		}
-		if ('.)^$*+?{}|'.includes(char)) {
+		if (char === '?' || char === '*' || char === '{') {
+			current = current.slice(0, -1);
+			flush();
+			if (char === '{') {
+				const close = pattern.indexOf('}', i + 1);
+				i = close === -1 ? pattern.length : close;
+			}
+			continue;
+		}
+		if ('.)^$+}|'.includes(char)) {
 			flush();
 			continue;
 		}
@@ -166,6 +177,66 @@ function extractLiterals(pattern: string): string[] {
 	}
 	flush();
 	return literals;
+}
+
+/** Index of the last character of the escape whose letter is at `letter`, such as the `1` of `\x41` or the `}` of `\p{L}`. */
+function skipEscapeBody(pattern: string, letter: number): number {
+	const kind = pattern[letter];
+	if ((kind === 'x' || kind === 'u' || kind === 'p' || kind === 'P' || kind === 'k') && pattern[letter + 1] === '{') {
+		const close = pattern.indexOf('}', letter + 2);
+		return close === -1 ? pattern.length : close;
+	}
+	if (kind === 'k' && pattern[letter + 1] === '<') {
+		const close = pattern.indexOf('>', letter + 2);
+		return close === -1 ? pattern.length : close;
+	}
+	if (kind === 'x') {
+		return letter + 2;
+	}
+	if (kind === 'u') {
+		return letter + 4;
+	}
+	if (kind === 'c') {
+		return letter + 1;
+	}
+	return letter;
+}
+
+/** Index of the `]` that closes the class opening at `open`, honoring escapes and a leading `]` or `^]`. */
+function skipClass(pattern: string, open: number): number {
+	let i = open + 1;
+	if (pattern[i] === '^') {
+		i++;
+	}
+	if (pattern[i] === ']') {
+		i++;
+	}
+	for (; i < pattern.length; i++) {
+		if (pattern[i] === '\\') {
+			i++;
+		} else if (pattern[i] === ']') {
+			return i;
+		}
+	}
+	return pattern.length;
+}
+
+/** Index of the `)` that closes the group opening at `open`, honoring escapes and classes. */
+function skipGroup(pattern: string, open: number): number {
+	let depth = 0;
+	for (let i = open; i < pattern.length; i++) {
+		const char = pattern[i];
+		if (char === '\\') {
+			i++;
+		} else if (char === '[') {
+			i = skipClass(pattern, i);
+		} else if (char === '(') {
+			depth++;
+		} else if (char === ')' && --depth === 0) {
+			return i;
+		}
+	}
+	return pattern.length;
 }
 
 function splitTopLevel(pattern: string): string[] {
