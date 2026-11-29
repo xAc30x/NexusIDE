@@ -25,6 +25,10 @@ import { CodexCompactCompletionProvider } from './codexCompactCommand.js';
 import { IAgentHostChatContributions } from '../common/agentHostChatContributionsService.js';
 import { registerBuiltInChatContributions } from './chatContributions/builtInChatContributions.js';
 import { GitHubPullRequestArtifactIntegration } from './artifactIntegrations/githubPullRequestArtifactIntegration.js';
+import { URI } from '../../../base/common/uri.js';
+import { ActionType } from '../common/state/sessionActions.js';
+import { IAgentHostCodebaseIndexService } from './codebaseIndex/codebaseIndexService.js';
+import { getCodebaseSearchFolders } from './shared/codebaseSearchToolGroup.js';
 
 export function activateAgentHostContributions(accessor: ServicesAccessor, instantiationService: IInstantiationService): DisposableStore {
 	const store = new DisposableStore();
@@ -53,6 +57,15 @@ export function activateAgentHostContributions(accessor: ServicesAccessor, insta
 			session => stateManager.getSessionSummary(session)?.provider,
 		)));
 		store.add(registerBuiltInChatContributions(accessor.get(IAgentHostChatContributions)));
+		// Index a session's folders once a client opens it, so the first codebase search does not start from nothing.
+		const codebaseIndex = accessor.get(IAgentHostCodebaseIndexService);
+		store.add(stateManager.onDidEmitEnvelope(envelope => {
+			if (envelope.action.type === ActionType.SessionActiveClientSet && codebaseIndex.isEnabled()) {
+				for (const folder of getCodebaseSearchFolders(stateManager, URI.parse(envelope.channel), undefined)) {
+					void codebaseIndex.warm(folder);
+				}
+			}
+		}));
 		return store;
 	} catch (error) {
 		store.dispose();

@@ -47,6 +47,8 @@ import { URI } from '../../../base/common/uri.js';
 import { AgentMergeTools } from './agentMergeTools.js';
 import { AgentServerToolHost, IAgentHostServerToolService } from './shared/agentServerToolHost.js';
 import { buildServerToolGroups } from './shared/serverToolGroups.js';
+import { getCodebaseSearchFolders } from './shared/codebaseSearchToolGroup.js';
+import { IAgentHostCodebaseIndexService } from './codebaseIndex/codebaseIndexService.js';
 import { IAgentHostWorktreeIsolation } from './shared/worktreeIsolation.js';
 import type { ISessionServerToolAccessor } from './shared/sessionServerTools.js';
 import { type IAgentServiceFoundation } from './agentServiceFoundation.js';
@@ -276,6 +278,10 @@ export function createAgentServiceComposition(
 					isEnabled: () => isArtifactIntegrationsEnabled() && !!hostArtifactIntegrations.value,
 					getIntegrations: () => artifactIntegrationDirectory.integrations.get(),
 					acquireArtifact: acquireIntegratedArtifact,
+				},
+				{
+					index: accessor.get(IAgentHostCodebaseIndexService),
+					getFolders: (session, chat) => getCodebaseSearchFolders(stateManager, session, chat),
 				},
 			),
 		);

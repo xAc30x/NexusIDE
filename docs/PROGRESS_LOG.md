@@ -38,3 +38,46 @@ Merged in https://github.com/xAc30x/NexusIDE/pull/13.
 - Local tree-sitter and embedding index, as a later Agent Host utility-process worker, with ignore-file rules and trust gating.
 - Tab autocomplete, cloud agents, and Debug mode.
 - Leave the current Chat panel chrome in place: no shadow window, no new editor zone, and no new status-bar badge.
+
+## 2026-11-29 03:31 ET — Local codebase index
+
+Branch `cursor/agent-host-index-f377`, from `b1120121`. The scope was grilled first: lexical index first, ignore rules modelled on Cursor's, all providers, SQLite storage.
+
+### Accomplishments
+
+- The Agent Host builds a codebase index for each trusted working folder in a `worker_threads` worker (`node/codebaseIndex/`). Ripgrep lists the files, and tree-sitter splits them into one chunk per declared symbol plus 50-line windows over the rest. Chunks are scored with TF-IDF from `base/common/tfIdf.ts`.
+- The grammars indexed are TypeScript, TSX, JavaScript, Python, Go, Rust, Java, C and C++ (both parsed with the C++ grammar), and C#. Other files are chunked by lines only.
+- The index is stored in SQLite, in `codebase-index.db` next to the host database. Each file's row records its path, modification time, size and content hash, so a restart reads only new and changed files.
+- `codebase_search` is a host server tool. Claude, Copilot and Codex all get it through `buildServerToolGroups`. It is deferred, as AGENTS.md I9 requires.
+- Results show the file's current lines. They also report when an index is still building, when a folder is over the file limit, and when a folder was skipped because it is untrusted, not local, or the index is turned off.
+- A session's folders start indexing when a client opens the session.
+- Four settings sync to the host's root config: `chat.agentHost.codebaseIndex.enabled`, `chat.agentHost.codebaseIndex.globalIgnore`, `chat.agentHost.codebaseIndex.maxFiles` (default 50,000) and `chat.agentHost.codebaseIndex.maxFileSize` (default 1 MB).
+- Checks run:
+  - `pnpm run typecheck-client`, oxlint on the changed files, and `pnpm run valid-layers-check` passed.
+  - The Agent Host dependency test passed (2 of 2).
+  - The new suite passed (9). The affected host suites, such as `serverToolGroups`, `agentService`, `agentHostServices` and the Claude server tool suites, passed (1847, with 16 pending).
+
+### Architectural decisions
+
+- **Ignore rules:** `.gitignore`, `.ignore` and `.rgignore` apply, plus a default list modelled on Cursor's, the global list, and a root `.cursorignore` and then `.nexusignore`. All are passed to ripgrep as `--ignore-file` files in that order, so a later file can re-include with `!` what an earlier one excludes. Only root-level ignore files are read; no new ignore parser was added.
+- **Scope:** the ignore rules decide what is indexed, not what an agent can read. Blocking agent file tools on ignored paths is a separate later slice, with Cursor's documented limit that terminal and MCP tools are not covered.
+- **Trust:** an untrusted folder is never read. Revoking trust, or turning the index off, deletes the folder's stored rows. A worktree of an isolated session inherits its repository's trust.
+- **Process boundaries:** the worker owns parsing and scoring. The host thread owns listing, change detection, SQLite and trust. Nothing runs in the renderer or the extension host.
+- **Ranking:** TF-IDF scores are boosted by symbol name. A symbol named exactly after the query gets 3×; otherwise the boost grows with how much of the query the name covers and how much of the name is query words. A chunk inside a better-ranked chunk of the same file is dropped.
+
+### Fixes
+
+- Tree-sitter is imported by path from a folder the host thread resolves. A worker thread has neither the host's `FileAccess` root nor its module lookup.
+- Store reads go through the same queue as writes, so a read never misses a queued delete.
+- The SQLite helpers in `sessionDatabase.ts` are exported and reused instead of copied.
+
+### Blockers
+
+- None for this slice.
+- `chat.agentHost.codebaseIndex.globalIgnore` changes and file monitor events trigger a full resync: a ripgrep listing plus a stat of each file. That is fine at the default limit but not optimal for very large repositories.
+- The CLAUDE.md lint command is out of date on 1.147. Lint is `node build/oxlint.ts <files>`. A single node test file runs with `pnpm exec mocha test/unit/node/index.js --delay --ui=tdd --exit --run <file>`, because `pnpm run test-node -- --run` forwards the literal `--` and runs every test.
+
+### Next steps
+
+- v2 of the index: embeddings from the host's llama.cpp server, mixed with the lexical scores.
+- Debug mode (slice 2), then Tab autocomplete (slice 3), which will reuse these ignore rules, then cloud agents (slice 4).

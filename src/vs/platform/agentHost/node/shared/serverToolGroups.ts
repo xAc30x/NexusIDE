@@ -11,6 +11,7 @@ import { createArtifactIntegrationServerToolGroup, type IArtifactIntegrationTool
 import { createArtifactServerToolGroup, type IArtifactServerToolAccessor } from './artifactServerTools.js';
 import { createSessionIsolationToolGroup, type ISessionIsolationToolAccessor } from './sessionIsolationTools.js';
 import { createSessionMoveToolGroup, moveSessionToolDisplay } from './sessionMoveTools.js';
+import { createCodebaseSearchToolGroup, type ICodebaseSearchToolAccessor } from './codebaseSearchToolGroup.js';
 
 /**
  * Builds the server-tool groups contributed to every agent host session, in
@@ -28,9 +29,10 @@ import { createSessionMoveToolGroup, moveSessionToolDisplay } from './sessionMov
  * When omitted (the pure display path) the session group's `execute` is inert,
  * but its definitions and display remain available. The `move_session` group
  * runs only with both `sessionAccessor` and `areAgentOrchestrationLimitsEnabled`,
- * as the host provides them, and is otherwise left out.
+ * as the host provides them, and is otherwise left out. `codebaseSearchAccessor`
+ * backs `codebase_search` with the local codebase index.
  */
-export function buildServerToolGroups(sessionAccessor?: ISessionServerToolAccessor, agentMergeAccessor?: IAgentMergeToolAccessor, artifactAccessor?: IArtifactServerToolAccessor, areAgentOrchestrationLimitsEnabled?: () => boolean, isolationAccessor?: ISessionIsolationToolAccessor, artifactIntegrationAccessor?: IArtifactIntegrationToolAccessor): readonly IServerToolGroup[] {
+export function buildServerToolGroups(sessionAccessor?: ISessionServerToolAccessor, agentMergeAccessor?: IAgentMergeToolAccessor, artifactAccessor?: IArtifactServerToolAccessor, areAgentOrchestrationLimitsEnabled?: () => boolean, isolationAccessor?: ISessionIsolationToolAccessor, artifactIntegrationAccessor?: IArtifactIntegrationToolAccessor, codebaseSearchAccessor?: ICodebaseSearchToolAccessor): readonly IServerToolGroup[] {
 	return [
 		feedbackServerToolGroup,
 		createSessionServerToolGroup(sessionAccessor, areAgentOrchestrationLimitsEnabled),
@@ -38,6 +40,7 @@ export function buildServerToolGroups(sessionAccessor?: ISessionServerToolAccess
 		createArtifactServerToolGroup(artifactAccessor),
 		createArtifactIntegrationServerToolGroup(artifactIntegrationAccessor),
 		createSessionIsolationToolGroup(isolationAccessor),
+		createCodebaseSearchToolGroup(codebaseSearchAccessor),
 		// Only where it can run, which takes the host's limits too: the pure display path below displays it through `moveSessionToolDisplay`.
 		...(sessionAccessor && areAgentOrchestrationLimitsEnabled ? [createSessionMoveToolGroup(sessionAccessor, areAgentOrchestrationLimitsEnabled)] : []),
 	];

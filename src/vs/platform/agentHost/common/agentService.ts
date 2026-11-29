@@ -199,6 +199,10 @@ export const AgentHostOverlapProviderPreparationSettingId = 'chat.agentHost.expe
 
 /** Configuration key controlling whether new Copilot drafts start their runtime and MCP servers before the first message. */
 export const AgentHostPrewarmSessionsSettingId = 'chat.agentHost.experimental.prewarmSessions';
+export const AgentHostCodebaseIndexEnabledSettingId = 'chat.agentHost.codebaseIndex.enabled';
+export const AgentHostCodebaseIndexGlobalIgnoreSettingId = 'chat.agentHost.codebaseIndex.globalIgnore';
+export const AgentHostCodebaseIndexMaxFilesSettingId = 'chat.agentHost.codebaseIndex.maxFiles';
+export const AgentHostCodebaseIndexMaxFileSizeSettingId = 'chat.agentHost.codebaseIndex.maxFileSize';
 
 // The Copilot-CLI-specific setting IDs (`customTerminalTool`, `opus48Prompt`,
 // `modelCapabilityOverrides`) live with their root-config keys in
