@@ -55,8 +55,8 @@ import { ClaudeSdkPipeline, IRematerializer, type ISdkResolvedCustomizations } f
 import { SubagentRegistry } from './claudeSubagentRegistry.js';
 import { getSdkMcpServerEnablement, isCustomizationSdkEligible, resolveCustomizationEnablement } from '../shared/customizationEnablementGate.js';
 import { McpServerType, type IMcpServerConfiguration } from '../../../mcp/common/mcpPlatformTypes.js';
-import { AgentHostGitHubMcpServerEnabledConfigKey, AgentHostWorkspaceTrustConfigKey, InstantGrepIndexRepositoriesConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
-import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrust.js';
+import { AgentHostGitHubMcpServerEnabledConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
+import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
 import { ICopilotApiService } from '../shared/copilotApiService.js';
@@ -469,6 +469,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		@ICopilotApiService private readonly _copilotApiService: ICopilotApiService,
 		@IAgentHostAuthenticationService private readonly _authenticationService: IAgentHostAuthenticationService,
 		@IAgentHostGitHubEndpointService private readonly _gitHubEndpointService: IAgentHostGitHubEndpointService,
+		@IInstantGrepService private readonly _instantGrepService: IInstantGrepService,
 	) {
 		super();
 		this._chatChannelUri = chatChannelUri;
@@ -845,7 +846,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		serverToolHost: IAgentServerToolHost | undefined,
 	): Promise<{ mcpServers: Record<string, McpServerConfig> | undefined; deniedMcpServers: readonly ClaudeDeniedMcpServerSpec[]; allowedTools: readonly string[] | undefined; agentMergeRestrictedMcpServerNames: ReadonlySet<string> }> {
 		const externalServers = await this._buildExternalMcpServers(await this._getGitHubMcpServerConfiguration(), owner);
-		const instantGrepServer = await buildClaudeInstantGrepMcpServer(this._sdkService, () => this._instantGrepRoots(), () => this._instantGrepEnabled(), () => this._instantGrepRestricted());
+		const instantGrepServer = await buildClaudeInstantGrepMcpServer(this._sdkService, this._instantGrepService, () => this.workingDirectories ?? []);
 		const clientServers = await buildClientMcpServers(this.toolDiff, this._pendingClientToolCalls, this._sdkService);
 		const serverToolDefinitions = serverToolHost?.getDefinitionsForSession(owner.toString());
 		const serverToolServer = serverToolHost && serverToolDefinitions?.length
@@ -873,23 +874,6 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			allowedTools: [...claudeInstantGrepAllowList(), ...(autoApproveToolNames ? serverToolAllowList(autoApproveToolNames) : [])],
 			agentMergeRestrictedMcpServerNames: externalServers.agentMergeRestrictedServerNames,
 		};
-	}
-
-	private _instantGrepRoots(): readonly string[] {
-		return (this.workingDirectories ?? []).filter(directory => directory.scheme === 'file').map(directory => directory.fsPath);
-	}
-
-	private _instantGrepEnabled(): boolean {
-		return this._configurationService.getRootValue(platformRootSchema, InstantGrepIndexRepositoriesConfigKey) !== false;
-	}
-
-	private _instantGrepRestricted(): boolean {
-		const directory = this.workingDirectory;
-		if (!directory || directory.scheme !== 'file') {
-			return false;
-		}
-		const trust = this._configurationService.getRootValue(platformRootSchema, AgentHostWorkspaceTrustConfigKey);
-		return !isAgentHostWorkspaceTrusted(directory, trust);
 	}
 
 	private async _getGitHubMcpServerConfiguration(): Promise<IMcpServerConfiguration | undefined> {

@@ -12,7 +12,7 @@ import { join } from '../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { INSTANT_GREP_VERSION } from '../../node/instantGrep/instantGrepFormat.js';
 import { cacheDirectory } from '../../node/instantGrep/instantGrepGit.js';
-import { InstantGrepHost, dispatchInstantGrep, type IInstantGrepRequest } from '../../node/instantGrep/instantGrepHost.js';
+import { InstantGrepHost, type IInstantGrepRequest } from '../../node/instantGrep/instantGrepHost.js';
 import { buildAll, buildCovering } from '../../node/instantGrep/instantGrepNgrams.js';
 
 suite('Instant Grep', function () {
@@ -28,15 +28,15 @@ suite('Instant Grep', function () {
 		commit(repo, 'pay');
 		const host = new InstantGrepHost();
 		await host.open(repo);
-		const exact = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
-		const regex = await dispatchInstantGrep(host, request(repo, 'grep', 'import.*PaymentService'));
+		const exact = await host.search(request(repo, 'grep', 'PaymentService'));
+		const regex = await host.search(request(repo, 'grep', 'import.*PaymentService'));
 		assert.strictEqual(exact.source, 'index');
 		assert.strictEqual(regex.source, 'index');
 		assert.ok(exact.text.includes('src/pay.ts'));
 		assert.ok(exact.text.includes('PaymentService'));
 		assert.ok(regex.text.includes('src/pay.ts'));
 		assert.ok(regex.text.includes('import { PaymentService }'));
-		const miss = await dispatchInstantGrep(host, request(repo, 'grep', 'this-needle-is-absent'));
+		const miss = await host.search(request(repo, 'grep', 'this-needle-is-absent'));
 		assert.strictEqual(miss.source, 'index');
 		assert.strictEqual(miss.text, 'No matches found.');
 		host.dispose();
@@ -47,9 +47,9 @@ suite('Instant Grep', function () {
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export class PaymentService {}\n');
 		commit(repo, 'first');
 		const host = new InstantGrepHost();
-		const first = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
+		const first = await host.search(request(repo, 'grep', 'PaymentService'));
 		await host.open(repo);
-		const next = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
+		const next = await host.search(request(repo, 'grep', 'PaymentService'));
 		assert.deepStrictEqual([first, next], [
 			{ source: 'scan', text: 'src/pay.ts:1:export class PaymentService {}' },
 			{ source: 'index', text: 'src/pay.ts:1:export class PaymentService {}' },
@@ -86,10 +86,10 @@ suite('Instant Grep', function () {
 		const indexed: Record<string, string> = {};
 		const scanned: Record<string, string> = {};
 		for (const pattern of patterns) {
-			const fromIndex = await dispatchInstantGrep(host, request(repo, 'grep', pattern));
+			const fromIndex = await host.search(request(repo, 'grep', pattern));
 			assert.strictEqual(fromIndex.source, 'index', pattern);
 			indexed[pattern] = fromIndex.text;
-			scanned[pattern] = (await dispatchInstantGrep(host, request(repo, 'grep', pattern, { enabled: false }))).text;
+			scanned[pattern] = (await host.search(request(repo, 'grep', pattern, { enabled: false }))).text;
 		}
 		assert.deepStrictEqual(indexed, scanned);
 		host.dispose();
@@ -105,8 +105,8 @@ suite('Instant Grep', function () {
 		writeFileSync(join(repo, '.gitignore'), 'secret.txt\nnode_modules/\n');
 		const host = new InstantGrepHost();
 		await host.open(repo);
-		const hidden = await dispatchInstantGrep(host, request(repo, 'grep', 'HIDDEN_NEEDLE'));
-		const secret = await dispatchInstantGrep(host, request(repo, 'grep', 'SECRET_NEEDLE'));
+		const hidden = await host.search(request(repo, 'grep', 'HIDDEN_NEEDLE'));
+		const secret = await host.search(request(repo, 'grep', 'SECRET_NEEDLE'));
 		assert.strictEqual(hidden.source, 'index');
 		assert.strictEqual(secret.source, 'index');
 		assert.ok(!hidden.text.includes('HIDDEN_NEEDLE'));
@@ -115,13 +115,13 @@ suite('Instant Grep', function () {
 		// New ignore rules mean a rebuild under them.
 		writeFileSync(join(repo, '.nexusignore'), '!secret.txt\n');
 		await host.open(repo);
-		const restored = await dispatchInstantGrep(host, request(repo, 'grep', 'SECRET_NEEDLE'));
+		const restored = await host.search(request(repo, 'grep', 'SECRET_NEEDLE'));
 		assert.strictEqual(restored.source, 'index');
 		assert.ok(restored.text.includes('secret.txt'));
 		assert.ok(restored.text.includes('SECRET_NEEDLE'));
 
-		const scanned = await dispatchInstantGrep(host, request(repo, 'grep', 'SECRET_NEEDLE', { enabled: false }));
-		const scannedHidden = await dispatchInstantGrep(host, request(repo, 'grep', 'HIDDEN_NEEDLE', { enabled: false }));
+		const scanned = await host.search(request(repo, 'grep', 'SECRET_NEEDLE', { enabled: false }));
+		const scannedHidden = await host.search(request(repo, 'grep', 'HIDDEN_NEEDLE', { enabled: false }));
 		assert.strictEqual(scanned.source, 'scan');
 		assert.ok(scanned.text.includes('SECRET_NEEDLE'));
 		assert.strictEqual(scannedHidden.source, 'scan');
@@ -152,9 +152,9 @@ suite('Instant Grep', function () {
 		commit(repo, 'crash');
 		const errors: string[] = [];
 		const host = new InstantGrepHost({ builder: async () => { throw new Error('indexer crashed'); }, onError: message => errors.push(message) });
-		const first = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
+		const first = await host.search(request(repo, 'grep', 'PaymentService'));
 		await host.open(repo);
-		const second = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
+		const second = await host.search(request(repo, 'grep', 'PaymentService'));
 		assert.strictEqual(first.source, 'scan');
 		assert.strictEqual(second.source, 'scan');
 		assert.ok(first.text.includes('PaymentService'));
@@ -172,7 +172,7 @@ suite('Instant Grep', function () {
 		await host.open(repo);
 		const before = fingerprint(repo);
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const UNIQUE_TOKEN = 1;\n');
-		const edited = await dispatchInstantGrep(host, request(repo, 'grep', 'UNIQUE_TOKEN'));
+		const edited = await host.search(request(repo, 'grep', 'UNIQUE_TOKEN'));
 		assert.strictEqual(edited.source, 'index');
 		assert.ok(edited.text.includes('src/pay.ts:1:export const UNIQUE_TOKEN = 1;'));
 		assert.strictEqual(fingerprint(repo), before);
@@ -186,8 +186,8 @@ suite('Instant Grep', function () {
 		const host = new InstantGrepHost();
 		await host.open(repo);
 		writeFileSync(join(repo, 'ghost.ts'), 'export const GHOST_NEEDLE = 1;\n');
-		const grep = await dispatchInstantGrep(host, request(repo, 'grep', 'GHOST_NEEDLE'));
-		const glob = await dispatchInstantGrep(host, request(repo, 'glob', '**/*.ts'));
+		const grep = await host.search(request(repo, 'grep', 'GHOST_NEEDLE'));
+		const glob = await host.search(request(repo, 'glob', '**/*.ts'));
 		assert.deepStrictEqual([grep, glob], [
 			{ source: 'index', text: 'ghost.ts:1:export const GHOST_NEEDLE = 1;' },
 			{ source: 'index', text: 'ghost.ts\nsrc/pay.ts' },
@@ -203,8 +203,8 @@ suite('Instant Grep', function () {
 		const host = new InstantGrepHost();
 		await host.open(repo);
 		rmSync(join(repo, 'src', 'pay.ts'));
-		const grep = await dispatchInstantGrep(host, request(repo, 'grep', 'DELETED_NEEDLE'));
-		const glob = await dispatchInstantGrep(host, request(repo, 'glob', '**/*.ts'));
+		const grep = await host.search(request(repo, 'grep', 'DELETED_NEEDLE'));
+		const glob = await host.search(request(repo, 'glob', '**/*.ts'));
 		assert.deepStrictEqual([grep, glob], [
 			{ source: 'index', text: 'No matches found.' },
 			{ source: 'index', text: 'src/keep.ts' },
@@ -223,14 +223,14 @@ suite('Instant Grep', function () {
 		commit(nested, 'nested');
 		const host = new InstantGrepHost();
 		await host.open(repo);
-		const fromParent = await dispatchInstantGrep(host, request(repo, 'grep', 'NESTED_NEEDLE'));
-		const globParent = await dispatchInstantGrep(host, request(repo, 'glob', '**/*.ts'));
+		const fromParent = await host.search(request(repo, 'grep', 'NESTED_NEEDLE'));
+		const globParent = await host.search(request(repo, 'glob', '**/*.ts'));
 		assert.strictEqual(fromParent.source, 'index');
 		assert.strictEqual(globParent.source, 'index');
 		assert.ok(!fromParent.text.includes('NESTED_NEEDLE'));
 		assert.ok(!globParent.text.includes('hidden.ts'));
-		const scanned = await dispatchInstantGrep(host, request(repo, 'grep', 'NESTED_NEEDLE', { paths: [nested] }));
-		const scannedGlob = await dispatchInstantGrep(host, request(repo, 'glob', '**/*.ts', { paths: [nested] }));
+		const scanned = await host.search(request(repo, 'grep', 'NESTED_NEEDLE', { paths: [nested] }));
+		const scannedGlob = await host.search(request(repo, 'glob', '**/*.ts', { paths: [nested] }));
 		assert.strictEqual(scanned.source, 'scan');
 		assert.strictEqual(scannedGlob.source, 'scan');
 		assert.ok(scanned.text.includes('NESTED_NEEDLE'));
@@ -246,7 +246,7 @@ suite('Instant Grep', function () {
 		commit(repo, 'collision');
 		const host = new InstantGrepHost({ buckets: 1 });
 		await host.open(repo);
-		const result = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
+		const result = await host.search(request(repo, 'grep', 'PaymentService'));
 		assert.strictEqual(result.source, 'index');
 		assert.ok(result.text.includes('src/pay.ts'));
 		assert.ok(!result.text.includes('other.ts'));
@@ -264,7 +264,7 @@ suite('Instant Grep', function () {
 		commit(repo, 'add submodule');
 		const host = new InstantGrepHost();
 		await host.open(repo);
-		const result = await dispatchInstantGrep(host, request(repo, 'grep', 'SUB_NEEDLE'));
+		const result = await host.search(request(repo, 'grep', 'SUB_NEEDLE'));
 		assert.strictEqual(result.source, 'index');
 		assert.ok(result.text.includes('vendor/mod/src/mod.ts'), result.text);
 		assert.ok(result.text.includes('SUB_NEEDLE'));
@@ -286,7 +286,7 @@ suite('Instant Grep', function () {
 		commit(repo, 'restricted');
 		const host = new InstantGrepHost();
 		await host.open(repo, { restricted: true });
-		const result = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService', { restricted: true }));
+		const result = await host.search(request(repo, 'grep', 'PaymentService', { restricted: true }));
 		assert.strictEqual(result.source, 'scan');
 		assert.ok(result.text.includes('PaymentService'));
 		assert.ok(!existsSync(join(repo, '.git', 'nexus')));

@@ -87,20 +87,6 @@ export function instantGrepRequestFromRecord(kind: 'grep' | 'glob', roots: reado
 	};
 }
 
-let sharedHost: InstantGrepHost | undefined;
-
-export function getSharedInstantGrepHost(): InstantGrepHost {
-	if (!sharedHost) {
-		sharedHost = new InstantGrepHost();
-	}
-	return sharedHost;
-}
-
-/** One grep implementation. Copilot, Claude, and Codex all call this. */
-export function dispatchInstantGrep(host: InstantGrepHost, request: IInstantGrepRequest): Promise<IInstantGrepResult> {
-	return host.search(request);
-}
-
 type LayerKind = 'add' | 'modify' | 'delete';
 
 /** What one scope contributed, with paths relative to the request's root. */

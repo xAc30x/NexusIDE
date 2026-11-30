@@ -6,23 +6,23 @@
 import type { Tool, ToolResultObject } from '@github/copilot-sdk';
 import { getErrorMessage } from '../../../../base/common/errors.js';
 import { URI } from '../../../../base/common/uri.js';
-import { dispatchInstantGrep, getSharedInstantGrepHost, instantGrepRequestFromRecord } from '../instantGrep/instantGrepHost.js';
+import type { IInstantGrepService } from '../instantGrep/instantGrepService.js';
+import { InstantGrepToolText } from '../instantGrep/instantGrepToolDefinitions.js';
 
 export interface ICopilotInstantGrepContext {
 	roots(): readonly URI[];
-	enabled(): boolean;
-	restricted(): boolean;
+	/** The repository of the session's worktree, whose trust the worktree inherits. */
+	readonly worktreeRepository?: URI;
 }
 
 /**
  * Disk override for the runtime's built-in grep and glob. Virtual sessions
  * keep their own filesystem tools; this is the one Instant Grep path.
  */
-export function createCopilotInstantGrepTools(context: ICopilotInstantGrepContext): [grep: Tool<unknown>, glob: Tool<unknown>] {
+export function createCopilotInstantGrepTools(instantGrep: IInstantGrepService, context: ICopilotInstantGrepContext): [grep: Tool<unknown>, glob: Tool<unknown>] {
 	const run = async (kind: 'grep' | 'glob', args: Record<string, unknown>): Promise<ToolResultObject> => {
 		try {
-			const roots = context.roots().filter(root => root.scheme === 'file').map(root => root.fsPath);
-			const result = await dispatchInstantGrep(getSharedInstantGrepHost(), instantGrepRequestFromRecord(kind, roots, args, context.enabled(), context.restricted()));
+			const result = await instantGrep.search(kind, context.roots(), args, { worktreeRepository: context.worktreeRepository });
 			return { resultType: 'success', textResultForLlm: result.text };
 		} catch (error) {
 			const message = getErrorMessage(error);
@@ -32,17 +32,17 @@ export function createCopilotInstantGrepTools(context: ICopilotInstantGrepContex
 
 	return [{
 		name: 'grep',
-		description: 'Search file contents with a JavaScript regular expression. Use glob for file names.',
+		description: InstantGrepToolText.grep('glob'),
 		parameters: {
 			type: 'object',
 			properties: {
-				pattern: { type: 'string', description: 'JavaScript regular expression to match.' },
+				pattern: { type: 'string', description: InstantGrepToolText.pattern },
 				paths: {
 					anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
 					description: 'Directories or files to search. Defaults to the working directory.',
 				},
-				glob: { type: 'string', description: 'Include files matching this glob.' },
-				'-i': { type: 'boolean', description: 'Case-insensitive search.' },
+				glob: { type: 'string', description: InstantGrepToolText.include },
+				'-i': { type: 'boolean', description: InstantGrepToolText.ignoreCase },
 			},
 			required: ['pattern'],
 			additionalProperties: false,
@@ -53,11 +53,11 @@ export function createCopilotInstantGrepTools(context: ICopilotInstantGrepContex
 		handler: (args: unknown) => run('grep', record(args)),
 	}, {
 		name: 'glob',
-		description: 'Find files by glob pattern. Use for file names and paths; use grep for contents.',
+		description: InstantGrepToolText.glob('grep'),
 		parameters: {
 			type: 'object',
 			properties: {
-				pattern: { type: 'string', description: 'Glob pattern, for example **/*.ts.' },
+				pattern: { type: 'string', description: InstantGrepToolText.globPattern },
 				paths: {
 					anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
 					description: 'Directories to search. Defaults to the working directory.',

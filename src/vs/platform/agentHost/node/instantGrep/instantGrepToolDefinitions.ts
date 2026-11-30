@@ -5,28 +5,40 @@
 
 import type { ToolDefinition } from '../../common/state/protocol/state.js';
 
-/** Codex dynamic tools. The handler is the shared Instant Grep dispatch. */
+/** Model-facing texts of the Grep and Glob tools, shared by Copilot, Claude and Codex. */
+export const InstantGrepToolText = {
+	grep: (globName: string) => `Search file contents with a regular expression in ripgrep syntax. Use ${globName} for file names.`,
+	glob: (grepName: string) => `Find files by glob pattern. Use for file names and paths; use ${grepName} for contents.`,
+	pattern: 'Regular expression to match, in ripgrep syntax. Lookaround and backreferences are supported.',
+	include: 'Include files matching this glob.',
+	ignoreCase: 'Case-insensitive search.',
+	globPattern: 'Glob pattern, for example **/*.ts.',
+	grepPath: 'Directory or file to search. Defaults to the working directory.',
+	globPath: 'Directory to search. Defaults to the working directory.',
+} as const;
+
+/** Codex dynamic tools. The handler is the Instant Grep service. */
 export const instantGrepToolDefinitions: readonly ToolDefinition[] = [{
 	name: 'grep',
-	description: 'Search file contents with a JavaScript regular expression. Use glob for file names.',
+	description: InstantGrepToolText.grep('glob'),
 	inputSchema: {
 		type: 'object',
 		properties: {
-			pattern: { type: 'string', description: 'JavaScript regular expression to match.' },
-			path: { type: 'string', description: 'Directory or file to search. Defaults to the working directory.' },
-			glob: { type: 'string', description: 'Include files matching this glob.' },
-			'-i': { type: 'boolean', description: 'Case-insensitive search.' },
+			pattern: { type: 'string', description: InstantGrepToolText.pattern },
+			path: { type: 'string', description: InstantGrepToolText.grepPath },
+			glob: { type: 'string', description: InstantGrepToolText.include },
+			'-i': { type: 'boolean', description: InstantGrepToolText.ignoreCase },
 		},
 		required: ['pattern'],
 	},
 }, {
 	name: 'glob',
-	description: 'Find files by glob pattern. Use for file names and paths; use grep for contents.',
+	description: InstantGrepToolText.glob('grep'),
 	inputSchema: {
 		type: 'object',
 		properties: {
-			pattern: { type: 'string', description: 'Glob pattern, for example **/*.ts.' },
-			path: { type: 'string', description: 'Directory to search. Defaults to the working directory.' },
+			pattern: { type: 'string', description: InstantGrepToolText.globPattern },
+			path: { type: 'string', description: InstantGrepToolText.globPath },
 		},
 		required: ['pattern'],
 	},

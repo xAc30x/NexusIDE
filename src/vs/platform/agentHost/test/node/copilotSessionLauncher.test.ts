@@ -4136,7 +4136,7 @@ suite('CopilotSessionLauncher resume config', () => {
 		}, {
 			hostNames: ['computer', CopilotExtensionsReloadToolName, 'glob', 'grep', 'server'].sort(),
 			replacements: [[
-				{ name: 'grep', description: 'Search file contents with a JavaScript regular expression. Use glob for file names.' },
+				{ name: 'grep', description: 'Search file contents with a regular expression in ripgrep syntax. Use glob for file names.' },
 				{ name: 'glob', description: 'Find files by glob pattern. Use for file names and paths; use grep for contents.' },
 				{ name: 'replacement', description: 'Launch override' },
 				{ name: 'server', description: 'server' },

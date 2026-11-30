@@ -37,6 +37,7 @@ import { CopilotAccountService, ICopilotAccountService } from './copilot/copilot
 import { AgentHostUtilityModelService, IAgentHostUtilityModelService } from './agentHostUtilityModelService.js';
 import { AgentHostFileMonitorService, IAgentHostFileMonitorService } from './agentHostFileMonitorService.js';
 import { CodebaseIndexService, IAgentHostCodebaseIndexService } from './codebaseIndex/codebaseIndexService.js';
+import { IInstantGrepService, InstantGrepService } from './instantGrep/instantGrepService.js';
 import { AgentHostGitService } from './agentHostGitService.js';
 import { AgentPluginManager } from './agentPluginManager.js';
 import { AgentSdkDownloader, IAgentSdkDownloader } from './agentSdkDownloader.js';
@@ -120,6 +121,7 @@ export function registerAgentHostCoreServices(services: ServiceCollection, input
 		codebaseIndexDirectory,
 		undefined,
 	]));
+	services.set(IInstantGrepService, new SyncDescriptor(InstantGrepService));
 	services.set(INetworkDiagnosticsService, new SyncDescriptor(NetworkDiagnosticsService));
 	services.set(IDiffComputeService, new SyncDescriptor(NodeWorkerDiffComputeService));
 	services.set(IAgentEditAttributionService, new SyncDescriptor(AgentEditAttributionService, [undefined, undefined]));
