@@ -1,0 +1,224 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { decodeKeybinding, KeyCodeChord } from '../../../../../base/common/keybindings.js';
+import { KeyChord, KeyCode, KeyMod } from '../../../../../base/common/keyCodes.js';
+import { DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { OS } from '../../../../../base/common/platform.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { Selection } from '../../../../../editor/common/core/selection.js';
+import { ITestCodeEditor, withAsyncTestCodeEditor } from '../../../../../editor/test/browser/testCodeEditor.js';
+import { IAIService } from '../../../../../platform/ai/common/ai.js';
+import { IContext, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
+import { ServiceCollection } from '../../../../../platform/instantiation/common/serviceCollection.js';
+import { KeybindingResolver, ResultKind } from '../../../../../platform/keybinding/common/keybindingResolver.js';
+import { KeybindingsRegistry, KeybindingWeight } from '../../../../../platform/keybinding/common/keybindingsRegistry.js';
+import { ResolvedKeybindingItem } from '../../../../../platform/keybinding/common/resolvedKeybindingItem.js';
+import { USLayoutResolvedKeybinding } from '../../../../../platform/keybinding/common/usLayoutResolvedKeybinding.js';
+import { INotification, INotificationHandle, INotificationService } from '../../../../../platform/notification/common/notification.js';
+import { TestNotificationService } from '../../../../../platform/notification/test/common/testNotificationService.js';
+import { IWorkspaceTrustManagementService } from '../../../../../platform/workspace/common/workspaceTrust.js';
+import { TestWorkspaceTrustManagementService } from '../../../../test/common/workbenchTestServices.js';
+import { NEXUS_INLINE_EDIT_KEYBINDING, NEXUS_INLINE_EDIT_START, NexusInlineEditController } from '../../browser/nexusInlineEditController.js';
+import { INLINE_EDIT_PROVIDER_ID } from '../../common/nexusInlineEditRequest.js';
+import { nextStream, TestAIService } from '../common/testAIService.js';
+
+const FILE = ['function total(items) {', '\tlet sum = 0', '\tfor (const i of items) sum += i.price', '\treturn sum', '}'];
+const NEW_LINE = '\treturn items.reduce((sum, i) => sum + i.price, 0);';
+
+class RecordingNotificationService extends TestNotificationService {
+	readonly messages: string[] = [];
+	override notify(notification: INotification): INotificationHandle {
+		this.messages.push(String(notification.message));
+		return super.notify(notification);
+	}
+}
+
+suite('NexusInlineEditController', () => {
+
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	interface IHarness {
+		readonly editor: ITestCodeEditor;
+		readonly controller: NexusInlineEditController;
+		readonly ai: TestAIService;
+		readonly notifications: RecordingNotificationService;
+		contextValue(key: string): unknown;
+	}
+
+	async function withController(trusted: boolean, run: (h: IHarness) => Promise<void>): Promise<void> {
+		const disposables = store.add(new DisposableStore());
+		const ai = disposables.add(new TestAIService());
+		ai.providers = [{ id: INLINE_EDIT_PROVIDER_ID, displayName: 'Claude', kind: 'cli', available: true }];
+		const notifications = new RecordingNotificationService();
+		const services = new ServiceCollection(
+			[IAIService, ai],
+			[INotificationService, notifications],
+			[IWorkspaceTrustManagementService, disposables.add(new TestWorkspaceTrustManagementService(trusted))],
+		);
+		await withAsyncTestCodeEditor(FILE, { serviceCollection: services }, async editor => {
+			const controller = editor.registerAndInstantiateContribution(NexusInlineEditController.ID, NexusInlineEditController);
+			const contextValue = (key: string) => editor.invokeWithinContext(accessor => accessor.get(IContextKeyService).getContextKeyValue(key));
+			await run({ editor, controller, ai, notifications, contextValue });
+		});
+		disposables.dispose();
+	}
+
+	/** Answers the stream with `reply` and ends it. */
+	function answer(ai: TestAIService, streamId: string, reply: string): void {
+		ai.hub.appendText(streamId, reply);
+		ai.hub.end(streamId, 'completed');
+	}
+
+	test('Ctrl+K, a request and Accept rewrite the selected lines as one undo step', () => withController(true, async ({ editor, controller, ai, contextValue }) => {
+		editor.setSelection(new Selection(2, 3, 4, 5));
+		controller.start();
+		assert.strictEqual(contextValue('nexusInlineEditActive'), true);
+
+		const stream = nextStream(ai);
+		const submitted = controller.submit('  use reduce ');
+		answer(ai, await stream, '```js\n' + NEW_LINE + '\n```');
+		await submitted;
+
+		assert.strictEqual(ai.requests[0].mode, 'edit');
+		assert.ok(ai.requests[0].prompt.includes('<selection>\n' + FILE.slice(1, 4).join('\n') + '\n</selection>'), ai.requests[0].prompt);
+		assert.ok(ai.requests[0].prompt.includes('<instruction>\nuse reduce\n</instruction>'));
+		assert.strictEqual(contextValue('nexusInlineEditDiffVisible'), true);
+		assert.strictEqual(editor.getModel().getValue(), FILE.join('\n'), 'nothing changes before Accept');
+
+		controller.accept();
+		assert.strictEqual(editor.getModel().getValue(), [FILE[0], NEW_LINE, FILE[4]].join('\n'));
+		assert.strictEqual(contextValue('nexusInlineEditActive'), false);
+		assert.strictEqual(contextValue('nexusInlineEditDiffVisible'), false);
+		editor.getModel().undo();
+		assert.strictEqual(editor.getModel().getValue(), FILE.join('\n'));
+	}));
+
+	test('Escape on the diff rejects it and leaves the file unchanged', () => withController(true, async ({ editor, controller, ai, contextValue }) => {
+		editor.setSelection(new Selection(4, 1, 4, 1));
+		controller.start();
+		const stream = nextStream(ai);
+		const submitted = controller.submit('return early');
+		answer(ai, await stream, '```\n\treturn 0\n```');
+		await submitted;
+		assert.strictEqual(contextValue('nexusInlineEditDiffVisible'), true);
+		controller.close();
+		assert.strictEqual(contextValue('nexusInlineEditActive'), false);
+		assert.strictEqual(editor.getModel().getValue(), FILE.join('\n'));
+	}));
+
+	test('Escape while waiting cancels the request', () => withController(true, async ({ controller, ai, contextValue }) => {
+		controller.start();
+		const stream = nextStream(ai);
+		const submitted = controller.submit('anything');
+		await stream;
+		controller.close();
+		await submitted;
+		assert.deepStrictEqual(ai.cancelledThreads, [ai.requests[0].threadId]);
+		assert.strictEqual(contextValue('nexusInlineEditActive'), false);
+	}));
+
+	test('a reply without code or without changes keeps the box open to try again', () => withController(true, async ({ editor, controller, ai, contextValue }) => {
+		editor.setSelection(new Selection(2, 1, 2, 1));
+		controller.start();
+		let stream = nextStream(ai);
+		let submitted = controller.submit('do it');
+		answer(ai, await stream, 'Sorry, I cannot.');
+		await submitted;
+		assert.strictEqual(contextValue('nexusInlineEditActive'), true);
+		assert.strictEqual(contextValue('nexusInlineEditDiffVisible'), false);
+
+		stream = nextStream(ai);
+		submitted = controller.submit('do it');
+		answer(ai, await stream, '```\n' + FILE[1] + '\n```');
+		await submitted;
+		assert.strictEqual(contextValue('nexusInlineEditDiffVisible'), false);
+		assert.strictEqual(ai.requests.length, 2);
+		controller.close();
+	}));
+
+	test('drops the answer when the selected lines changed while waiting', () => withController(true, async ({ editor, controller, ai, notifications, contextValue }) => {
+		editor.setSelection(new Selection(2, 1, 2, 1));
+		controller.start();
+		const stream = nextStream(ai);
+		const submitted = controller.submit('rename');
+		const streamId = await stream;
+		editor.getModel().applyEdits([{ range: new Selection(2, 2, 2, 2), text: 'x' }]);
+		answer(ai, streamId, '```\n\tlet total = 0\n```');
+		await submitted;
+		assert.strictEqual(contextValue('nexusInlineEditActive'), false);
+		assert.strictEqual(editor.getModel().getLineContent(2), '\txlet sum = 0');
+		assert.strictEqual(notifications.messages.length, 1);
+	}));
+
+	test('does nothing in Restricted Mode or a read-only editor', () => withController(false, async ({ editor, controller, ai, notifications, contextValue }) => {
+		controller.start();
+		assert.strictEqual(contextValue('nexusInlineEditActive'), false);
+		assert.strictEqual(notifications.messages.length, 1);
+		assert.deepStrictEqual(ai.requests, []);
+		assert.ok(editor);
+	}));
+
+	test('does nothing in a read-only editor', () => withController(true, async ({ editor, controller, notifications, contextValue }) => {
+		editor.updateOptions({ readOnly: true });
+		controller.start();
+		assert.strictEqual(contextValue('nexusInlineEditActive'), false);
+		assert.strictEqual(notifications.messages.length, 1);
+	}));
+});
+
+suite('NexusInlineEditController keybinding', () => {
+
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const CHORD_COMMAND = 'nexusTest.ctrlKCtrlC';
+
+	const READY: Record<string, unknown> = { editorTextFocus: true, editorReadonly: false, editorSimpleInput: false, isWorkspaceTrusted: true };
+
+	function context(values: Record<string, unknown>): IContext {
+		return { getValue: <T>(key: string) => values[key] as T };
+	}
+
+	function dispatch(keybinding: number): string {
+		const decoded = decodeKeybinding(keybinding, OS);
+		assert.ok(decoded);
+		return USLayoutResolvedKeybinding.getDispatchStr(decoded.chords[0] as KeyCodeChord)!;
+	}
+
+	function resolver(): KeybindingResolver {
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: CHORD_COMMAND,
+			primary: KeyChord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyCode.KeyC),
+			weight: KeybindingWeight.BuiltinExtension,
+		}));
+		const items = KeybindingsRegistry.getDefaultKeybindings()
+			.filter(item => item.command === CHORD_COMMAND || item.command === NEXUS_INLINE_EDIT_START)
+			.map(item => new ResolvedKeybindingItem(
+				item.keybinding ? USLayoutResolvedKeybinding.resolveKeybinding(item.keybinding, OS)[0] : undefined,
+				item.command, item.commandArgs, item.when ?? undefined, true, null, false
+			));
+		return new KeybindingResolver(items, [], () => { });
+	}
+
+	test('Ctrl+K starts the inline edit while typing in a writable file of a trusted folder', () => {
+		const result = resolver().resolve(context(READY), [], dispatch(NEXUS_INLINE_EDIT_KEYBINDING));
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_INLINE_EDIT_START);
+	});
+
+	for (const [name, change] of [
+		['the editor text does not have focus', { editorTextFocus: false }],
+		['the file is read-only', { editorReadonly: true }],
+		['the folder is in Restricted Mode', { isWorkspaceTrusted: false }],
+		['the editor is a simple input box', { editorSimpleInput: true }],
+	] as const) {
+		test(`Ctrl+K stays a two-key shortcut when ${name}`, () => {
+			const r = resolver();
+			const values = { ...READY, ...change };
+			assert.strictEqual(r.resolve(context(values), [], dispatch(NEXUS_INLINE_EDIT_KEYBINDING)).kind, ResultKind.MoreChordsNeeded);
+			const second = r.resolve(context(values), [dispatch(NEXUS_INLINE_EDIT_KEYBINDING)], dispatch(KeyMod.CtrlCmd | KeyCode.KeyC));
+			assert.deepStrictEqual(second.kind === ResultKind.KbFound ? second.commandId : second.kind, CHORD_COMMAND);
+		});
+	}
+});

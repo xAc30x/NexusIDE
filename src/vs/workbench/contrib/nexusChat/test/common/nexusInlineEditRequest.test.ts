@@ -1,0 +1,81 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { INLINE_EDIT_PROVIDER_ID, requestInlineEdit } from '../../common/nexusInlineEditRequest.js';
+import { nextStream, TestAIService } from './testAIService.js';
+
+suite('NexusInlineEditRequest', () => {
+
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	let ai: TestAIService;
+
+	setup(() => {
+		ai = store.add(new TestAIService());
+		ai.providers = [
+			{ id: 'echo', displayName: 'Echo', kind: 'cli', available: true },
+			{ id: INLINE_EDIT_PROVIDER_ID, displayName: 'Claude', kind: 'cli', available: true },
+		];
+	});
+
+	test('sends the prompt to Claude in edit mode and returns the whole reply', async () => {
+		const stream = nextStream(ai);
+		const reply = requestInlineEdit(ai, 'the prompt', CancellationToken.None);
+		const streamId = await stream;
+		ai.hub.appendText(streamId, '```ts\n');
+		ai.hub.appendText(streamId, 'x();\n```');
+		ai.hub.end(streamId, 'completed');
+		assert.deepStrictEqual(await reply, { ok: true, value: '```ts\nx();\n```' });
+		assert.deepStrictEqual(ai.requests.map(r => [r.providerId, r.mode, r.prompt, r.workingDirectory]), [[INLINE_EDIT_PROVIDER_ID, 'edit', 'the prompt', undefined]]);
+		assert.ok(ai.requests[0].threadId.startsWith('nexus-inline-edit-'));
+	});
+
+	test('reads chunks it got no event for', async () => {
+		ai.deliverEvents = false;
+		const stream = nextStream(ai);
+		const reply = requestInlineEdit(ai, 'p', CancellationToken.None);
+		const streamId = await stream;
+		ai.hub.appendText(streamId, 'late');
+		ai.hub.end(streamId, 'completed');
+		assert.deepStrictEqual(await reply, { ok: true, value: 'late' });
+	});
+
+	test('refuses to run when Claude is missing or unavailable, never falling back to another provider', async () => {
+		ai.providers = [{ id: 'echo', displayName: 'Echo', kind: 'cli', available: true }, { id: INLINE_EDIT_PROVIDER_ID, displayName: 'Claude', kind: 'cli', available: false }];
+		const result = await requestInlineEdit(ai, 'p', CancellationToken.None);
+		assert.strictEqual(result.ok, false);
+		assert.deepStrictEqual(ai.requests, []);
+	});
+
+	test('reports a failed run and a send error', async () => {
+		const stream = nextStream(ai);
+		const failing = requestInlineEdit(ai, 'p', CancellationToken.None);
+		ai.hub.end(await stream, 'failed', 'claude exited with code 1');
+		assert.deepStrictEqual(await failing, { ok: false, error: 'claude exited with code 1' });
+
+		ai.sendResponse = async () => ({ ok: false, error: 'Thread busy' });
+		assert.deepStrictEqual(await requestInlineEdit(ai, 'p', CancellationToken.None), { ok: false, error: 'Thread busy' });
+	});
+
+	test('cancelling stops the run and returns at once', async () => {
+		const cts = store.add(new CancellationTokenSource());
+		const stream = nextStream(ai);
+		const reply = requestInlineEdit(ai, 'p', cts.token);
+		await stream;
+		cts.cancel();
+		assert.deepStrictEqual(await reply, { ok: false, error: 'Cancelled.' });
+		assert.deepStrictEqual(ai.cancelledThreads, [ai.requests[0].threadId]);
+	});
+
+	test('reports a reply with missing chunks instead of returning part of it', async () => {
+		const stream = nextStream(ai);
+		const reply = requestInlineEdit(ai, 'p', CancellationToken.None);
+		await stream;
+		ai.readResponse = async () => ({ ok: true, value: { streamId: ai.streamIds[0], chunks: [], nextCursor: 3, done: false, truncated: true } });
+		assert.strictEqual((await reply).ok, false);
+	});
+});

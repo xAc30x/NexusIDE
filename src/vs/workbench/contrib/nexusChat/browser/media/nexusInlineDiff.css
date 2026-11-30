@@ -1,0 +1,71 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* Lines the suggestion removes: red, in place. */
+.monaco-editor .nexus-inline-diff-removed {
+	background-color: var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground));
+}
+
+.monaco-editor .nexus-inline-diff-removed-margin {
+	background-color: var(--vscode-diffEditorGutter-removedLineBackground, var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground)));
+}
+
+/* Lines the suggestion adds: green, in the gap below the Accept/Reject bar. */
+.monaco-editor .nexus-inline-diff-added {
+	position: relative;
+	background-color: var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground));
+}
+
+.monaco-editor .nexus-inline-diff-added-margin {
+	background-color: var(--vscode-diffEditorGutter-insertedLineBackground, var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground)));
+}
+
+.monaco-editor .nexus-inline-diff-bar {
+	/* Shrink-wrapped, since the editor places it as a floating widget. */
+	width: max-content;
+	display: flex;
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: 6px;
+	padding-left: 4px;
+}
+
+.monaco-editor .nexus-inline-diff-bar .monaco-button {
+	flex: none;
+	width: auto;
+	padding: 0 8px;
+	line-height: 18px;
+}
+
+/* The Ctrl+K prompt box above the selected lines. */
+.monaco-editor .nexus-inline-edit-prompt {
+	box-sizing: border-box;
+	padding: 4px 8px;
+	border: 1px solid var(--vscode-editorWidget-border, transparent);
+	border-radius: 4px;
+	background-color: var(--vscode-editorWidget-background);
+	/* Fixed sizes: the box fills a gap of a fixed height (nexusInlineEditPrompt.ts). */
+	font-family: var(--vscode-font-family);
+	font-size: 13px;
+	line-height: 18px;
+}
+
+.monaco-editor .nexus-inline-edit-input .monaco-inputbox > .ibwrapper > .input {
+	height: 26px;
+}
+
+.monaco-editor .nexus-inline-edit-status {
+	height: 18px;
+	padding-top: 2px;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.monaco-editor .nexus-inline-edit-status.error {
+	color: var(--vscode-errorForeground);
+}

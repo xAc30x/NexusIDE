@@ -10,10 +10,12 @@ import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../browser/edit
 import { EditorExtensions, IEditorFactoryRegistry } from '../../../common/editor.js';
 import { NEXUS_AGENTS_EDITOR_ID, NexusAgentsEditorInput, NexusAgentsEditorPane, NexusAgentsEditorSerializer } from './nexusAgentsEditor.js';
 import './nexusAgentsDocumentService.js';
+import './nexusInlineEditController.js';
 import '../common/nexusChatConfiguration.js';
 
-// The main-window chat is the Agent Host chat panel. This contribution only
-// registers the NexusIDE Agents editor. The commands and top bar buttons that
+// The main-window chat is the Agent Host chat panel. This contribution
+// registers the NexusIDE Agents editor and loads the Ctrl+K inline edit
+// (nexusInlineEditController.ts). The commands and top bar buttons that
 // move between windows are desktop-only, in
 // ../electron-browser/nexusAgentsWindow.contribution.ts.
 

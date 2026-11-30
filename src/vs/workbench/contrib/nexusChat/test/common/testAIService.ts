@@ -88,3 +88,16 @@ export class TestAIService extends Disposable implements IAIService {
 		return { ok: true, value: true };
 	}
 }
+
+/** Resolves with the stream id of the next request sent to `ai`. Call it before the request starts. */
+export function nextStream(ai: TestAIService): Promise<string> {
+	return new Promise(resolve => {
+		ai.sendResponse = async request => {
+			ai.sendResponse = undefined;
+			const streamId = ai.hub.createStream();
+			ai.streamIds.push(streamId);
+			resolve(streamId);
+			return { ok: true, value: { threadId: request.threadId, streamId } };
+		};
+	});
+}
