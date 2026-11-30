@@ -81,3 +81,34 @@ Branch `cursor/agent-host-index-f377`, from `b1120121`. The scope was grilled fi
 
 - v2 of the index: embeddings from the host's llama.cpp server, mixed with the lexical scores.
 - Debug mode (slice 2), then Tab autocomplete (slice 3), which will reuse these ignore rules, then cloud agents (slice 4).
+
+## 2026-11-29 20:30 ET — Instant Grep
+
+Branch `Claude/eager-maxwell-a6423e`, replacing xAc30x/NexusIDE#15. The PR's commit was rebased onto `61ff9c04` and then reworked.
+
+### Accomplishments
+
+- Grep and Glob in Copilot, Claude and Codex go through one Agent Host service, `IInstantGrepService`. Index Repositories for Instant Grep (`chat.instantGrep.indexRepositories`) defaults on.
+- Each git commit is indexed once, in a worker thread, under `.git/nexus/crepe/<sha>/` in the common git dir, so linked worktrees share it. On this repository (21,511 files, 276 MB of text) the build took 17–19 s, and the Agent Host's event loop never stalled more than 68 ms during the build or 57 ms during queries.
+- Every query lists the worktree layer from git, so an edit or a new file is found by the next query. Candidate files are matched by the bundled ripgrep, the same engine as the direct scan.
+- With the page cache evicted, an index query took 167–193 ms and the direct scan 725–761 ms. With a warm cache the direct scan was faster (110–140 ms against 170–300 ms), because listing the worktree layer costs about 100 ms per query.
+- Instant Grep tests: 16 passing. The full Agent Host Node suite: 15,641 passing, 4 failing (see Blockers). Type check, oxlint on the changed files and the layers check passed.
+
+### Architectural decisions
+
+- Workspace Trust keeps its default. PR #15 had turned it off for every folder; that change was dropped. Restricted Mode runs no git and writes nothing, and the direct scan answers.
+- Git runs without `safe.directory=*`, with optional locks off and without the fsmonitor hook.
+- The ignore rules are the codebase index's: its default list, the global ignore setting, `.gitignore`, and the root `.cursorignore` then `.nexusignore`. A literal `!path` in `.nexusignore` brings a gitignored file back; wildcard negations of gitignored files do not.
+- The direct scan answers until an index is built, when the pattern has no literal of four or more characters, for case-insensitive searches, and for nested checkouts that are not submodules.
+
+### Fixes
+
+- PR #15 built the index on the first query, on the Agent Host thread, with one `git` process per file; on this repository that blocked for about seven minutes and then crashed. It also kept one snapshot per repository, so later edits and new files were never found, and its literal extraction dropped true hits for patterns such as `(a|b)c` and `\x50`.
+
+### Blockers
+
+- Four tests on main expect agents to get no `grep` and `glob` tools: three in `codexCreateChat.test.ts` and one in `copilotAgent.test.ts`. Updating them needs approval.
+
+### Next steps
+
+- Skip the per-query git listing when the file monitor reports no change, so warm-cache queries beat the direct scan.
