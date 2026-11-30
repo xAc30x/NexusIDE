@@ -34,3 +34,35 @@
 	padding: 0 8px;
 	line-height: 18px;
 }
+
+/* The Ctrl+K prompt box above the selected lines. */
+.monaco-editor .nexus-inline-edit-prompt {
+	box-sizing: border-box;
+	max-width: 640px;
+	padding: 4px 8px;
+	border: 1px solid var(--vscode-editorWidget-border, transparent);
+	border-radius: 4px;
+	background-color: var(--vscode-editorWidget-background);
+	/* Fixed sizes: the box sits in a view zone of a fixed height (nexusInlineEditPrompt.ts). */
+	font-family: var(--vscode-font-family);
+	font-size: 13px;
+	line-height: 18px;
+}
+
+.monaco-editor .nexus-inline-edit-input .monaco-inputbox > .ibwrapper > .input {
+	height: 26px;
+}
+
+.monaco-editor .nexus-inline-edit-status {
+	height: 18px;
+	padding-top: 2px;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.monaco-editor .nexus-inline-edit-status.error {
+	color: var(--vscode-errorForeground);
+}
