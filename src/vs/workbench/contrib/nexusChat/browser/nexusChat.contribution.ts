@@ -10,6 +10,7 @@ import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../browser/edit
 import { EditorExtensions, IEditorFactoryRegistry } from '../../../common/editor.js';
 import { NEXUS_AGENTS_EDITOR_ID, NexusAgentsEditorInput, NexusAgentsEditorPane, NexusAgentsEditorSerializer } from './nexusAgentsEditor.js';
 import './nexusAgentsDocumentService.js';
+import './nexusInlineEditKeybinding.js';
 import '../common/nexusChatConfiguration.js';
 
 // The main-window chat is the Agent Host chat panel. This contribution only
