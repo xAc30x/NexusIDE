@@ -16,7 +16,7 @@ import { NullLogService } from '../../../log/common/log.js';
 import { AIPermissionDecision, AIResult, AIStreamChunk, IAIMessageRequest } from '../../common/ai.js';
 import { IAIPermissionRequest, IAIRunSink } from '../../common/aiProvider.js';
 import { AIService } from '../../common/aiService.js';
-import { buildClaudeCliArgs, CLAUDE_CLI_PROVIDER_ID, ClaudeCliAdapter, IClaudeCliAdapterOptions } from '../../node/claudeCliAdapter.js';
+import { buildClaudeCliArgs, CLAUDE_CLI_PROVIDER_ID, ClaudeCliAdapter, EDIT_INSTRUCTIONS, IClaudeCliAdapterOptions } from '../../node/claudeCliAdapter.js';
 
 /**
  * Stand-in for the `claude` CLI. The prompt read from stdin selects what it
@@ -247,7 +247,7 @@ suite('ClaudeCliAdapter', function () {
 	});
 
 	test('every mode ignores the settings files and MCP servers of the working folder', () => {
-		for (const mode of ['ask', 'plan', 'agent', 'debug'] as const) {
+		for (const mode of ['ask', 'plan', 'agent', 'debug', 'edit'] as const) {
 			const args = buildClaudeCliArgs(request('p', { mode }));
 			assert.ok(args.includes('--restricted'), `${mode} mode must pass --restricted`);
 			assert.ok(args.includes('--strict-mcp-config'), `${mode} mode must pass --strict-mcp-config`);
@@ -271,7 +271,7 @@ suite('ClaudeCliAdapter', function () {
 	});
 
 	test('builds debug arguments: the agent approval flow plus debugging instructions', () => {
-		assert.deepStrictEqual([...adapter.supportedModes], ['ask', 'plan', 'agent', 'debug']);
+		assert.deepStrictEqual([...adapter.supportedModes], ['ask', 'plan', 'agent', 'debug', 'edit']);
 		const agent = buildClaudeCliArgs(request('secret prompt', { mode: 'agent' }));
 		const debug = buildClaudeCliArgs(request('secret prompt', { mode: 'debug' }));
 		assert.deepStrictEqual(debug.slice(0, agent.length), agent);
@@ -280,6 +280,20 @@ suite('ClaudeCliAdapter', function () {
 		assert.ok(instructions.includes('Root cause') && instructions.includes('<problems>'), instructions);
 		assert.strictEqual(debug.length, agent.length + 2);
 		assert.ok(!debug.some(arg => arg.includes('secret prompt')), 'the prompt is never an argument');
+	});
+
+	test('builds edit arguments with no tools and the inline edit instructions', () => {
+		const edit = buildClaudeCliArgs(request('secret prompt', { mode: 'edit', model: 'opus' }));
+		assert.deepStrictEqual(edit.slice(8, 12), ['--tools', '', '--permission-mode', 'dontAsk']);
+		assert.deepStrictEqual(edit.slice(12, 14), ['--append-system-prompt', EDIT_INSTRUCTIONS]);
+		assert.deepStrictEqual(edit.slice(14), ['--model', 'opus']);
+		assert.ok(EDIT_INSTRUCTIONS.includes('<selection>') && EDIT_INSTRUCTIONS.includes('<instruction>'), EDIT_INSTRUCTIONS);
+		assert.ok(!edit.includes('--input-format') && !edit.includes('--permission-prompt-tool') && !edit.includes('--allowedTools'), 'edit mode never asks for tool approvals');
+		assert.ok(!edit.some(arg => arg.includes('secret prompt')), 'the prompt is never an argument');
+	});
+
+	test('edit mode runs without a working directory and streams the reply', async () => {
+		assert.deepStrictEqual(await collect('success', { mode: 'edit' }), ['Hello ', 'world']);
 	});
 
 	test('debug mode asks for approval before each tool, like agent mode', async () => {

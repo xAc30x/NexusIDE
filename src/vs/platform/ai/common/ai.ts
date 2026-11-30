@@ -27,8 +27,11 @@ export type AIResult<T> =
  * - `agent`: may read and write files and run terminal commands.
  * - `debug`: like `agent`, focused on reproducing a bug, explaining its root cause and fixing it.
  *   The chat panel calls it Fix mode, so it is not confused with the Run and Debug view.
+ * - `edit`: rewrites one selection in the editor (Ctrl+K). No tools at all: the
+ *   selection and nearby lines are in the prompt, and the reply is only the new code.
+ *   Nothing is written to disk; the editor shows the change for the user to accept.
  */
-export const AI_EXECUTION_MODES = ['ask', 'plan', 'agent', 'debug'] as const;
+export const AI_EXECUTION_MODES = ['ask', 'plan', 'agent', 'debug', 'edit'] as const;
 export type AIExecutionMode = typeof AI_EXECUTION_MODES[number];
 
 /**
