@@ -18,7 +18,7 @@ import { CompletionTriggerCharacter, IAgentHostCompletionItemProvider, type IAge
 import { IAgentHostFileCompletionRoots, resolveAgentHostFileCompletionRoots } from './agentHostFileCompletionUtils.js';
 import { AgentHostStateManager } from './agentHostStateManager.js';
 import { AgentHostWorkspaceFiles } from './agentHostWorkspaceFiles.js';
-import { isBlockedForAgent, negatedMentionPaths } from './instantGrep/instantGrepIgnore.js';
+import { InstantGrepIgnore, negatedPaths } from './instantGrep/instantGrepIgnore.js';
 
 /** Maximum number of completion items returned per call. */
 const MAX_RESULTS = 50;
@@ -145,6 +145,8 @@ export class AgentHostFileCompletionProvider implements IAgentHostCompletionItem
 			return [];
 		}
 
+		// Paths Instant Grep leaves out stay out of `@` mentions too, and a literal `!` rule in `.nexusignore` brings one back.
+		const ignores = await Promise.all(roots.logicalRoots.map(owner => owner.scheme === 'file' ? InstantGrepIgnore.load(owner.fsPath).catch(() => undefined) : undefined));
 		const query = prepareQuery(at.token);
 		const candidates: IFileCompletionCandidate[] = [];
 		const candidateCountByOwner = new Array<number>(roots.logicalRoots.length).fill(0);
@@ -164,7 +166,7 @@ export class AgentHostFileCompletionProvider implements IAgentHostCompletionItem
 				if (relativePath === undefined) {
 					continue;
 				}
-				if (owner.scheme === 'file' && isBlockedForAgent(owner.fsPath, relativePath)) {
+				if (ignores[ownerIndex]?.ignores(relativePath)) {
 					continue;
 				}
 				seen.add(key);
@@ -174,15 +176,11 @@ export class AgentHostFileCompletionProvider implements IAgentHostCompletionItem
 		}
 		for (let ownerIndex = 0; ownerIndex < roots.logicalRoots.length; ownerIndex++) {
 			const owner = roots.logicalRoots[ownerIndex];
-			if (owner.scheme !== 'file') {
+			const ignore = ignores[ownerIndex];
+			if (!ignore) {
 				continue;
 			}
-			let extras: readonly string[] = [];
-			try {
-				extras = negatedMentionPaths(owner.fsPath);
-			} catch {
-				extras = [];
-			}
+			const extras = await negatedPaths(owner.fsPath, ignore).catch(() => []);
 			for (const relativePath of extras) {
 				const uri = URI.joinPath(owner, relativePath);
 				const key = extUriBiasedIgnorePathCase.getComparisonKey(uri);

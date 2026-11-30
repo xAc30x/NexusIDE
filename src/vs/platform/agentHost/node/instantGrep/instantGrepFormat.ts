@@ -3,224 +3,152 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { closeSync, openSync, readFileSync, readSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { promises as fs } from 'fs';
+import { endianness } from 'os';
+import { join } from '../../../../base/common/path.js';
 
-/** Nexus postings format. Version 4 is not a byte-compatibility promise. */
-export const INSTANT_GREP_VERSION = 4;
+/** Nexus postings format. A different version is rebuilt, never read. */
+export const INSTANT_GREP_VERSION = 5;
 
-const INDEX_MAGIC = Buffer.from('NXG4');
-const POSTINGS_MAGIC = Buffer.from('NXP4');
-const FLAG_MUST_SCAN = 1;
+/** The document is larger than the gram limit, so every grep reads it. */
+export const DOCUMENT_MUST_SCAN = 1;
+/** The document holds a NUL byte. Glob lists it; grep skips it like ripgrep does. */
+export const DOCUMENT_BINARY = 2;
 
-export interface IIndexDocument {
-	readonly path: string;
-	readonly grams: readonly string[];
-	readonly mustScan: boolean;
-}
+const INDEX_FILE = 'index.bin';
+const POSTINGS_FILE = 'postings.bin';
+const PATHS_FILE = 'paths.json';
+const METADATA_FILE = 'metadata.json';
 
-export interface IMappedIndex {
+export interface IInstantGrepMetadata {
 	readonly version: number;
+	readonly git_revision: string;
+	readonly buckets: number;
+	readonly documents: number;
+	/** Digest of the ignore rules the index was built under. */
+	readonly ignore: string;
+}
+
+/**
+ * One indexed commit. `offsets` has `buckets + 1` entries, and the document ids of bucket `b` are
+ * `postings[offsets[b], offsets[b + 1])`, ascending.
+ */
+export interface IInstantGrepIndexData {
+	readonly sha: string;
+	readonly ignore: string;
+	readonly buckets: number;
 	readonly paths: readonly string[];
-	readonly mustScan: ReadonlySet<number>;
-	lookup(hash: bigint): readonly number[];
-	dispose(): void;
+	readonly flags: Uint8Array;
+	readonly offsets: Uint32Array;
+	readonly postings: Uint32Array;
 }
 
-interface IHashEntry {
-	readonly hash: bigint;
-	readonly offset: number;
+/** The bytes of `values` in little-endian order: the array's own memory where the platform is little-endian. */
+function littleEndian(values: Uint32Array): Buffer {
+	if (endianness() === 'LE') {
+		return Buffer.from(values.buffer, values.byteOffset, values.byteLength);
+	}
+	const buffer = Buffer.allocUnsafe(values.length * 4);
+	for (let i = 0; i < values.length; i++) {
+		buffer.writeUInt32LE(values[i], i * 4);
+	}
+	return buffer;
 }
 
-export function writeIndex(dir: string, sha: string, docs: readonly IIndexDocument[], hashOf: (gram: string) => bigint): void {
-	const postings: { hash: bigint; ids: number[] }[] = [];
-	const byHash = new Map<bigint, number[]>();
-	docs.forEach((doc, id) => {
-		const seen = new Set<bigint>();
-		for (const gram of doc.grams) {
-			const hash = hashOf(gram);
-			if (seen.has(hash)) {
-				continue;
-			}
-			seen.add(hash);
-			let ids = byHash.get(hash);
-			if (!ids) {
-				ids = [];
-				byHash.set(hash, ids);
-			}
-			ids.push(id);
-		}
-	});
-	const hashes = [...byHash.keys()].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
-	for (const hash of hashes) {
-		postings.push({ hash, ids: byHash.get(hash) ?? [] });
-	}
-
-	const pathParts: Buffer[] = [];
-	for (const doc of docs) {
-		const path = Buffer.from(doc.path, 'utf8');
-		const header = Buffer.alloc(4 + path.length + 1);
-		header.writeUInt32LE(path.length, 0);
-		path.copy(header, 4);
-		header.writeUInt8(doc.mustScan ? FLAG_MUST_SCAN : 0, 4 + path.length);
-		pathParts.push(header);
-	}
-	const pathTable = Buffer.concat(pathParts);
-	const listParts: Buffer[] = [];
-	const entries: IHashEntry[] = [];
-	let cursor = POSTINGS_MAGIC.length + 8 + pathTable.length;
-	for (const posting of postings) {
-		entries.push({ hash: posting.hash, offset: cursor });
-		const list = Buffer.alloc(4 + posting.ids.length * 4);
-		list.writeUInt32LE(posting.ids.length, 0);
-		posting.ids.forEach((id, index) => list.writeUInt32LE(id, 4 + index * 4));
-		listParts.push(list);
-		cursor += list.length;
-	}
-
-	const postingsHeader = Buffer.alloc(POSTINGS_MAGIC.length + 8);
-	POSTINGS_MAGIC.copy(postingsHeader, 0);
-	postingsHeader.writeUInt32LE(INSTANT_GREP_VERSION, 4);
-	postingsHeader.writeUInt32LE(docs.length, 8);
-	writeFileSync(join(dir, 'postings.bin'), Buffer.concat([postingsHeader, pathTable, ...listParts]));
-
-	const table = Buffer.alloc(INDEX_MAGIC.length + 8 + entries.length * 16);
-	INDEX_MAGIC.copy(table, 0);
-	table.writeUInt32LE(INSTANT_GREP_VERSION, 4);
-	table.writeUInt32LE(entries.length, 8);
-	entries.forEach((entry, entryIndex) => {
-		const at = 12 + entryIndex * 16;
-		table.writeBigUInt64LE(entry.hash, at);
-		table.writeBigUInt64LE(BigInt(entry.offset), at + 8);
-	});
-	writeFileSync(join(dir, 'index.bin'), table);
-	writeFileSync(join(dir, 'metadata.json'), JSON.stringify({ version: INSTANT_GREP_VERSION, git_revision: sha }));
+/** Writes an index into `dir`, which must exist. The metadata is written last, so a directory without it is incomplete. */
+export async function writeIndex(dir: string, data: IInstantGrepIndexData): Promise<void> {
+	await fs.writeFile(join(dir, INDEX_FILE), littleEndian(data.offsets));
+	await fs.writeFile(join(dir, POSTINGS_FILE), littleEndian(data.postings));
+	await fs.writeFile(join(dir, PATHS_FILE), JSON.stringify({ paths: data.paths, flags: Array.from(data.flags) }));
+	const metadata: IInstantGrepMetadata = { version: INSTANT_GREP_VERSION, git_revision: data.sha, buckets: data.buckets, documents: data.paths.length, ignore: data.ignore };
+	await fs.writeFile(join(dir, METADATA_FILE), JSON.stringify(metadata));
 }
 
-export function readMetadata(dir: string): { version: number; git_revision: string } | undefined {
+/** The metadata of a complete index of the current version, or `undefined`. */
+export async function readMetadata(dir: string): Promise<IInstantGrepMetadata | undefined> {
 	try {
-		const parsed = JSON.parse(readFileSync(join(dir, 'metadata.json'), 'utf8')) as { version?: unknown; git_revision?: unknown };
-		if (parsed.version !== INSTANT_GREP_VERSION || typeof parsed.git_revision !== 'string') {
+		const parsed = JSON.parse(await fs.readFile(join(dir, METADATA_FILE), 'utf8')) as Partial<IInstantGrepMetadata>;
+		if (parsed.version !== INSTANT_GREP_VERSION || typeof parsed.git_revision !== 'string' || typeof parsed.buckets !== 'number' || typeof parsed.documents !== 'number' || typeof parsed.ignore !== 'string') {
 			return undefined;
 		}
-		return { version: INSTANT_GREP_VERSION, git_revision: parsed.git_revision };
+		return parsed as IInstantGrepMetadata;
 	} catch {
 		return undefined;
 	}
 }
 
-/** Reads the hash table from `index.bin`. Posting lists are read by offset; path records are resolved once. */
-export function mapIndex(dir: string): IMappedIndex | undefined {
-	let fd: number | undefined;
-	try {
-		const meta = readMetadata(dir);
-		if (!meta) {
-			return undefined;
-		}
-		const table = readFileSync(join(dir, 'index.bin'));
-		if (table.length < 12 || !table.subarray(0, 4).equals(INDEX_MAGIC) || table.readUInt32LE(4) !== INSTANT_GREP_VERSION) {
-			return undefined;
-		}
-		const count = table.readUInt32LE(8);
-		if (table.length < 12 + count * 16) {
-			return undefined;
-		}
-		const entries: IHashEntry[] = new Array(count);
-		for (let i = 0; i < count; i++) {
-			const at = 12 + i * 16;
-			entries[i] = { hash: table.readBigUInt64LE(at), offset: Number(table.readBigUInt64LE(at + 8)) };
-		}
-		fd = openSync(join(dir, 'postings.bin'), 'r');
-		const header = Buffer.alloc(12);
-		if (readSync(fd, header, 0, 12, 0) !== 12 || !header.subarray(0, 4).equals(POSTINGS_MAGIC) || header.readUInt32LE(4) !== INSTANT_GREP_VERSION) {
-			closeSync(fd);
-			return undefined;
-		}
-		const fileCount = header.readUInt32LE(8);
-		const paths: string[] = new Array(fileCount);
-		const mustScan = new Set<number>();
-		let cursor = 12;
-		const lenBuf = Buffer.alloc(4);
-		for (let i = 0; i < fileCount; i++) {
-			if (readSync(fd, lenBuf, 0, 4, cursor) !== 4) {
-				closeSync(fd);
-				return undefined;
-			}
-			const length = lenBuf.readUInt32LE(0);
-			const body = Buffer.alloc(length + 1);
-			if (readSync(fd, body, 0, body.length, cursor + 4) !== body.length) {
-				closeSync(fd);
-				return undefined;
-			}
-			paths[i] = body.subarray(0, length).toString('utf8');
-			if (body[length] & FLAG_MUST_SCAN) {
-				mustScan.add(i);
-			}
-			cursor += 4 + body.length;
-		}
-		const postingsFd = fd;
-		fd = undefined;
-		return {
-			version: INSTANT_GREP_VERSION,
-			paths,
-			mustScan,
-			lookup(hash: bigint): readonly number[] {
-				const offset = findOffset(entries, hash);
-				if (offset === undefined) {
-					return [];
-				}
-				const countBuf = Buffer.alloc(4);
-				if (readSync(postingsFd, countBuf, 0, 4, offset) !== 4) {
-					return [];
-				}
-				const ids = countBuf.readUInt32LE(0);
-				if (ids === 0) {
-					return [];
-				}
-				const body = Buffer.alloc(ids * 4);
-				if (readSync(postingsFd, body, 0, body.length, offset + 4) !== body.length) {
-					return [];
-				}
-				const out = new Array<number>(ids);
-				for (let i = 0; i < ids; i++) {
-					out[i] = body.readUInt32LE(i * 4);
-				}
-				return out;
-			},
-			dispose(): void {
-				try {
-					closeSync(postingsFd);
-				} catch {
-					// Already closed.
-				}
-			},
-		};
-	} catch {
-		if (fd !== undefined) {
-			try {
-				closeSync(fd);
-			} catch {
-				// Already closed.
-			}
-		}
-		return undefined;
-	}
-}
+/**
+ * Reads one index directory. The path table is held in memory; bucket offsets and posting lists are read from disk on
+ * each lookup, so a large index costs little memory in the Agent Host.
+ */
+export class InstantGrepIndexReader {
 
-function findOffset(entries: readonly IHashEntry[], hash: bigint): number | undefined {
-	let lo = 0;
-	let hi = entries.length - 1;
-	while (lo <= hi) {
-		const mid = (lo + hi) >> 1;
-		const value = entries[mid].hash;
-		if (value === hash) {
-			return entries[mid].offset;
+	private readonly _ids = new Map<string, number>();
+
+	private constructor(
+		readonly dir: string,
+		readonly sha: string,
+		readonly buckets: number,
+		readonly paths: readonly string[],
+		readonly flags: readonly number[],
+		private readonly _index: fs.FileHandle,
+		private readonly _postings: fs.FileHandle,
+	) {
+		paths.forEach((path, id) => this._ids.set(path, id));
+	}
+
+	/** Opens the index in `dir`, or resolves `undefined` when it is missing, incomplete or of another version. */
+	static async open(dir: string): Promise<InstantGrepIndexReader | undefined> {
+		const metadata = await readMetadata(dir);
+		if (!metadata) {
+			return undefined;
 		}
-		if (value < hash) {
-			lo = mid + 1;
-		} else {
-			hi = mid - 1;
+		let index: fs.FileHandle | undefined;
+		let postings: fs.FileHandle | undefined;
+		try {
+			const table = JSON.parse(await fs.readFile(join(dir, PATHS_FILE), 'utf8')) as { paths?: unknown; flags?: unknown };
+			const paths = Array.isArray(table.paths) ? table.paths.filter((path): path is string => typeof path === 'string') : [];
+			const flags = Array.isArray(table.flags) ? table.flags.map(flag => typeof flag === 'number' ? flag : 0) : [];
+			index = await fs.open(join(dir, INDEX_FILE), 'r');
+			postings = await fs.open(join(dir, POSTINGS_FILE), 'r');
+			if (paths.length !== metadata.documents || flags.length !== paths.length || (await index.stat()).size !== (metadata.buckets + 1) * 4) {
+				throw new Error('Instant Grep index is incomplete');
+			}
+			return new InstantGrepIndexReader(dir, metadata.git_revision, metadata.buckets, paths, flags, index, postings);
+		} catch {
+			await index?.close().catch(() => undefined);
+			await postings?.close().catch(() => undefined);
+			return undefined;
 		}
 	}
-	return undefined;
+
+	/** The document id of `path`, or `undefined` when the commit does not hold it. */
+	id(path: string): number | undefined {
+		return this._ids.get(path);
+	}
+
+	/** The ascending ids of the documents that hold a gram in `bucket`. */
+	async lookup(bucket: number): Promise<Uint32Array> {
+		const range = Buffer.alloc(8);
+		const { bytesRead } = await this._index.read(range, 0, 8, bucket * 4);
+		if (bytesRead !== 8) {
+			return new Uint32Array(0);
+		}
+		const start = range.readUInt32LE(0);
+		const count = range.readUInt32LE(4) - start;
+		if (count <= 0) {
+			return new Uint32Array(0);
+		}
+		const body = Buffer.alloc(count * 4);
+		const read = await this._postings.read(body, 0, body.length, start * 4);
+		const ids = new Uint32Array(Math.floor(read.bytesRead / 4));
+		for (let i = 0; i < ids.length; i++) {
+			ids[i] = body.readUInt32LE(i * 4);
+		}
+		return ids;
+	}
+
+	async dispose(): Promise<void> {
+		await Promise.all([this._index.close().catch(() => undefined), this._postings.close().catch(() => undefined)]);
+	}
 }

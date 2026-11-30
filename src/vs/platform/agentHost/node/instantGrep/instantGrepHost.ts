@@ -3,24 +3,41 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, watch, type FSWatcher } from 'fs';
-import { dirname, isAbsolute, join, resolve, sep } from 'path';
+import { createHash } from 'crypto';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import { Worker } from 'worker_threads';
 import { parse } from '../../../../base/common/glob.js';
+import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { FileAccess } from '../../../../base/common/network.js';
+import { isAbsolute, join, relative, resolve, sep } from '../../../../base/common/path.js';
+import { generateUuid } from '../../../../base/common/uuid.js';
+import { rgDiskPath } from '../../../../base/node/ripgrep.js';
 import type { IInstantGrepStatus } from '../../common/instantGrep.js';
-import { cacheDirectory, chooseCachedSha, diffNameStatus, driftedFrom, findGitRoot, gitHead, isSubmodule, listCommitFiles, listSubmodules, readCommitFile } from './instantGrepGit.js';
-import { mapIndex, writeIndex, type IIndexDocument, type IMappedIndex } from './instantGrepFormat.js';
-import { loadIgnore, walkIncluded } from './instantGrepIgnore.js';
-import { buildAll, buildCovering, fnv1a64, literalGroups } from './instantGrepNgrams.js';
-import { directScan, matchLines, relativeTo, type IGrepMatch } from './instantGrepScan.js';
+import { getCodebaseIndexBaseIgnoreContent } from '../codebaseIndex/codebaseIndexIgnore.js';
+import type { IInstantGrepBuildRequest, InstantGrepBuildResult } from './instantGrepBuild.js';
+import { DOCUMENT_BINARY, DOCUMENT_MUST_SCAN, InstantGrepIndexReader, readMetadata } from './instantGrepFormat.js';
+import { cacheDirectory, chooseCachedSha, diffNameStatus, driftedFrom, findGitRoot, gitHead, listSubmodules, listUntracked } from './instantGrepGit.js';
+import { InstantGrepIgnore, negatedPaths, readIgnoreTexts } from './instantGrepIgnore.js';
+import { buildCovering, gramBucket, literalGroups } from './instantGrepNgrams.js';
+import { grepFiles, scanFiles, scanGrep, type IGrepMatch, type IGrepQuery, type IRipgrepContext } from './instantGrepScan.js';
+import type { InstantGrepWorkerResponse } from './instantGrepWorkerMain.js';
 
 const MAX_RESULTS = 200;
-const MAX_NGRAM_BYTES = 1024 * 1024;
-const DELETED: ILayerEntry = { kind: 'delete', text: '', mustScan: false };
+/** A repository with more indexable files or text than this is answered by the direct scan. */
+const MAX_INDEX_FILES = 250_000;
+const MAX_INDEX_TEXT_BYTES = 512 * 1024 * 1024;
+/** How long a failed build waits before the same commit is tried again. */
+const BUILD_RETRY_MS = 10 * 60 * 1000;
 
 export interface IInstantGrepHostOptions {
-	readonly watch?: boolean;
-	readonly failBuild?: boolean;
-	readonly hash?: (gram: string) => bigint;
+	/** Builds one index. Defaults to a worker thread per build. */
+	readonly builder?: (request: IInstantGrepBuildRequest) => Promise<InstantGrepBuildResult>;
+	/** Fixed bucket count, so tests can force gram collisions. */
+	readonly buckets?: number;
+	/** Patterns from `chat.agentHost.codebaseIndex.globalIgnore`, applied like the codebase index applies them. */
+	readonly globalIgnore?: () => readonly string[];
+	readonly onError?: (message: string, error: unknown) => void;
 }
 
 export interface IInstantGrepRequest {
@@ -30,27 +47,16 @@ export interface IInstantGrepRequest {
 	readonly pattern: string;
 	readonly glob?: string;
 	readonly caseInsensitive?: boolean;
+	/** Index Repositories for Instant Grep. When off, the direct scan answers. */
 	readonly enabled: boolean;
+	/** Restricted Mode: no git runs and nothing is written; the direct scan answers. */
 	readonly restricted: boolean;
 }
 
 export interface IInstantGrepResult {
 	readonly text: string;
+	/** `index` when every part of the answer came from an index, otherwise `scan`. */
 	readonly source: 'index' | 'scan';
-	readonly generation: number;
-}
-
-interface ILayerEntry {
-	readonly kind: 'add' | 'modify' | 'delete';
-	readonly text: string;
-	readonly mustScan: boolean;
-}
-
-interface IRepoState {
-	readonly sha: string;
-	readonly indexDir: string;
-	readonly baseline: ReadonlySet<string>;
-	readonly layer: Map<string, ILayerEntry>;
 }
 
 const TOOL_NAMES = new Set(['grep', 'glob', 'Grep', 'Glob']);
@@ -90,391 +96,433 @@ export function getSharedInstantGrepHost(): InstantGrepHost {
 	return sharedHost;
 }
 
-/**
- * One grep implementation. Copilot, Claude, and Codex all call this.
- * A query does not reset and does not write a commit directory.
- */
-export async function dispatchInstantGrep(host: InstantGrepHost, request: IInstantGrepRequest): Promise<IInstantGrepResult> {
-	const roots = request.roots.map(root => resolve(root)).filter(root => root.length > 0);
-	if (roots.length === 0 || !request.pattern) {
-		return { text: emptyText(request.kind), source: 'scan', generation: 0 };
-	}
-	const scopes = resolveScopes(roots, request.paths);
-	const parts: IInstantGrepResult[] = [];
-	for (const scope of scopes) {
-		parts.push(await searchScope(host, request, scope.root, scope.scope));
-	}
-	return parts.length === 1 ? parts[0] : mergeResults(request.kind, parts);
+/** One grep implementation. Copilot, Claude, and Codex all call this. */
+export function dispatchInstantGrep(host: InstantGrepHost, request: IInstantGrepRequest): Promise<IInstantGrepResult> {
+	return host.search(request);
 }
 
-export class InstantGrepHost {
-	private readonly _hash: (gram: string) => bigint;
-	private readonly _states = new Map<string, IRepoState>();
-	private readonly _clients = new Map<string, GrepClient>();
-	private readonly _generation = new Map<string, number>();
-	private readonly _watchers = new Map<string, FSWatcher>();
+type LayerKind = 'add' | 'modify' | 'delete';
+
+/** What one scope contributed, with paths relative to the request's root. */
+interface IScopeResult {
+	readonly matches: readonly IGrepMatch[];
+	readonly paths: readonly string[];
+	readonly truncated: boolean;
+	readonly invalidPattern?: string;
+	readonly source: 'index' | 'scan';
+}
+
+/**
+ * Instant Grep. Each git checkout is indexed once per commit in a worker thread, under the common git dir, so linked
+ * worktrees share the cache. A query reads the index of the commit and the worktree layer, which git lists afresh on
+ * every query, so edits by the user and by agents are seen at once. Until an index can answer, and when the setting is
+ * off, the folder is not a git checkout, Restricted Mode is on or the pattern has no literal to look up, the direct scan
+ * answers with ripgrep under the same ignore rules.
+ */
+export class InstantGrepHost extends Disposable {
+
+	private readonly _repos = new Map<string, RepoIndex>();
+	private readonly _gitRoots = new Map<string, Promise<string | undefined>>();
+	private readonly _workers = new Set<Worker>();
+	private readonly _baseIgnoreFile = join(tmpdir(), `instant-grep-${generateUuid()}.ignore`);
+	private _baseIgnoreContent: Promise<void> | undefined;
+	private _baseIgnoreWritten: string | undefined;
+	private _rgPath: Promise<string> | undefined;
 
 	constructor(private readonly _options: IInstantGrepHostOptions = {}) {
-		this._hash = _options.hash ?? fnv1a64;
+		super();
+		this._register(toDisposable(() => {
+			for (const repo of this._repos.values()) {
+				repo.dispose();
+			}
+			this._repos.clear();
+			for (const worker of this._workers) {
+				void worker.terminate();
+			}
+			this._workers.clear();
+			void fs.rm(this._baseIgnoreFile, { force: true }).catch(() => undefined);
+		}));
 	}
 
-	/** Loads or rebuilds the cache. Restricted Mode returns without writing. */
-	open(root: string, options?: { restricted?: boolean }): void {
+	/**
+	 * Loads or builds the index of the checkout that holds `root` and of its submodules, and resolves once they can
+	 * answer. Restricted Mode returns at once, without running git or writing anything.
+	 */
+	async open(root: string, options?: { readonly restricted?: boolean }): Promise<void> {
 		if (options?.restricted) {
 			return;
 		}
-		const gitRoot = findGitRoot(root);
+		const gitRoot = await this._gitRoot(root);
 		if (!gitRoot) {
 			return;
 		}
-		this.openRepo(gitRoot);
-		for (const rel of listSubmodules(gitRoot)) {
-			const child = findGitRoot(join(gitRoot, rel));
+		const repo = this._repo(gitRoot);
+		await repo.whenReady();
+		for (const submodule of await repo.submodules()) {
+			const child = await this._gitRoot(join(gitRoot, submodule));
 			if (child && child !== gitRoot) {
-				this.openRepo(child);
+				await this._repo(child).whenReady();
 			}
 		}
 	}
 
-	/**
-	 * A new Grep client. Reports the two counts and leaves the commit
-	 * directory unchanged.
-	 */
-	resetIndexToHead(root: string): IInstantGrepStatus {
-		const gitRoot = findGitRoot(root);
-		if (!gitRoot) {
+	/** The commit and worktree document counts of the checkout that holds `root`, for the renderer. */
+	async status(root: string): Promise<IInstantGrepStatus> {
+		const gitRoot = await this._gitRoot(root);
+		const repo = gitRoot ? this._repos.get(gitRoot) : undefined;
+		const reader = repo?.reader;
+		if (!repo || !reader) {
 			return { commitDocuments: 0, worktreeDocuments: 0 };
 		}
-		if (!this._states.has(gitRoot)) {
-			return { commitDocuments: 0, worktreeDocuments: 0 };
-		}
-		this.installClient(gitRoot);
-		for (const rel of listSubmodules(gitRoot)) {
-			const child = findGitRoot(join(gitRoot, rel));
-			if (child && this._states.has(child)) {
-				this.installClient(child);
+		const layer = await repo.layer(reader, await this._ignore(repo.root));
+		let worktreeDocuments = 0;
+		for (const kind of layer.values()) {
+			if (kind !== 'delete') {
+				worktreeDocuments++;
 			}
 		}
-		return this._clients.get(gitRoot)?.status() ?? { commitDocuments: 0, worktreeDocuments: 0 };
+		return { commitDocuments: reader.paths.length, worktreeDocuments };
 	}
 
-	/** The watcher applies a pending edit through tracked state. */
-	applyPending(root: string, relativePath: string): void {
-		const abs = isAbsolute(relativePath) ? relativePath : join(root, relativePath);
-		const gitRoot = findGitRoot(dirname(abs)) ?? findGitRoot(root);
-		if (!gitRoot) {
-			return;
+	async search(request: IInstantGrepRequest): Promise<IInstantGrepResult> {
+		if (request.roots.length === 0 || !request.pattern) {
+			return { text: emptyText(request.kind), source: 'scan' };
 		}
-		const state = this._states.get(gitRoot);
-		if (!state) {
-			return;
+		// Git reports real paths, so roots and scopes are compared as real paths too.
+		const roots = await Promise.all(request.roots.map(realPath));
+		const parts: IScopeResult[] = [];
+		for (const { root, scope } of resolveScopes(roots, request.paths)) {
+			parts.push(await this._searchScope(request, root, await realPath(scope)));
 		}
-		const rel = relativeTo(gitRoot, abs);
-		if (!rel || rel.startsWith('..') || rel === '.git' || rel.startsWith('.git/')) {
-			return;
+		const invalid = parts.find(part => part.invalidPattern);
+		const source = parts.every(part => part.source === 'index') ? 'index' : 'scan';
+		if (invalid) {
+			return { text: `Invalid regular expression: ${invalid.invalidPattern}`, source };
 		}
-		let isDir = false;
-		let exists = false;
-		try {
-			const stat = statSync(abs);
-			exists = true;
-			isDir = stat.isDirectory();
-		} catch {
-			exists = false;
-		}
-		if (!exists) {
-			this.markMissing(state, rel);
-			return;
-		}
-		if (isDir) {
-			walkIncluded(abs, (_child, file) => {
-				const childRel = relativeTo(gitRoot, file);
-				if (childRel && !childRel.startsWith('..')) {
-					this.markFile(state, gitRoot, childRel, file);
-				}
-			}, { ruleRoot: gitRoot });
-			return;
-		}
-		this.markFile(state, gitRoot, rel, abs);
+		const truncated = parts.some(part => part.truncated);
+		const text = request.kind === 'grep'
+			? formatMatches(parts.flatMap(part => part.matches), truncated)
+			: formatPaths(parts.flatMap(part => part.paths), truncated);
+		return { text, source };
 	}
 
-	hasClient(root: string): boolean {
-		const gitRoot = findGitRoot(root);
-		return !!gitRoot && this._clients.has(gitRoot);
+	private async _searchScope(request: IInstantGrepRequest, root: string, scope: string): Promise<IScopeResult> {
+		// Trust and the setting are checked before any git command runs in the folder.
+		if (!request.enabled || request.restricted) {
+			return this._scan(request, root, scope);
+		}
+		const [rootGit, scopeGit] = await Promise.all([this._gitRoot(root), this._gitRoot(scope)]);
+		if (!scopeGit) {
+			return this._scan(request, root, scope);
+		}
+		// A nested checkout that is not a submodule of the root's checkout is outside its index.
+		if (rootGit && scopeGit !== rootGit && !(await this._repo(rootGit).submodules()).includes(relativeTo(rootGit, scopeGit))) {
+			return this._scan(request, root, scope);
+		}
+		return this._searchRepo(request, root, scopeGit, scope);
 	}
 
-	generation(root: string): number {
-		const gitRoot = findGitRoot(root);
-		return gitRoot ? this._generation.get(gitRoot) ?? 0 : 0;
-	}
-
-	/**
-	 * Reads the layer the current client already holds. Does not reset and
-	 * does not write a directory. `undefined` means the index cannot answer.
-	 */
-	searchHeld(root: string, scope: string, request: IInstantGrepRequest): IInstantGrepResult | undefined {
-		const gitRoot = findGitRoot(root);
-		if (!gitRoot) {
-			return undefined;
+	private async _searchRepo(request: IInstantGrepRequest, root: string, gitRoot: string, scope: string): Promise<IScopeResult> {
+		const repo = this._repo(gitRoot);
+		const reader = await repo.current();
+		if (!reader) {
+			return this._scan(request, root, scope);
 		}
-		if (request.kind === 'grep') {
-			// Validate before answering so a bad expression is not an empty index hit.
-			new RegExp(request.pattern, request.caseInsensitive ? 'i' : '');
-		}
-		const scopeGit = findGitRoot(scope);
-		const matches: IGrepMatch[] = [];
-		const paths: string[] = [];
-		let generation = 0;
-		const searchRepo = (repo: string, prefix: string, scopeRel: string) => {
-			const client = this._clients.get(repo);
-			if (!client) {
-				return false;
+		const layer = this._ignore(gitRoot).then(ignore => repo.layer(reader, ignore));
+		// Marked handled here; every path below still awaits it and sees a failure.
+		layer.catch(() => undefined);
+		const scopeRel = relativeTo(gitRoot, scope);
+		const toReport = (path: string) => relativeTo(root, join(gitRoot, path));
+		let result: IScopeResult;
+		if (request.kind === 'glob') {
+			const matcher = parse(request.pattern);
+			const paths = repo.visiblePaths(reader, await layer)
+				.filter(path => inScope(path, scopeRel) && (matcher(path) || matcher(basename(path))))
+				.map(toReport);
+			result = { matches: [], paths, truncated: false, source: 'index' };
+		} else {
+			const candidates = await repo.grepCandidates(reader, layer, request);
+			if (!candidates) {
+				// No literal to look up, or a case-insensitive search: every file is a candidate, and ripgrep reads them faster.
+				return this._scan(request, root, scope);
 			}
-			generation = Math.max(generation, client.generation);
-			if (request.kind === 'grep') {
-				for (const hit of client.grep(request.pattern, scopeRel, request.glob, request.caseInsensitive === true)) {
-					matches.push({ ...hit, path: prefixPath(prefix, hit.path) });
-				}
-			} else {
-				for (const path of client.glob(request.pattern, scopeRel)) {
-					paths.push(prefixPath(prefix, path));
-				}
+			const globMatcher = request.glob ? parse(request.glob) : undefined;
+			const files = candidates
+				.filter(path => inScope(path, scopeRel) && (!globMatcher || globMatcher(path) || globMatcher(basename(path))))
+				.map(path => join(gitRoot, path));
+			const run = await grepFiles(await this._ripgrep(), files, request);
+			result = {
+				matches: run.matches.map(match => ({ ...match, path: relativeTo(root, match.path) })),
+				paths: [],
+				truncated: run.truncated,
+				invalidPattern: run.invalidPattern,
+				source: 'index',
+			};
+		}
+		// Submodules have indexes of their own, searched under their path in the parent.
+		const parts = [result];
+		for (const submodule of await repo.submodules()) {
+			const subRoot = join(gitRoot, submodule);
+			const subScope = inScope(scopeRel, submodule) ? scope : inScope(submodule, scopeRel) ? subRoot : undefined;
+			if (subScope && await this._gitRoot(subRoot) === subRoot) {
+				parts.push(await this._searchRepo(request, root, subRoot, subScope));
 			}
-			return true;
+		}
+		return mergeScopeResults(parts);
+	}
+
+	/** The direct scan: ripgrep under the ignore rules of `root`, plus the files a literal `!` rule brings back. */
+	private async _scan(request: IInstantGrepRequest, root: string, scope: string): Promise<IScopeResult> {
+		const context = await this._ripgrep();
+		const scopeArg = relativeTo(root, scope) || '.';
+		const scopeRel = scopeArg === '.' ? '' : scopeArg;
+		const ignore = await this._ignore(root);
+		const extras = (await negatedPaths(root, ignore)).filter(path => inScope(path, scopeRel));
+		if (request.kind === 'glob') {
+			const matcher = parse(request.pattern);
+			const listed = await scanFiles(context, root, scopeArg);
+			const paths = [...listed.paths, ...extras].filter(path => matcher(path) || matcher(basename(path)));
+			return { matches: [], paths, truncated: listed.truncated, source: 'scan' };
+		}
+		const query: IGrepQuery = request;
+		const run = await scanGrep(context, root, scopeArg, query);
+		if (run.invalidPattern || extras.length === 0) {
+			return { ...run, paths: [], source: 'scan' };
+		}
+		const globMatcher = request.glob ? parse(request.glob) : undefined;
+		const extraRun = await grepFiles(context, extras.filter(path => !globMatcher || globMatcher(path) || globMatcher(basename(path))).map(path => join(root, path)), query);
+		return {
+			matches: [...run.matches, ...extraRun.matches.map(match => ({ ...match, path: relativeTo(root, match.path) }))],
+			paths: [],
+			truncated: run.truncated || extraRun.truncated,
+			source: 'scan',
 		};
-
-		if (scopeGit && scopeGit !== gitRoot && isSubmodule(gitRoot, scopeGit)) {
-			const scopeRel = relativeTo(scopeGit, scope);
-			if (!searchRepo(scopeGit, relativeTo(gitRoot, scopeGit), scopeRel)) {
-				return undefined;
-			}
-		} else {
-			const scopeRel = relativeTo(gitRoot, scope);
-			if (!searchRepo(gitRoot, '', scopeRel.startsWith('..') ? '' : scopeRel)) {
-				return undefined;
-			}
-			for (const rel of listSubmodules(gitRoot)) {
-				const child = findGitRoot(join(gitRoot, rel));
-				if (!child || !this._clients.has(child)) {
-					continue;
-				}
-				const childInsideScope = scopeRel === '' || rel === scopeRel || rel.startsWith(`${scopeRel}/`);
-				const scopeInsideChild = scopeRel === rel || scopeRel.startsWith(`${rel}/`);
-				if (!childInsideScope && !scopeInsideChild) {
-					continue;
-				}
-				const childScope = scopeInsideChild && scopeRel !== rel ? scopeRel.slice(rel.length + 1) : '';
-				searchRepo(child, rel, childScope);
-			}
-		}
-		const text = request.kind === 'grep' ? formatMatches(matches) : formatPaths(paths);
-		return { text, source: 'index', generation };
 	}
 
-	dispose(): void {
-		for (const watcher of this._watchers.values()) {
-			watcher.close();
-		}
-		this._watchers.clear();
-		for (const client of this._clients.values()) {
-			client.dispose();
-		}
-		this._clients.clear();
-	}
-
-	private openRepo(repo: string): void {
-		if (this._options.failBuild) {
-			throw new Error('indexer crashed');
-		}
-		const head = gitHead(repo);
-		if (!head) {
-			return;
-		}
-		const loaded = this._states.get(repo);
-		if (loaded && existsSync(join(loaded.indexDir, 'index.bin'))) {
-			if (loaded.sha === head || !driftedFrom(repo, loaded.sha, head)) {
-				this.ensureWatch(repo);
-				return;
-			}
-		}
-		const sha = this.resolveSha(repo, head);
-		if (loaded?.sha === sha && existsSync(join(loaded.indexDir, 'index.bin'))) {
-			this.ensureWatch(repo);
-			return;
-		}
-		this._states.set(repo, this.captureState(repo, sha));
-		this._clients.get(repo)?.dispose();
-		this._clients.delete(repo);
-		this.ensureWatch(repo);
-	}
-
-	private resolveSha(repo: string, head: string): string {
-		const cache = cacheDirectory(repo);
-		let names: string[] = [];
-		try {
-			names = readdirSync(cache).filter(name => /^[0-9a-f]{40}$/.test(name) && existsSync(join(cache, name, 'metadata.json')));
-		} catch {
-			names = [];
-		}
-		const cached = chooseCachedSha(names, repo, head);
-		if (cached && !driftedFrom(repo, cached, head)) {
-			return cached;
-		}
-		this.build(repo, head);
-		return head;
-	}
-
-	private build(repo: string, sha: string): void {
-		const cache = cacheDirectory(repo);
-		mkdirSync(cache, { recursive: true });
-		const lockPath = join(cache, 'build.lock');
-		const fd = lockBuild(lockPath);
-		const staging = join(cache, `${sha}.building`);
-		try {
-			rmSync(staging, { recursive: true, force: true });
-			mkdirSync(staging, { recursive: true });
-			writeIndex(staging, sha, documentsFor(repo, sha), this._hash);
-			const finalDir = join(cache, sha);
-			rmSync(finalDir, { recursive: true, force: true });
-			renameSync(staging, finalDir);
-		} catch (error) {
-			rmSync(staging, { recursive: true, force: true });
-			throw error;
-		} finally {
-			closeSync(fd);
-			try {
-				unlinkSync(lockPath);
-			} catch {
-				// The lock is already gone.
-			}
-		}
-	}
-
-	private captureState(repo: string, sha: string): IRepoState {
-		const indexDir = join(cacheDirectory(repo), sha);
-		const mapped = mapIndex(indexDir);
-		if (!mapped) {
-			throw new Error('index unreadable');
-		}
-		const baseline = new Set(mapped.paths);
-		mapped.dispose();
-		return { sha, indexDir, baseline, layer: captureLayer(repo, sha, baseline) };
-	}
-
-	private installClient(repo: string): void {
-		const state = this._states.get(repo);
-		if (!state) {
-			return;
-		}
-		const mapped = mapIndex(state.indexDir);
-		if (!mapped) {
-			throw new Error('index unreadable');
-		}
-		const generation = (this._generation.get(repo) ?? 0) + 1;
-		this._generation.set(repo, generation);
-		const client = new GrepClient(repo, state.sha, mapped, new Set(state.baseline), new Map(state.layer), this._hash, generation);
-		this._clients.get(repo)?.dispose();
-		this._clients.set(repo, client);
-	}
-
-	private ensureWatch(repo: string): void {
-		if (this._options.watch === false || this._watchers.has(repo)) {
-			return;
-		}
-		try {
-			const watcher = watch(repo, { recursive: true }, (_event, filename) => {
-				if (!filename) {
-					return;
-				}
-				const rel = String(filename).split(sep).join('/');
-				if (rel === '.git' || rel.startsWith('.git/') || rel.includes('/.git/')) {
-					return;
-				}
-				this.applyPending(repo, rel);
+	private _repo(gitRoot: string): RepoIndex {
+		let repo = this._repos.get(gitRoot);
+		if (!repo) {
+			repo = new RepoIndex(gitRoot, {
+				build: request => this._build(request),
+				ignoreTexts: root => this._ignoreTexts(root),
+				buckets: this._options.buckets,
+				onError: (message, error) => this._options.onError?.(message, error),
 			});
-			this._watchers.set(repo, watcher);
-		} catch {
-			// The checkout is still searchable without a watcher.
+			this._repos.set(gitRoot, repo);
 		}
+		return repo;
 	}
 
-	private markMissing(state: IRepoState, rel: string): void {
-		if (state.baseline.has(rel)) {
-			state.layer.set(rel, DELETED);
-		} else {
-			state.layer.delete(rel);
+	/** The checkout root of `path`, a folder or a file. Only found roots are remembered, so `git init` is picked up. */
+	private _gitRoot(path: string): Promise<string | undefined> {
+		const key = resolve(path);
+		let root = this._gitRoots.get(key);
+		if (!root) {
+			root = findGitRoot(key);
+			this._gitRoots.set(key, root);
+			void root.then(found => {
+				if (!found) {
+					this._gitRoots.delete(key);
+				}
+			});
 		}
+		return root;
 	}
 
-	private markFile(state: IRepoState, repo: string, rel: string, abs: string): void {
-		if (loadIgnore(repo).ignores(rel, false)) {
-			this.markMissing(state, rel);
-			return;
+	private _ignoreTexts(root: string): Promise<string[]> {
+		return readIgnoreTexts(root, this._options.globalIgnore?.() ?? []);
+	}
+
+	private async _ignore(root: string): Promise<InstantGrepIgnore> {
+		return InstantGrepIgnore.fromTexts(await this._ignoreTexts(root));
+	}
+
+	private async _ripgrep(): Promise<IRipgrepContext> {
+		this._rgPath ??= rgDiskPath();
+		const content = getCodebaseIndexBaseIgnoreContent(this._options.globalIgnore?.() ?? []);
+		if (this._baseIgnoreWritten !== content) {
+			this._baseIgnoreContent = fs.writeFile(this._baseIgnoreFile, content).then(() => { this._baseIgnoreWritten = content; });
 		}
-		const read = readWorktreeText(abs);
-		if (!read) {
-			this.markMissing(state, rel);
-			return;
+		await this._baseIgnoreContent;
+		return { rgPath: await this._rgPath, baseIgnoreFile: this._baseIgnoreFile };
+	}
+
+	private _build(request: IInstantGrepBuildRequest): Promise<InstantGrepBuildResult> {
+		if (this._options.builder) {
+			return this._options.builder(request);
 		}
-		state.layer.set(rel, {
-			kind: state.baseline.has(rel) ? 'modify' : 'add',
-			text: read.text,
-			mustScan: read.mustScan,
+		return new Promise((resolvePromise, reject) => {
+			const worker = new Worker(FileAccess.asFileUri('vs/platform/agentHost/node/instantGrep/instantGrepWorkerMain.js').fsPath, { name: 'Instant Grep indexer', workerData: request });
+			this._workers.add(worker);
+			let settled = false;
+			const settle = (action: () => void) => {
+				if (!settled) {
+					settled = true;
+					this._workers.delete(worker);
+					action();
+				}
+			};
+			worker.once('message', (response: InstantGrepWorkerResponse) => settle(() => {
+				if (response.kind === 'result') {
+					resolvePromise(response.result);
+				} else {
+					const error = new Error(response.message);
+					error.stack = response.stack;
+					reject(error);
+				}
+			}));
+			worker.once('error', error => settle(() => reject(error)));
+			worker.once('exit', code => settle(() => reject(new Error(`Instant Grep indexer exited with code ${code}`))));
 		});
 	}
 }
 
-class GrepClient {
-	constructor(
-		private readonly repo: string,
-		private readonly sha: string,
-		private readonly index: IMappedIndex,
-		private readonly baseline: ReadonlySet<string>,
-		private readonly layer: ReadonlyMap<string, ILayerEntry>,
-		private readonly hash: (gram: string) => bigint,
-		readonly generation: number,
-	) { }
+interface IRepoIndexHost {
+	build(request: IInstantGrepBuildRequest): Promise<InstantGrepBuildResult>;
+	ignoreTexts(root: string): Promise<string[]>;
+	readonly buckets: number | undefined;
+	onError(message: string, error: unknown): void;
+}
 
-	status(): IInstantGrepStatus {
-		let worktreeDocuments = 0;
-		for (const entry of this.layer.values()) {
-			if (entry.kind !== 'delete') {
-				worktreeDocuments++;
-			}
-		}
-		return { commitDocuments: this.baseline.size, worktreeDocuments };
+/** The index of one checkout: the reader for an acceptable commit, and the build that replaces it. */
+class RepoIndex {
+
+	private _reader: InstantGrepIndexReader | undefined;
+	private _build: Promise<void> | undefined;
+	private _failure: { readonly head: string; readonly at: number; readonly permanent: boolean } | undefined;
+	private readonly _drift = new Map<string, boolean>();
+	private _submodules: { readonly head: string; readonly paths: Promise<string[]> } | undefined;
+	private _disposed = false;
+
+	constructor(readonly root: string, private readonly _host: IRepoIndexHost) { }
+
+	get reader(): InstantGrepIndexReader | undefined {
+		return this._reader;
 	}
 
-	grep(pattern: string, scopeRel: string, glob: string | undefined, caseInsensitive: boolean): IGrepMatch[] {
-		const regex = new RegExp(pattern, caseInsensitive ? 'i' : '');
-		const globMatcher = glob ? parse(glob) : undefined;
-		const matches: IGrepMatch[] = [];
-		for (const path of this.candidatePaths(pattern, caseInsensitive)) {
-			if (!inScope(path, scopeRel)) {
-				continue;
-			}
-			if (globMatcher && !(globMatcher(path) || globMatcher(path.split('/').pop() ?? path))) {
-				continue;
-			}
-			const text = this.text(path);
-			if (text === undefined) {
-				continue;
-			}
-			for (const hit of matchLines(text, regex)) {
-				matches.push({ path, line: hit.line, text: hit.text });
-			}
+	/** The reader that can answer for the current commit, or `undefined` while one is built in the background. */
+	async current(): Promise<InstantGrepIndexReader | undefined> {
+		const head = await gitHead(this.root);
+		if (!head) {
+			return undefined;
 		}
-		return matches;
+		if (this._reader && !(await this._usable(this._reader, head))) {
+			const stale = this._reader;
+			this._reader = undefined;
+			void stale.dispose();
+		}
+		if (!this._reader && !this._build && !this._shouldWait(head)) {
+			this._build = this._load(head).finally(() => this._build = undefined);
+		}
+		return this._reader;
 	}
 
-	glob(pattern: string, scopeRel: string): string[] {
-		const matcher = parse(pattern);
+	/** Resolves once the current commit has a reader, or its build failed. */
+	async whenReady(): Promise<void> {
+		await this.current();
+		await this._build;
+	}
+
+	async submodules(): Promise<string[]> {
+		const head = await gitHead(this.root);
+		if (!head) {
+			return [];
+		}
+		if (this._submodules?.head !== head) {
+			this._submodules = { head, paths: listSubmodules(this.root, head) };
+		}
+		return this._submodules.paths;
+	}
+
+	/** The worktree layer over the reader's commit: tracked changes, untracked files and `!`-rule files, listed afresh. */
+	async layer(reader: InstantGrepIndexReader, ignore: InstantGrepIgnore): Promise<Map<string, LayerKind>> {
+		const [changes, untracked, negated] = await Promise.all([diffNameStatus(this.root, reader.sha), listUntracked(this.root), negatedPaths(this.root, ignore)]);
+		const layer = new Map<string, LayerKind>();
+		const present = (path: string) => {
+			if (ignore.ignores(path)) {
+				if (reader.id(path) !== undefined) {
+					layer.set(path, 'delete');
+				}
+			} else {
+				layer.set(path, reader.id(path) !== undefined ? 'modify' : 'add');
+			}
+		};
+		for (const change of changes) {
+			if (change.oldPath && reader.id(change.oldPath) !== undefined) {
+				layer.set(change.oldPath, 'delete');
+			}
+			if (change.status === 'D') {
+				if (reader.id(change.path) !== undefined) {
+					layer.set(change.path, 'delete');
+				}
+			} else {
+				present(change.path);
+			}
+		}
+		for (const path of untracked) {
+			present(path);
+		}
+		for (const path of negated) {
+			layer.set(path, reader.id(path) !== undefined ? 'modify' : 'add');
+		}
+		return layer;
+	}
+
+	/**
+	 * Every path a query can see: the commit's documents, minus deletions, plus additions. The commit's documents need no
+	 * ignore check, because a reader is only used while the rules it was built under are current.
+	 */
+	visiblePaths(reader: InstantGrepIndexReader, layer: ReadonlyMap<string, LayerKind>): string[] {
 		const paths: string[] = [];
-		for (const path of this.visiblePaths()) {
-			if (!inScope(path, scopeRel)) {
-				continue;
+		reader.paths.forEach(path => {
+			if (layer.get(path) !== 'delete') {
+				paths.push(path);
 			}
-			if (matcher(path) || matcher(path.split('/').pop() ?? path)) {
+		});
+		for (const [path, kind] of layer) {
+			if (kind === 'add') {
+				paths.push(path);
+			}
+		}
+		return paths;
+	}
+
+	/**
+	 * The files a grep must read: the commit's documents that hold every literal of some branch of the pattern, the
+	 * documents too large for grams, and every changed or added file. `undefined` when the pattern has no literal to
+	 * look up, so every file is a candidate.
+	 */
+	async grepCandidates(reader: InstantGrepIndexReader, layer: Promise<ReadonlyMap<string, LayerKind>>, query: IGrepQuery): Promise<string[] | undefined> {
+		const groups = query.caseInsensitive ? undefined : literalGroups(query.pattern);
+		if (!groups) {
+			return undefined;
+		}
+		const ids = new Set<number>();
+		for (const group of groups) {
+			let branch: Set<number> | undefined;
+			for (const literal of group) {
+				for (const gram of buildCovering(literal)) {
+					const posting = await reader.lookup(gramBucket(gram.text, 0, gram.text.length, reader.buckets));
+					branch = branch ? new Set(Array.from(posting).filter(id => branch!.has(id))) : new Set(posting);
+				}
+			}
+			if (!branch) {
+				// A branch with no literal long enough to look up matches any file.
+				return undefined;
+			}
+			for (const id of branch) {
+				ids.add(id);
+			}
+		}
+		const changed = await layer;
+		const paths: string[] = [];
+		reader.flags.forEach((flag, id) => {
+			if ((ids.has(id) || flag & DOCUMENT_MUST_SCAN) && !(flag & DOCUMENT_BINARY) && !changed.has(reader.paths[id])) {
+				paths.push(reader.paths[id]);
+			}
+		});
+		for (const [path, kind] of changed) {
+			if (kind !== 'delete') {
 				paths.push(path);
 			}
 		}
@@ -482,252 +530,97 @@ class GrepClient {
 	}
 
 	dispose(): void {
-		this.index.dispose();
+		this._disposed = true;
+		void this._reader?.dispose();
+		this._reader = undefined;
 	}
 
-	private candidatePaths(pattern: string, caseInsensitive: boolean): Set<string> {
-		const everything = this.visiblePaths();
-		if (caseInsensitive) {
-			return everything;
-		}
-		const groups = literalGroups(pattern);
-		if (!groups) {
-			return this.withExtras(everything);
-		}
-		const union = new Set<string>();
-		for (const group of groups) {
-			let inter: Set<string> | undefined;
-			let selective = false;
-			for (const literal of group) {
-				const set = this.pathsForLiteral(literal);
-				if (!set) {
-					continue;
-				}
-				selective = true;
-				inter = inter ? new Set([...inter].filter(path => set.has(path))) : new Set(set);
-			}
-			const branch = selective && inter ? inter : everything;
-			for (const path of branch) {
-				union.add(path);
-			}
-		}
-		return this.withExtras(union);
+	private _shouldWait(head: string): boolean {
+		return !!this._failure && this._failure.head === head && (this._failure.permanent || Date.now() - this._failure.at < BUILD_RETRY_MS);
 	}
 
-	private pathsForLiteral(literal: string): Set<string> | undefined {
-		const grams = buildCovering(literal);
-		if (grams.length === 0) {
-			return undefined;
+	/** Whether `reader` can still answer: its files are on disk, its rules are current and HEAD has not drifted far. */
+	private async _usable(reader: InstantGrepIndexReader, head: string): Promise<boolean> {
+		const metadata = await readMetadata(reader.dir);
+		if (!metadata || metadata.ignore !== ignoreHash(await this._host.ignoreTexts(this.root))) {
+			return false;
 		}
-		let acc: Set<number> | undefined;
-		for (const gram of grams) {
-			const ids = new Set(this.index.lookup(this.hash(gram.text)));
-			if (!acc) {
-				acc = ids;
-			} else {
-				for (const id of acc) {
-					if (!ids.has(id)) {
-						acc.delete(id);
-					}
-				}
-			}
-		}
-		const paths = new Set<string>();
-		for (const id of acc ?? []) {
-			const path = this.index.paths[id];
-			if (path) {
-				paths.add(path);
-			}
-		}
-		return paths;
+		return reader.sha === head || !(await this._drifted(reader.sha, head));
 	}
 
-	private withExtras(paths: Set<string>): Set<string> {
-		for (const id of this.index.mustScan) {
-			const path = this.index.paths[id];
-			if (path && !this.isDeleted(path)) {
-				paths.add(path);
-			}
+	private async _drifted(indexed: string, head: string): Promise<boolean> {
+		const key = `${indexed}..${head}`;
+		let drifted = this._drift.get(key);
+		if (drifted === undefined) {
+			drifted = await driftedFrom(this.root, indexed, head);
+			this._drift.set(key, drifted);
 		}
-		for (const [path, entry] of this.layer) {
-			if (entry.kind === 'delete') {
-				paths.delete(path);
-			} else {
-				paths.add(path);
-			}
-		}
-		return paths;
+		return drifted;
 	}
 
-	private visiblePaths(): Set<string> {
-		const paths = new Set<string>(this.baseline);
-		for (const [path, entry] of this.layer) {
-			if (entry.kind === 'delete') {
-				paths.delete(path);
-			} else {
-				paths.add(path);
-			}
-		}
-		return paths;
-	}
-
-	private isDeleted(path: string): boolean {
-		return this.layer.get(path)?.kind === 'delete';
-	}
-
-	private text(path: string): string | undefined {
-		const entry = this.layer.get(path);
-		if (entry?.kind === 'delete') {
-			return undefined;
-		}
-		if (entry) {
-			return entry.text;
-		}
-		if (!this.baseline.has(path)) {
-			return undefined;
-		}
-		const bytes = readCommitFile(this.repo, this.sha, path);
-		return bytes ? bytes.toString('utf8') : undefined;
-	}
-}
-
-function documentsFor(repo: string, sha: string): IIndexDocument[] {
-	const ignore = loadIgnore(repo);
-	const docs: IIndexDocument[] = [];
-	for (const path of listCommitFiles(repo, sha)) {
-		if (ignore.ignores(path, false)) {
-			continue;
-		}
-		const bytes = readCommitFile(repo, sha, path);
-		if (!bytes) {
-			continue;
-		}
-		docs.push(toDocument(path, bytes));
-	}
-	return docs;
-}
-
-function toDocument(path: string, bytes: Buffer): IIndexDocument {
-	if (bytes.includes(0) || bytes.length > MAX_NGRAM_BYTES) {
-		return { path, grams: [], mustScan: true };
-	}
-	return { path, grams: buildAll(bytes.toString('utf8')).map(gram => gram.text), mustScan: false };
-}
-
-function captureLayer(repo: string, sha: string, baseline: ReadonlySet<string>): Map<string, ILayerEntry> {
-	const layer = new Map<string, ILayerEntry>();
-	const ignore = loadIgnore(repo);
-	for (const change of diffNameStatus(repo, sha)) {
-		if (change.oldPath) {
-			layer.set(change.oldPath, DELETED);
-		}
-		if (change.status === 'D' || !existsSync(join(repo, change.path)) || ignore.ignores(change.path, false)) {
-			layer.set(change.path, DELETED);
-			continue;
-		}
-		const read = readWorktreeText(join(repo, change.path));
-		if (!read) {
-			continue;
-		}
-		layer.set(change.path, {
-			kind: baseline.has(change.path) ? 'modify' : 'add',
-			text: read.text,
-			mustScan: read.mustScan,
-		});
-	}
-	walkIncluded(repo, (rel, abs) => {
-		if (baseline.has(rel) || layer.has(rel)) {
-			return;
-		}
-		const read = readWorktreeText(abs);
-		if (!read) {
-			return;
-		}
-		layer.set(rel, { kind: 'add', text: read.text, mustScan: read.mustScan });
-	});
-	return layer;
-}
-
-function readWorktreeText(abs: string): { text: string; mustScan: boolean } | undefined {
-	try {
-		const bytes = readFileSync(abs);
-		return { text: bytes.toString('utf8'), mustScan: bytes.includes(0) || bytes.length > MAX_NGRAM_BYTES };
-	} catch {
-		return undefined;
-	}
-}
-
-function lockBuild(lockPath: string): number {
-	for (let attempt = 0; attempt < 50; attempt++) {
+	private async _load(head: string): Promise<void> {
 		try {
-			return openSync(lockPath, 'wx');
-		} catch (error) {
-			const code = (error as NodeJS.ErrnoException).code;
-			if (code !== 'EEXIST') {
-				throw error;
+			const cacheDir = await cacheDirectory(this.root);
+			const ignoreTexts = await this._host.ignoreTexts(this.root);
+			const ignore = ignoreHash(ignoreTexts);
+			// An index already on disk answers at once: this commit's, or a near ancestor's built by a linked worktree.
+			const names = (await fs.readdir(cacheDir).catch(() => [] as string[])).filter(name => /^[0-9a-f]{40}$/.test(name));
+			const cached = await chooseCachedSha(names, this.root, head);
+			if (cached && (await readMetadata(join(cacheDir, cached)))?.ignore === ignore && (cached === head || !(await this._drifted(cached, head)))) {
+				const reader = await InstantGrepIndexReader.open(join(cacheDir, cached));
+				if (reader && this._accept(reader)) {
+					return;
+				}
 			}
-			pause(20);
+			const result = await this._host.build({ repo: this.root, sha: head, cacheDir, ignoreTexts, ignoreHash: ignore, maxFiles: MAX_INDEX_FILES, maxTextBytes: MAX_INDEX_TEXT_BYTES, buckets: this._host.buckets });
+			if (result.kind === 'tooLarge') {
+				this._failure = { head, at: Date.now(), permanent: true };
+				return;
+			}
+			const reader = await InstantGrepIndexReader.open(join(cacheDir, head));
+			if (!reader) {
+				throw new Error('The index could not be read after it was built');
+			}
+			this._accept(reader);
+		} catch (error) {
+			this._failure = { head, at: Date.now(), permanent: false };
+			this._host.onError(`[InstantGrep] Indexing ${this.root} failed; the direct scan answers until it is retried`, error);
 		}
 	}
-	throw new Error('index build lock');
+
+	private _accept(reader: InstantGrepIndexReader): boolean {
+		if (this._disposed) {
+			void reader.dispose();
+			return false;
+		}
+		void this._reader?.dispose();
+		this._reader = reader;
+		this._failure = undefined;
+		return true;
+	}
 }
 
-function pause(ms: number): void {
+/** A digest of the ignore rules an index was built under; other rules mean a rebuild. */
+export function ignoreHash(texts: readonly string[]): string {
+	return createHash('sha256').update(texts.join('\0')).digest('hex');
+}
+
+function mergeScopeResults(parts: readonly IScopeResult[]): IScopeResult {
+	return {
+		matches: parts.flatMap(part => part.matches),
+		paths: parts.flatMap(part => part.paths),
+		truncated: parts.some(part => part.truncated),
+		invalidPattern: parts.find(part => part.invalidPattern)?.invalidPattern,
+		source: parts.every(part => part.source === 'index') ? 'index' : 'scan',
+	};
+}
+
+async function realPath(path: string): Promise<string> {
 	try {
-		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+		return await fs.realpath(path);
 	} catch {
-		const end = Date.now() + ms;
-		while (Date.now() < end) {
-			// The lock holder is another builder in this process.
-		}
+		return resolve(path);
 	}
-}
-
-async function searchScope(host: InstantGrepHost, request: IInstantGrepRequest, root: string, scope: string): Promise<IInstantGrepResult> {
-	const gitRoot = findGitRoot(root);
-	const scopeGit = findGitRoot(scope);
-	const fallback = () => scanned(request, root, scope, gitRoot);
-	if (!request.enabled || request.restricted || !gitRoot) {
-		return fallback();
-	}
-	if (scopeGit && scopeGit !== gitRoot && !isSubmodule(gitRoot, scopeGit)) {
-		return scanned(request, root, scope, scopeGit);
-	}
-	try {
-		host.open(root);
-		if (!host.hasClient(gitRoot)) {
-			host.resetIndexToHead(root);
-		}
-		const indexed = host.searchHeld(root, scope, request);
-		if (!indexed) {
-			return fallback();
-		}
-		return indexed;
-	} catch (error) {
-		if (isRegexError(error)) {
-			return { text: `Invalid regular expression: ${errorText(error)}`, source: 'index', generation: host.generation(gitRoot) };
-		}
-		return fallback();
-	}
-}
-
-function scanned(request: IInstantGrepRequest, reportRoot: string, scope: string, ignoreRoot: string | undefined): IInstantGrepResult {
-	let text: string;
-	try {
-		const found = directScan({
-			kind: request.kind,
-			reportRoot,
-			ignoreRoot: ignoreRoot ?? reportRoot,
-			scope,
-			pattern: request.pattern,
-			glob: request.glob,
-			caseInsensitive: request.caseInsensitive,
-		});
-		text = request.kind === 'grep' ? formatMatches(found.matches) : formatPaths(found.paths);
-	} catch (error) {
-		text = isRegexError(error) ? `Invalid regular expression: ${errorText(error)}` : errorText(error);
-	}
-	return { text, source: 'scan', generation: 0 };
 }
 
 function resolveScopes(roots: readonly string[], paths: readonly string[] | undefined): { root: string; scope: string }[] {
@@ -741,39 +634,30 @@ function resolveScopes(roots: readonly string[], paths: readonly string[] | unde
 	});
 }
 
-function mergeResults(kind: 'grep' | 'glob', parts: readonly IInstantGrepResult[]): IInstantGrepResult {
-	const empty = emptyText(kind);
-	const bodies = parts.map(part => part.text.replace(/\nResults truncated\.$/, '')).filter(text => text !== empty && text.length > 0);
-	const source = parts.every(part => part.source === 'index') ? 'index' : 'scan';
-	const generation = parts.reduce((max, part) => Math.max(max, part.generation), 0);
-	if (bodies.length === 0) {
-		return { text: empty, source, generation };
-	}
-	return { text: bodies.join('\n'), source, generation };
-}
-
-function formatMatches(matches: readonly IGrepMatch[]): string {
+function formatMatches(matches: readonly IGrepMatch[], truncated: boolean): string {
 	const ordered = [...matches].sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
 	const limited = ordered.slice(0, MAX_RESULTS);
 	const body = limited.map(match => `${match.path}:${match.line}:${match.text}`).join('\n');
-	return (body || 'No matches found.') + (ordered.length > MAX_RESULTS ? '\nResults truncated.' : '');
+	return (body || 'No matches found.') + (truncated || ordered.length > MAX_RESULTS ? '\nResults truncated.' : '');
 }
 
-function formatPaths(paths: readonly string[]): string {
+function formatPaths(paths: readonly string[], truncated: boolean): string {
 	const unique = [...new Set(paths)].sort();
 	const limited = unique.slice(0, MAX_RESULTS);
-	return (limited.join('\n') || 'No files found.') + (unique.length > MAX_RESULTS ? '\nResults truncated.' : '');
+	return (limited.join('\n') || 'No files found.') + (truncated || unique.length > MAX_RESULTS ? '\nResults truncated.' : '');
 }
 
 function emptyText(kind: 'grep' | 'glob'): string {
 	return kind === 'glob' ? 'No files found.' : 'No matches found.';
 }
 
-function prefixPath(prefix: string, path: string): string {
-	if (!prefix || prefix === '.') {
-		return path;
-	}
-	return path ? `${prefix}/${path}` : prefix;
+/** `target` relative to `root` with `/` separators; empty when they are equal. */
+function relativeTo(root: string, target: string): string {
+	return relative(root, target).split(sep).join('/');
+}
+
+function basename(path: string): string {
+	return path.slice(path.lastIndexOf('/') + 1);
 }
 
 function inScope(path: string, scopeRel: string): boolean {
@@ -782,12 +666,4 @@ function inScope(path: string, scopeRel: string): boolean {
 	}
 	const prefix = scopeRel.replace(/\/$/, '');
 	return path === prefix || path.startsWith(`${prefix}/`);
-}
-
-function isRegexError(error: unknown): boolean {
-	return error instanceof SyntaxError;
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }

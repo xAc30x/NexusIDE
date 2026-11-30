@@ -4,12 +4,8 @@
 The local exact and regular-expression search every model calls before it reads a file. Nothing from the index is pasted into the prompt.
 _Avoid_: Context Engine, semantic_search, IContextService.
 
-**Grep client**:
-The reader a query uses. It reports how many documents came from the indexed commit and how many sit in the worktree layer.
-_Avoid_: Context Engine.
-
 **Indexer**:
-The writer that keeps the indexed commit current and applies pending edits. The next reset is a new Grep client.
+The worker thread that builds the index of one commit and exits.
 _Avoid_: Reindex command.
 
 **Baseline**:
@@ -17,7 +13,7 @@ The commit Instant Grep is anchored to.
 _Avoid_: HEAD. The baseline can sit behind it.
 
 **Worktree layer**:
-User and agent edits on top of the baseline. A query reads the layer its Grep client already holds.
+User and agent edits on top of the baseline, listed by git on every query.
 
 **Direct scan**:
-The search used when Instant Grep is off, the folder is not a git checkout, or the index cannot answer. It matches names, and the call still succeeds.
+The search used when Instant Grep is off, the folder is not a git checkout, Restricted Mode is on, the index is not built yet, or the pattern has no literal to look up. It runs ripgrep under the same ignore rules, and the call still succeeds.

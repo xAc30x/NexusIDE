@@ -6,15 +6,21 @@
 /** How far `buildAll` looks ahead. Indexing and queries share this bound. */
 const MAX_WINDOW_PAIRS = 48;
 
-const FNV_OFFSET = 0xcbf29ce484222325n;
-const FNV_PRIME = 0x100000001b3n;
-const FNV_MASK = 0xffffffffffffffffn;
-
 /**
  * Lower weight means a more common pair. The rank is fixed so the same text
  * always yields the same grams.
  */
 const COMMON = 'etaoinshrdlucmfwypvbgkqjxz';
+
+/** Rank of each ASCII code in {@link COMMON}, either case; 32 for every other character. */
+const RANK = (() => {
+	const rank = new Uint8Array(128).fill(32);
+	for (let i = 0; i < COMMON.length; i++) {
+		rank[COMMON.charCodeAt(i)] = i;
+		rank[COMMON.toUpperCase().charCodeAt(i)] = i;
+	}
+	return rank;
+})();
 
 export interface ISparseNgram {
 	readonly text: string;
@@ -23,39 +29,59 @@ export interface ISparseNgram {
 }
 
 export function pairWeight(left: number, right: number): number {
-	const a = String.fromCharCode(left).toLowerCase();
-	const b = String.fromCharCode(right).toLowerCase();
-	const ia = COMMON.indexOf(a);
-	const ib = COMMON.indexOf(b);
-	const rank = (ia === -1 ? 32 : ia) + (ib === -1 ? 32 : ib);
+	const rank = (left < 128 ? RANK[left] : 32) + (right < 128 ? RANK[right] : 32);
 	return rank * 257 + ((left * 131 + right) % 251);
 }
 
 /**
- * Shortest sparse n-gram starting at each character-pair index: a substring
- * whose endpoint weights are strictly greater than every interior weight.
+ * Calls `visit` with the bounds of the shortest sparse n-gram starting at each
+ * character-pair index: a substring whose endpoint weights are strictly
+ * greater than every interior weight. Allocates no strings.
  */
-export function buildAll(text: string): ISparseNgram[] {
+export function forEachGram(text: string, visit: (start: number, end: number) => void): void {
 	if (text.length < 4) {
-		return [];
+		return;
 	}
-	const weights = new Array<number>(text.length - 1);
+	const weights = new Uint32Array(text.length - 1);
 	for (let i = 0; i < weights.length; i++) {
 		weights[i] = pairWeight(text.charCodeAt(i), text.charCodeAt(i + 1));
 	}
-	const grams: ISparseNgram[] = [];
 	for (let left = 0; left < weights.length; left++) {
+		const leftWeight = weights[left];
 		let interiorMax = -1;
 		const limit = Math.min(weights.length - 1, left + MAX_WINDOW_PAIRS);
 		for (let right = left + 2; right <= limit; right++) {
 			interiorMax = Math.max(interiorMax, weights[right - 1]);
-			if (weights[left] > interiorMax && weights[right] > interiorMax) {
-				grams.push({ text: text.slice(left, right + 2), start: left, end: right + 2 });
+			if (leftWeight <= interiorMax) {
+				// The interior only grows, so no later right end qualifies.
+				break;
+			}
+			if (weights[right] > interiorMax) {
+				visit(left, right + 2);
 				break;
 			}
 		}
 	}
+}
+
+/** {@link forEachGram} as a list, with each gram's text. */
+export function buildAll(text: string): ISparseNgram[] {
+	const grams: ISparseNgram[] = [];
+	forEachGram(text, (start, end) => grams.push({ text: text.slice(start, end), start, end }));
 	return grams;
+}
+
+/**
+ * The bucket of the gram `text[start, end)`: 32-bit FNV-1a over its UTF-16
+ * code units, folded into `buckets`. Indexing and queries share it, and two
+ * grams in one bucket only add candidates.
+ */
+export function gramBucket(text: string, start: number, end: number, buckets: number): number {
+	let hash = 0x811c9dc5;
+	for (let i = start; i < end; i++) {
+		hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+	}
+	return (hash >>> 0) % buckets;
 }
 
 /** Smallest set of {@link buildAll} grams that cover `literal`. */
@@ -277,14 +303,4 @@ function splitTopLevel(pattern: string): string[] {
 	}
 	parts.push(current);
 	return parts;
-}
-
-export function fnv1a64(text: string): bigint {
-	let hash = FNV_OFFSET;
-	const bytes = Buffer.from(text, 'utf8');
-	for (const byte of bytes) {
-		hash ^= BigInt(byte);
-		hash = (hash * FNV_PRIME) & FNV_MASK;
-	}
-	return hash;
 }

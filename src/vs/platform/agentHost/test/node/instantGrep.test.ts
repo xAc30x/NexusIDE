@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
+import { INSTANT_GREP_VERSION } from '../../node/instantGrep/instantGrepFormat.js';
 import { cacheDirectory } from '../../node/instantGrep/instantGrepGit.js';
 import { InstantGrepHost, dispatchInstantGrep, type IInstantGrepRequest } from '../../node/instantGrep/instantGrepHost.js';
 import { buildAll, buildCovering } from '../../node/instantGrep/instantGrepNgrams.js';
@@ -25,7 +26,8 @@ suite('Instant Grep', function () {
 		const repo = createRepo('needles');
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'import { PaymentService } from \'./payment\';\nexport class PaymentService {}\n');
 		commit(repo, 'pay');
-		const host = new InstantGrepHost({ watch: false });
+		const host = new InstantGrepHost();
+		await host.open(repo);
 		const exact = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
 		const regex = await dispatchInstantGrep(host, request(repo, 'grep', 'import.*PaymentService'));
 		assert.strictEqual(exact.source, 'index');
@@ -37,6 +39,21 @@ suite('Instant Grep', function () {
 		const miss = await dispatchInstantGrep(host, request(repo, 'grep', 'this-needle-is-absent'));
 		assert.strictEqual(miss.source, 'index');
 		assert.strictEqual(miss.text, 'No matches found.');
+		host.dispose();
+	});
+
+	test('the first query is answered by the direct scan while the index builds', async () => {
+		const repo = createRepo('first-query');
+		writeFileSync(join(repo, 'src', 'pay.ts'), 'export class PaymentService {}\n');
+		commit(repo, 'first');
+		const host = new InstantGrepHost();
+		const first = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
+		await host.open(repo);
+		const next = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
+		assert.deepStrictEqual([first, next], [
+			{ source: 'scan', text: 'src/pay.ts:1:export class PaymentService {}' },
+			{ source: 'index', text: 'src/pay.ts:1:export class PaymentService {}' },
+		]);
 		host.dispose();
 	});
 
@@ -60,7 +77,8 @@ suite('Instant Grep', function () {
 		];
 		lines.forEach((line, index) => writeFileSync(join(repo, 'src', `file${index}.ts`), `${line}\n`));
 		commit(repo, 'differential');
-		const host = new InstantGrepHost({ watch: false });
+		const host = new InstantGrepHost();
+		await host.open(repo);
 		const patterns = [
 			'paymentServiceColou?rHandler', '(paymentAlpha|paymentBravo)ServiceHandler', '\\x50aymentServiceHandler',
 			'paymentServicee*Handler', 'paymentServiceX{0,1}Handler', 'paymentService[\\]X]Handler',
@@ -68,7 +86,9 @@ suite('Instant Grep', function () {
 		const indexed: Record<string, string> = {};
 		const scanned: Record<string, string> = {};
 		for (const pattern of patterns) {
-			indexed[pattern] = (await dispatchInstantGrep(host, request(repo, 'grep', pattern))).text;
+			const fromIndex = await dispatchInstantGrep(host, request(repo, 'grep', pattern));
+			assert.strictEqual(fromIndex.source, 'index', pattern);
+			indexed[pattern] = fromIndex.text;
 			scanned[pattern] = (await dispatchInstantGrep(host, request(repo, 'grep', pattern, { enabled: false }))).text;
 		}
 		assert.deepStrictEqual(indexed, scanned);
@@ -83,7 +103,8 @@ suite('Instant Grep', function () {
 		writeFileSync(join(repo, 'node_modules', 'hidden.ts'), 'export const HIDDEN_NEEDLE = 1;\n');
 		writeFileSync(join(repo, 'secret.txt'), 'export const SECRET_NEEDLE = 1;\n');
 		writeFileSync(join(repo, '.gitignore'), 'secret.txt\nnode_modules/\n');
-		const host = new InstantGrepHost({ watch: false });
+		const host = new InstantGrepHost();
+		await host.open(repo);
 		const hidden = await dispatchInstantGrep(host, request(repo, 'grep', 'HIDDEN_NEEDLE'));
 		const secret = await dispatchInstantGrep(host, request(repo, 'grep', 'SECRET_NEEDLE'));
 		assert.strictEqual(hidden.source, 'index');
@@ -91,9 +112,9 @@ suite('Instant Grep', function () {
 		assert.ok(!hidden.text.includes('HIDDEN_NEEDLE'));
 		assert.ok(!secret.text.includes('SECRET_NEEDLE'));
 
+		// New ignore rules mean a rebuild under them.
 		writeFileSync(join(repo, '.nexusignore'), '!secret.txt\n');
-		host.applyPending(repo, 'secret.txt');
-		host.resetIndexToHead(repo);
+		await host.open(repo);
 		const restored = await dispatchInstantGrep(host, request(repo, 'grep', 'SECRET_NEEDLE'));
 		assert.strictEqual(restored.source, 'index');
 		assert.ok(restored.text.includes('secret.txt'));
@@ -108,19 +129,19 @@ suite('Instant Grep', function () {
 		host.dispose();
 	});
 
-	test('a missing cache rebuilds on the next open', () => {
+	test('a missing cache rebuilds on the next open', async () => {
 		const repo = createRepo('rebuild');
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const rebuilt = 1;\n');
 		commit(repo, 'rebuild');
-		const host = new InstantGrepHost({ watch: false });
-		host.open(repo);
+		const host = new InstantGrepHost();
+		await host.open(repo);
 		const sha = git(repo, ['rev-parse', 'HEAD']);
 		const metaPath = join(repo, '.git', 'nexus', 'crepe', sha, 'metadata.json');
 		assert.ok(existsSync(metaPath));
 		rmSync(join(repo, '.git', 'nexus'), { recursive: true, force: true });
-		host.open(repo);
+		await host.open(repo);
 		const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as { version: number; git_revision: string };
-		assert.strictEqual(meta.version, 4);
+		assert.strictEqual(meta.version, INSTANT_GREP_VERSION);
 		assert.strictEqual(meta.git_revision, sha);
 		host.dispose();
 	});
@@ -129,58 +150,65 @@ suite('Instant Grep', function () {
 		const repo = createRepo('crash');
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export class PaymentService {}\n');
 		commit(repo, 'crash');
-		const host = new InstantGrepHost({ watch: false, failBuild: true });
+		const errors: string[] = [];
+		const host = new InstantGrepHost({ builder: async () => { throw new Error('indexer crashed'); }, onError: message => errors.push(message) });
 		const first = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
+		await host.open(repo);
 		const second = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
 		assert.strictEqual(first.source, 'scan');
 		assert.strictEqual(second.source, 'scan');
 		assert.ok(first.text.includes('PaymentService'));
 		assert.ok(second.text.includes('PaymentService'));
+		assert.strictEqual(errors.length, 1);
 		assert.ok(!existsSync(join(repo, '.git', 'nexus')));
 		host.dispose();
 	});
 
-	test('a one-file edit does not rewrite the loaded commit directory', async () => {
+	test('a one-file edit is found at once and does not rewrite the loaded commit directory', async () => {
 		const repo = createRepo('edit');
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const before = 1;\n');
 		commit(repo, 'edit');
-		const host = new InstantGrepHost({ watch: false });
-		host.open(repo);
-		host.resetIndexToHead(repo);
+		const host = new InstantGrepHost();
+		await host.open(repo);
 		const before = fingerprint(repo);
-		const generation = host.generation(repo);
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const UNIQUE_TOKEN = 1;\n');
-		host.applyPending(repo, 'src/pay.ts');
-		const held = await dispatchInstantGrep(host, request(repo, 'grep', 'UNIQUE_TOKEN'));
-		assert.strictEqual(held.source, 'index');
-		assert.ok(!held.text.includes('UNIQUE_TOKEN'));
+		const edited = await dispatchInstantGrep(host, request(repo, 'grep', 'UNIQUE_TOKEN'));
+		assert.strictEqual(edited.source, 'index');
+		assert.ok(edited.text.includes('src/pay.ts:1:export const UNIQUE_TOKEN = 1;'));
 		assert.strictEqual(fingerprint(repo), before);
-		assert.strictEqual(host.generation(repo), generation);
-		host.resetIndexToHead(repo);
-		const next = await dispatchInstantGrep(host, request(repo, 'grep', 'UNIQUE_TOKEN'));
-		assert.strictEqual(next.source, 'index');
-		assert.ok(next.text.includes('UNIQUE_TOKEN'));
-		assert.strictEqual(fingerprint(repo), before);
-		assert.ok(host.generation(repo) > generation);
 		host.dispose();
 	});
 
-	test('a file that never entered the index is absent for Grep and Glob', async () => {
-		const repo = createRepo('absent');
+	test('a file created after the index was built is found by Grep and Glob', async () => {
+		const repo = createRepo('created');
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const listed = 1;\n');
-		commit(repo, 'absent');
-		const host = new InstantGrepHost({ watch: false });
-		host.open(repo);
-		host.resetIndexToHead(repo);
+		commit(repo, 'created');
+		const host = new InstantGrepHost();
+		await host.open(repo);
 		writeFileSync(join(repo, 'ghost.ts'), 'export const GHOST_NEEDLE = 1;\n');
 		const grep = await dispatchInstantGrep(host, request(repo, 'grep', 'GHOST_NEEDLE'));
 		const glob = await dispatchInstantGrep(host, request(repo, 'glob', '**/*.ts'));
-		assert.strictEqual(grep.source, 'index');
-		assert.strictEqual(glob.source, 'index');
-		assert.ok(!grep.text.includes('GHOST_NEEDLE'));
-		assert.ok(!grep.text.includes('ghost.ts'));
-		assert.ok(glob.text.includes('src/pay.ts'));
-		assert.ok(!glob.text.includes('ghost.ts'));
+		assert.deepStrictEqual([grep, glob], [
+			{ source: 'index', text: 'ghost.ts:1:export const GHOST_NEEDLE = 1;' },
+			{ source: 'index', text: 'ghost.ts\nsrc/pay.ts' },
+		]);
+		host.dispose();
+	});
+
+	test('a file deleted from the working tree is absent for Grep and Glob', async () => {
+		const repo = createRepo('deleted');
+		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const DELETED_NEEDLE = 1;\n');
+		writeFileSync(join(repo, 'src', 'keep.ts'), 'export const kept = 1;\n');
+		commit(repo, 'deleted');
+		const host = new InstantGrepHost();
+		await host.open(repo);
+		rmSync(join(repo, 'src', 'pay.ts'));
+		const grep = await dispatchInstantGrep(host, request(repo, 'grep', 'DELETED_NEEDLE'));
+		const glob = await dispatchInstantGrep(host, request(repo, 'glob', '**/*.ts'));
+		assert.deepStrictEqual([grep, glob], [
+			{ source: 'index', text: 'No matches found.' },
+			{ source: 'index', text: 'src/keep.ts' },
+		]);
 		host.dispose();
 	});
 
@@ -193,7 +221,8 @@ suite('Instant Grep', function () {
 		git(nested, ['init', '-b', 'main']);
 		writeFileSync(join(nested, 'hidden.ts'), 'export const NESTED_NEEDLE = 1;\n');
 		commit(nested, 'nested');
-		const host = new InstantGrepHost({ watch: false });
+		const host = new InstantGrepHost();
+		await host.open(repo);
 		const fromParent = await dispatchInstantGrep(host, request(repo, 'grep', 'NESTED_NEEDLE'));
 		const globParent = await dispatchInstantGrep(host, request(repo, 'glob', '**/*.ts'));
 		assert.strictEqual(fromParent.source, 'index');
@@ -215,7 +244,8 @@ suite('Instant Grep', function () {
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export class PaymentService {}\n');
 		writeFileSync(join(repo, 'src', 'other.ts'), 'export const untouched = 1;\n');
 		commit(repo, 'collision');
-		const host = new InstantGrepHost({ watch: false, hash: () => 1n });
+		const host = new InstantGrepHost({ buckets: 1 });
+		await host.open(repo);
 		const result = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService'));
 		assert.strictEqual(result.source, 'index');
 		assert.ok(result.text.includes('src/pay.ts'));
@@ -232,7 +262,8 @@ suite('Instant Grep', function () {
 		commit(repo, 'parent');
 		git(repo, ['submodule', 'add', child, 'vendor/mod']);
 		commit(repo, 'add submodule');
-		const host = new InstantGrepHost({ watch: false });
+		const host = new InstantGrepHost();
+		await host.open(repo);
 		const result = await dispatchInstantGrep(host, request(repo, 'grep', 'SUB_NEEDLE'));
 		assert.strictEqual(result.source, 'index');
 		assert.ok(result.text.includes('vendor/mod/src/mod.ts'), result.text);
@@ -240,21 +271,21 @@ suite('Instant Grep', function () {
 		host.dispose();
 	});
 
-	test('linked worktrees share the common git dir cache', () => {
+	test('linked worktrees share the common git dir cache', async () => {
 		const repo = createRepo('worktree');
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const shared = 1;\n');
 		commit(repo, 'worktree');
 		const linked = join(root, 'linked-worktree');
 		git(repo, ['worktree', 'add', '--detach', linked]);
-		assert.strictEqual(cacheDirectory(repo), cacheDirectory(linked));
+		assert.strictEqual(await cacheDirectory(repo), await cacheDirectory(linked));
 	});
 
 	test('Restricted Mode writes nothing under the git dir', async () => {
 		const repo = createRepo('restricted');
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export class PaymentService {}\n');
 		commit(repo, 'restricted');
-		const host = new InstantGrepHost({ watch: false });
-		host.open(repo, { restricted: true });
+		const host = new InstantGrepHost();
+		await host.open(repo, { restricted: true });
 		const result = await dispatchInstantGrep(host, request(repo, 'grep', 'PaymentService', { restricted: true }));
 		assert.strictEqual(result.source, 'scan');
 		assert.ok(result.text.includes('PaymentService'));
@@ -283,7 +314,7 @@ suite('Instant Grep', function () {
 	function fingerprint(repo: string): string {
 		const sha = git(repo, ['rev-parse', 'HEAD']);
 		const dir = join(repo, '.git', 'nexus', 'crepe', sha);
-		return ['index.bin', 'postings.bin', 'metadata.json'].map(name => createHash('sha256').update(readFileSync(join(dir, name))).digest('hex')).join(':');
+		return ['index.bin', 'postings.bin', 'paths.json', 'metadata.json'].map(name => createHash('sha256').update(readFileSync(join(dir, name))).digest('hex')).join(':');
 	}
 });
 
@@ -293,7 +324,7 @@ function commit(repo: string, message: string): void {
 }
 
 function git(repo: string, args: string[]): string {
-	return execFileSync('git', ['-c', 'safe.directory=*', '-c', 'protocol.file.allow=always', '-c', 'user.email=dev@example.com', '-c', 'user.name=Nexus', ...args], {
+	return execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', 'user.email=dev@example.com', '-c', 'user.name=Nexus', ...args], {
 		cwd: repo,
 		encoding: 'utf8',
 		stdio: ['ignore', 'pipe', 'pipe'],
