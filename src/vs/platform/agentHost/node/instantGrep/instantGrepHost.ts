@@ -10,7 +10,9 @@ import { Worker } from 'worker_threads';
 import { parse } from '../../../../base/common/glob.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { FileAccess } from '../../../../base/common/network.js';
+import { isEqualOrParent } from '../../../../base/common/extpath.js';
 import { isAbsolute, join, relative, resolve, sep } from '../../../../base/common/path.js';
+import { isLinux } from '../../../../base/common/platform.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { rgDiskPath } from '../../../../base/node/ripgrep.js';
 import type { IInstantGrepStatus } from '../../common/instantGrep.js';
@@ -174,11 +176,26 @@ export class InstantGrepHost extends Disposable {
 		if (request.roots.length === 0 || !request.pattern) {
 			return { text: emptyText(request.kind), source: 'scan' };
 		}
-		// Git reports real paths, so roots and scopes are compared as real paths too.
+		// Git reports real paths, so roots and scopes are compared as real paths too. A scope must stay inside a root
+		// once symbolic links are followed: these tools run without a permission prompt.
 		const roots = await Promise.all(request.roots.map(realPath));
+		const scopes: { root: string; scope: string }[] = [];
+		const outside: string[] = [];
+		for (const path of request.paths?.length ? request.paths : roots) {
+			const scope = await realPath(isAbsolute(path) ? path : join(roots[0], path));
+			const root = roots.find(candidate => isEqualOrParent(scope, candidate, !isLinux));
+			if (root) {
+				scopes.push({ root, scope });
+			} else {
+				outside.push(path);
+			}
+		}
+		if (outside.length > 0) {
+			return { text: `Path is outside the working directories: ${outside.join(', ')}`, source: 'scan' };
+		}
 		const parts: IScopeResult[] = [];
-		for (const { root, scope } of resolveScopes(roots, request.paths)) {
-			parts.push(await this._searchScope(request, root, await realPath(scope)));
+		for (const { root, scope } of scopes) {
+			parts.push(await this._searchScope(request, root, scope));
 		}
 		const invalid = parts.find(part => part.invalidPattern);
 		const source = parts.every(part => part.source === 'index') ? 'index' : 'scan';
@@ -205,7 +222,13 @@ export class InstantGrepHost extends Disposable {
 		if (rootGit && scopeGit !== rootGit && !(await this._repo(rootGit).submodules()).includes(relativeTo(rootGit, scopeGit))) {
 			return this._scan(request, root, scope);
 		}
-		return this._searchRepo(request, root, scopeGit, scope);
+		try {
+			return await this._searchRepo(request, root, scopeGit, scope);
+		} catch (error) {
+			// The index is an optimization; when it fails, the scan still answers.
+			this._options.onError?.(`[InstantGrep] The index could not answer for ${scopeGit}; the direct scan answered`, error);
+			return this._scan(request, root, scope);
+		}
 	}
 
 	private async _searchRepo(request: IInstantGrepRequest, root: string, gitRoot: string, scope: string): Promise<IScopeResult> {
@@ -263,6 +286,10 @@ export class InstantGrepHost extends Disposable {
 		const scopeArg = relativeTo(root, scope) || '.';
 		const scopeRel = scopeArg === '.' ? '' : scopeArg;
 		const ignore = await this._ignore(root);
+		if (scopeRel && ignore.ignores(scopeRel)) {
+			// Ripgrep reads an explicitly named path whatever its ignore files say.
+			return { matches: [], paths: [], truncated: false, source: 'scan' };
+		}
 		const extras = (await negatedPaths(root, ignore)).filter(path => inScope(path, scopeRel));
 		if (request.kind === 'glob') {
 			const matcher = parse(request.pattern);
@@ -392,10 +419,11 @@ class RepoIndex {
 		if (!head) {
 			return undefined;
 		}
-		if (this._reader && !(await this._usable(this._reader, head))) {
-			const stale = this._reader;
+		const reader = this._reader;
+		// Concurrent calls may all find it stale; only the first retires it. A query still reading from it falls back to the scan.
+		if (reader && !(await this._usable(reader, head)) && this._reader === reader) {
 			this._reader = undefined;
-			void stale.dispose();
+			void reader.dispose();
 		}
 		if (!this._reader && !this._build && !this._shouldWait(head)) {
 			this._build = this._load(head).finally(() => this._build = undefined);
@@ -607,17 +635,6 @@ async function realPath(path: string): Promise<string> {
 	} catch {
 		return resolve(path);
 	}
-}
-
-function resolveScopes(roots: readonly string[], paths: readonly string[] | undefined): { root: string; scope: string }[] {
-	if (!paths || paths.length === 0) {
-		return roots.map(root => ({ root, scope: root }));
-	}
-	return paths.map(path => {
-		const abs = isAbsolute(path) ? resolve(path) : resolve(roots[0], path);
-		const root = roots.find(candidate => abs === candidate || abs.startsWith(candidate + sep)) ?? roots[0];
-		return { root, scope: abs };
-	});
 }
 
 function formatMatches(matches: readonly IGrepMatch[], truncated: boolean): string {

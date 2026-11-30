@@ -121,7 +121,7 @@ export function registerAgentHostCoreServices(services: ServiceCollection, input
 		codebaseIndexDirectory,
 		undefined,
 	]));
-	services.set(IInstantGrepService, new SyncDescriptor(InstantGrepService));
+	services.set(IInstantGrepService, new SyncDescriptor(InstantGrepService, [undefined]));
 	services.set(INetworkDiagnosticsService, new SyncDescriptor(NetworkDiagnosticsService));
 	services.set(IDiffComputeService, new SyncDescriptor(NodeWorkerDiffComputeService));
 	services.set(IAgentEditAttributionService, new SyncDescriptor(AgentEditAttributionService, [undefined, undefined]));

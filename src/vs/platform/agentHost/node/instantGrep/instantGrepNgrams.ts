@@ -168,7 +168,8 @@ function extractLiterals(pattern: string): string[] {
 		if (char === '\\') {
 			const next = pattern[i + 1];
 			i++;
-			if (next === undefined || /[A-Za-z0-9]/.test(next)) {
+			if (next === undefined || /[A-Za-z0-9<>]/.test(next)) {
+				// Classes, anchors such as ripgrep's \< and \>, backreferences and code escapes are not literal text.
 				flush();
 				i = skipEscapeBody(pattern, i);
 			} else {
@@ -205,10 +206,13 @@ function extractLiterals(pattern: string): string[] {
 	return literals;
 }
 
-/** Index of the last character of the escape whose letter is at `letter`, such as the `1` of `\x41` or the `}` of `\p{L}`. */
+/**
+ * Index of the last character of the escape whose letter is at `letter`: the `}` of `\p{L}` or `\b{start}`, the `1` of
+ * `\x41`, the `L` of `\pL`, the last digit of `\u00e9` or `\U0001F600`.
+ */
 function skipEscapeBody(pattern: string, letter: number): number {
 	const kind = pattern[letter];
-	if ((kind === 'x' || kind === 'u' || kind === 'p' || kind === 'P' || kind === 'k') && pattern[letter + 1] === '{') {
+	if (/[A-Za-z]/.test(kind ?? '') && pattern[letter + 1] === '{') {
 		const close = pattern.indexOf('}', letter + 2);
 		return close === -1 ? pattern.length : close;
 	}
@@ -216,16 +220,13 @@ function skipEscapeBody(pattern: string, letter: number): number {
 		const close = pattern.indexOf('>', letter + 2);
 		return close === -1 ? pattern.length : close;
 	}
-	if (kind === 'x') {
-		return letter + 2;
+	switch (kind) {
+		case 'x': return letter + 2;
+		case 'u': return letter + 4;
+		case 'U': return letter + 8;
+		case 'p': case 'P': case 'c': return letter + 1;
+		default: return letter;
 	}
-	if (kind === 'u') {
-		return letter + 4;
-	}
-	if (kind === 'c') {
-		return letter + 1;
-	}
-	return letter;
 }
 
 /** Index of the `]` that closes the class opening at `open`, honoring escapes and a leading `]` or `^]`. */

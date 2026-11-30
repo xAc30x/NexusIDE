@@ -6,14 +6,20 @@
 import assert from 'assert';
 import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../base/common/path.js';
+import { URI } from '../../../../base/common/uri.js';
+import { upcastPartial } from '../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
+import { NullLogService } from '../../../log/common/log.js';
+import { AgentHostWorkspaceTrustConfigKey, InstantGrepIndexRepositoriesConfigKey, type IAgentHostWorkspaceTrust } from '../../common/agentHostSchema.js';
+import type { IAgentConfigurationService } from '../../node/agentConfigurationService.js';
 import { INSTANT_GREP_VERSION } from '../../node/instantGrep/instantGrepFormat.js';
 import { cacheDirectory } from '../../node/instantGrep/instantGrepGit.js';
 import { InstantGrepHost, type IInstantGrepRequest } from '../../node/instantGrep/instantGrepHost.js';
 import { buildAll, buildCovering } from '../../node/instantGrep/instantGrepNgrams.js';
+import { InstantGrepService } from '../../node/instantGrep/instantGrepService.js';
 
 suite('Instant Grep', function () {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -73,7 +79,8 @@ suite('Instant Grep', function () {
 			'const paymentServiceColorHandler = 1;', 'const paymentServiceColourHandler = 2;',
 			'const paymentAlphaServiceHandler = 3;', 'const paymentBravoServiceHandler = 4;', 'const serviceHandlerAlone = 5;',
 			'const PaymentServiceHandler = 6;', 'const paymentServicHandler = 7;', 'const paymentServiceeeHandler = 8;',
-			'const paymentServiceXHandler = 9;', 'const paymentService]Handler = 10;',
+			'const paymentServiceXHandler = 9;', 'const paymentService]Handler = 10;', 'call(paymentServiceHandler);',
+			'call(xpaymentServiceHandlerx);',
 		];
 		lines.forEach((line, index) => writeFileSync(join(repo, 'src', `file${index}.ts`), `${line}\n`));
 		commit(repo, 'differential');
@@ -82,6 +89,7 @@ suite('Instant Grep', function () {
 		const patterns = [
 			'paymentServiceColou?rHandler', '(paymentAlpha|paymentBravo)ServiceHandler', '\\x50aymentServiceHandler',
 			'paymentServicee*Handler', 'paymentServiceX{0,1}Handler', 'paymentService[\\]X]Handler',
+			'\\<paymentServiceHandler\\>', '\\U00000070aymentServiceHandler', '\\pLaymentServiceHandler',
 		];
 		const indexed: Record<string, string> = {};
 		const scanned: Record<string, string> = {};
@@ -91,8 +99,81 @@ suite('Instant Grep', function () {
 			indexed[pattern] = fromIndex.text;
 			scanned[pattern] = (await host.search(request(repo, 'grep', pattern, { enabled: false }))).text;
 		}
+		const globbed = { pattern: 'ServiceHandler', glob: 'file1*' };
+		const globIndexed = await host.search({ ...request(repo, 'grep', globbed.pattern), glob: globbed.glob });
+		const globScanned = await host.search({ ...request(repo, 'grep', globbed.pattern, { enabled: false }), glob: globbed.glob });
+		indexed.glob = globIndexed.text;
+		scanned.glob = globScanned.text;
 		assert.deepStrictEqual(indexed, scanned);
+		assert.ok(indexed['\\<paymentServiceHandler\\>'].includes('src/file10.ts'));
+		assert.ok(!indexed['\\<paymentServiceHandler\\>'].includes('src/file11.ts'));
 		host.dispose();
+	});
+
+	test('a path outside the working directories is refused, also through a symbolic link', async () => {
+		const repo = createRepo('confined');
+		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const inside = 1;\n');
+		commit(repo, 'confined');
+		const outside = join(root, 'outside-secret');
+		mkdirSync(outside);
+		writeFileSync(join(outside, 'secret.ts'), 'export const OUTSIDE_NEEDLE = 1;\n');
+		symlinkSync(outside, join(repo, 'escape'));
+		const host = new InstantGrepHost();
+		const results = [];
+		for (const paths of [['../outside-secret'], [outside], ['escape']]) {
+			results.push((await host.search(request(repo, 'grep', 'OUTSIDE_NEEDLE', { paths, enabled: false }))).text);
+		}
+		assert.deepStrictEqual(results, [
+			'Path is outside the working directories: ../outside-secret',
+			`Path is outside the working directories: ${outside}`,
+			'Path is outside the working directories: escape',
+		]);
+		host.dispose();
+	});
+
+	test('concurrent calls after HEAD moves to an unrelated commit all succeed', async () => {
+		const repo = createRepo('concurrent');
+		writeFileSync(join(repo, 'src', 'pay.ts'), 'export class PaymentService {}\n');
+		commit(repo, 'concurrent');
+		const host = new InstantGrepHost();
+		await host.open(repo);
+		writeFileSync(join(repo, 'src', 'pay.ts'), 'export class PaymentService { amended = 1; }\n');
+		git(repo, ['commit', '-a', '--amend', '-m', 'amended']);
+		const results = await Promise.all([1, 2, 3, 4].map(() => host.search(request(repo, 'grep', 'PaymentService'))));
+		assert.deepStrictEqual(results.map(result => result.text), new Array(4).fill('src/pay.ts:1:export class PaymentService { amended = 1; }'));
+		await host.open(repo);
+		const rebuilt = await host.search(request(repo, 'grep', 'PaymentService'));
+		assert.deepStrictEqual(rebuilt, { source: 'index', text: 'src/pay.ts:1:export class PaymentService { amended = 1; }' });
+		host.dispose();
+	});
+
+	test('the service decides from the setting and the trust snapshot', async () => {
+		const requests: Omit<IInstantGrepRequest, 'pattern' | 'kind'>[] = [];
+		const values: Record<string, unknown> = {};
+		const configuration = upcastPartial<IAgentConfigurationService>({ getRootValue: ((_schema: unknown, key: string) => values[key]) as IAgentConfigurationService['getRootValue'] });
+		const service = new InstantGrepService({
+			search: async ({ kind: _kind, pattern: _pattern, ...rest }) => { requests.push(rest); return { text: '', source: 'scan' }; },
+			dispose: () => { },
+		}, configuration, new NullLogService());
+		const repository = URI.file('/repo');
+		const worktree = URI.file('/repo/.claude/worktrees/one');
+		const elsewhere = URI.file('/worktrees/one');
+		const trust = (trustedUris: string[]): IAgentHostWorkspaceTrust => ({ enabled: true, trustedUris });
+		await service.search('grep', [repository], { pattern: 'x' });
+		values[AgentHostWorkspaceTrustConfigKey] = trust([repository.toString()]);
+		await service.search('grep', [repository, URI.file('/other')], { pattern: 'x' });
+		await service.search('grep', [worktree], { pattern: 'x' });
+		await service.search('grep', [elsewhere], { pattern: 'x' });
+		values[InstantGrepIndexRepositoriesConfigKey] = false;
+		await service.search('glob', [repository, URI.from({ scheme: 'vscode-remote', path: '/r' })], { pattern: '*' });
+		service.dispose();
+		assert.deepStrictEqual(requests.map(({ roots, enabled, restricted }) => ({ roots, enabled, restricted })), [
+			{ roots: [repository.fsPath], enabled: true, restricted: true },
+			{ roots: [repository.fsPath, URI.file('/other').fsPath], enabled: true, restricted: true },
+			{ roots: [worktree.fsPath], enabled: true, restricted: false },
+			{ roots: [elsewhere.fsPath], enabled: true, restricted: true },
+			{ roots: [repository.fsPath], enabled: false, restricted: false },
+		]);
 	});
 
 	test('an ignored path is absent and a nexusignore negation brings it back', async () => {
