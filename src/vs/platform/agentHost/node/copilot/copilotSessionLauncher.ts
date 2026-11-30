@@ -76,6 +76,8 @@ import { ModelRouterEnabledConfigKey } from '../../common/modelRouterConfig.js';
 import type { CopilotWorkspace } from './copilotWorkspace.js';
 import type { CopilotVirtualSessionFs } from './copilotVirtualSessionFs.js';
 import { createCopilotVirtualSearchTools } from './copilotVirtualSearchTools.js';
+import { createCopilotInstantGrepTools } from './copilotInstantGrepTools.js';
+import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { readAgentToolFullReferenceName, readAgentToolOrigin } from '../../common/meta/agentToolDefinitionMeta.js';
 
 export const ThinkingLevelConfigKey = 'thinkingLevel';
@@ -1144,6 +1146,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 		@ICopilotHomeService private readonly _copilotHomeService: ICopilotHomeService,
 		@ICopilotAccountService private readonly _accountService: ICopilotAccountService,
 		@ICopilotApiService private readonly _copilotApiService: ICopilotApiService,
+		@IInstantGrepService private readonly _instantGrepService: IInstantGrepService,
 	) { }
 
 	async createCustomizationPolicySession(client: CopilotClient, sessionId: string, workingDirectory: string, githubCredentials: CopilotGitHubSessionCredentials, githubHostUri: string): Promise<CopilotSession> {
@@ -1531,7 +1534,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 			...catalogInstallationFeatureFlags,
 			CONNECTORS: copilotConnectorsEnabled,
 			MCP_SKILLS: this._configurationService.getRootValue(platformRootSchema, AgentHostMcpSkillsEnabledConfigKey) !== false,
-			TGREP: plan.workspace?.kind !== 'virtual',
+			TGREP: false,
 			CONTENT_EXCLUSION: true,
 			// Attached long-lived services prevent the runtime from reaching session idle.
 			DETACH_LONG_LIVED_SERVICES: true,
@@ -1667,7 +1670,12 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 		const permissionMode = runtime.resolveInitialPermissionMode?.();
 		// The overrides read files without permission checks, so they follow the managed policy that withholds workspace retrieval.
 		const virtualSearchTools = plan.virtualSessionFs && !isManagedWorkspaceRetrievalWithheld(resolved.resolved) ? createCopilotVirtualSearchTools(plan.virtualSessionFs) : [];
-		const hostToolNames = new Set([...virtualSearchTools, ...shellTools, ...serverTools, ...extensionTools, ...computerUseTools].map(tool => tool.name));
+		const instantGrepTools = plan.virtualSessionFs || isManagedWorkspaceRetrievalWithheld(resolved.resolved) ? [] : createCopilotInstantGrepTools(this._instantGrepService, {
+			roots: () => [plan.workingDirectory, ...(plan.additionalDirectories ?? [])].filter((directory): directory is URI => !!directory && directory.scheme === Schemas.file),
+			worktreeRepository: plan.worktreeRepository,
+		});
+		const searchTools = virtualSearchTools.length ? virtualSearchTools : instantGrepTools;
+		const hostToolNames = new Set([...searchTools, ...shellTools, ...serverTools, ...extensionTools, ...computerUseTools].map(tool => tool.name));
 		const promptOverride = await resolveConfiguredPromptOverride(promptOverrideString, promptOverrideFile, this._fileService, this._logService);
 		const applyToolOverrides = (tools: readonly Tool[]) => promptOverride
 			? applyPromptOverridesFromString(promptOverride.content, tools, this._logService, promptOverride.source)
@@ -1692,7 +1700,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 			const names = filterClientToolNames(new Set(definitions.map(tool => tool.name)), availableTools, excludedTools);
 			const trustedNames = filterClientToolNames(trustedClientToolNames(definitions), availableTools, excludedTools);
 			const toolSearch = resolveToolSearch(trustedNames);
-			const promptOverrides = applyToolOverrides([...virtualSearchTools, ...shellTools, ...clientTools, ...serverTools, ...extensionTools, ...computerUseTools]);
+			const promptOverrides = applyToolOverrides([...searchTools, ...shellTools, ...clientTools, ...serverTools, ...extensionTools, ...computerUseTools]);
 			const promptContext: IAgentHostPromptContext = {
 				getSetting: key => this._configurationService.getRootValue(copilotCliConfigSchema, key),
 				hasClientTool: name => names.has(name) && !hostToolNames.has(name),

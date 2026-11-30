@@ -79,6 +79,9 @@ import { IAgentHostProxyResolver } from '../agentHostProxyResolver.js';
 import { MODEL_REFRESH_BASE_DELAY_MS, MODEL_REFRESH_MAX_ATTEMPTS, MODEL_REFRESH_MAX_DELAY_MS, modelRefreshBackoff } from '../shared/modelRefreshRetry.js';
 import { AGENT_HOST_WORKSPACELESS_INSTRUCTIONS } from '../shared/workspacelessInstructions.js';
 import { ensureWorkspacelessScratchDir } from '../workspacelessScratchDir.js';
+import { instantGrepKind, isInstantGrepToolName } from '../instantGrep/instantGrepHost.js';
+import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
+import { instantGrepToolDefinitions } from '../instantGrep/instantGrepToolDefinitions.js';
 import { IAgentHostCheckpointService } from '../../common/agentHostCheckpointService.js';
 import { ISessionDataService, MAX_TERMINAL_OUTPUT_BYTES } from '../../common/sessionDataService.js';
 import { ICopilotApiService } from '../shared/copilotApiService.js';
@@ -1359,6 +1362,7 @@ export class CodexAgent extends Disposable implements IAgent {
 		@ISessionDataService private readonly _sessionDataService: ISessionDataService,
 		@ITelemetryService private readonly _telemetryService: ITelemetryService,
 		@IAgentHostStartupPerformance private readonly _startupPerformance: IAgentHostStartupPerformance,
+		@IInstantGrepService private readonly _instantGrepService: IInstantGrepService,
 	) {
 		super();
 		this._worktree = worktree;
@@ -3014,7 +3018,7 @@ export class CodexAgent extends Disposable implements IAgent {
 		// (the agent host owns those names) and matches the routing order below.
 		const seen = new Set<string>();
 		const all: ToolDefinition[] = [];
-		for (const t of [...serverTools, ...clientTools]) {
+		for (const t of [...instantGrepToolDefinitions, ...serverTools, ...clientTools]) {
 			if (seen.has(t.name)) {
 				continue;
 			}
@@ -3043,6 +3047,11 @@ export class CodexAgent extends Disposable implements IAgent {
 		if (session.agentMergeTurn && isGitHubMcpToolName(params.tool)) {
 			this._logService.warn(`[Codex:${session.sessionId}] Denying restricted Agent Merge tool: ${params.tool}`);
 			return { result: this._toolFailure(AGENT_MERGE_GITHUB_TOOL_RESTRICTION) };
+		}
+		if (params.namespace === null && isInstantGrepToolName(params.tool)) {
+			const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments as Record<string, unknown> : {};
+			const result = await this._instantGrepService.search(instantGrepKind(params.tool), this._workingDirectories(session), args);
+			return { result: { contentItems: [{ type: 'inputText', text: result.text }], success: true } };
 		}
 		// Server tools are executed in-process against the session's own state
 		// (no workbench round-trip). We register them under their bare name, so

@@ -18,6 +18,7 @@ import { CompletionTriggerCharacter, IAgentHostCompletionItemProvider, type IAge
 import { IAgentHostFileCompletionRoots, resolveAgentHostFileCompletionRoots } from './agentHostFileCompletionUtils.js';
 import { AgentHostStateManager } from './agentHostStateManager.js';
 import { AgentHostWorkspaceFiles } from './agentHostWorkspaceFiles.js';
+import { InstantGrepIgnore, negatedPaths } from './instantGrep/instantGrepIgnore.js';
 
 /** Maximum number of completion items returned per call. */
 const MAX_RESULTS = 50;
@@ -144,6 +145,8 @@ export class AgentHostFileCompletionProvider implements IAgentHostCompletionItem
 			return [];
 		}
 
+		// Paths Instant Grep leaves out stay out of `@` mentions too, and a literal `!` rule in `.nexusignore` brings one back.
+		const ignores = await Promise.all(roots.logicalRoots.map(owner => owner.scheme === 'file' ? InstantGrepIgnore.load(owner.fsPath).catch(() => undefined) : undefined));
 		const query = prepareQuery(at.token);
 		const candidates: IFileCompletionCandidate[] = [];
 		const candidateCountByOwner = new Array<number>(roots.logicalRoots.length).fill(0);
@@ -161,6 +164,27 @@ export class AgentHostFileCompletionProvider implements IAgentHostCompletionItem
 				}
 				const relativePath = extUriBiasedIgnorePathCase.relativePath(owner, uri);
 				if (relativePath === undefined) {
+					continue;
+				}
+				if (ignores[ownerIndex]?.ignores(relativePath)) {
+					continue;
+				}
+				seen.add(key);
+				candidateCountByOwner[ownerIndex]++;
+				candidates.push({ uri, owner, ownerIndex, relativePath });
+			}
+		}
+		for (let ownerIndex = 0; ownerIndex < roots.logicalRoots.length; ownerIndex++) {
+			const owner = roots.logicalRoots[ownerIndex];
+			const ignore = ignores[ownerIndex];
+			if (!ignore) {
+				continue;
+			}
+			const extras = await negatedPaths(owner.fsPath, ignore).catch(() => []);
+			for (const relativePath of extras) {
+				const uri = URI.joinPath(owner, relativePath);
+				const key = extUriBiasedIgnorePathCase.getComparisonKey(uri);
+				if (seen.has(key)) {
 					continue;
 				}
 				seen.add(key);

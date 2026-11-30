@@ -112,6 +112,7 @@ const desktopEntryPoints = [
 	'vs/platform/agentHost/node/agentHostMain',
 	'vs/platform/agentHost/node/diffWorkerMain',
 	'vs/platform/agentHost/node/codebaseIndex/codebaseIndexWorkerMain',
+	'vs/platform/agentHost/node/instantGrep/instantGrepWorkerMain',
 	'vs/workbench/api/node/extensionHostProcess',
 ];
 
@@ -142,6 +143,7 @@ const serverEntryPoints = [
 	'vs/platform/agentHost/node/agentHostMain',
 	'vs/platform/agentHost/node/diffWorkerMain',
 	'vs/platform/agentHost/node/codebaseIndex/codebaseIndexWorkerMain',
+	'vs/platform/agentHost/node/instantGrep/instantGrepWorkerMain',
 ];
 
 /**
