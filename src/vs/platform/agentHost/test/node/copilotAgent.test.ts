@@ -24711,7 +24711,8 @@ suite('CopilotAgent', () => {
 
 			await agent.chats.sendMessage(defaultChatUri(result.session), 'hello', undefined, undefined, undefined, undefined, exactChatContext(result.session, defaultChatUri(result.session), result.session));
 
-			assert.deepStrictEqual(capturedConfig?.tools?.map(tool => tool.name), []);
+			// Instant Grep's grep and glob are host tools, not managed shell tools.
+			assert.deepStrictEqual(capturedConfig?.tools?.map(tool => tool.name), ['grep', 'glob']);
 		});
 	});
 

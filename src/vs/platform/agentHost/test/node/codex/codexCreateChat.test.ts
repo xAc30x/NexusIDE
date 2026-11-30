@@ -2183,7 +2183,7 @@ suite('CodexAgent createChat', () => {
 			afterSend: [chat.toString()],
 			persistedThreadBeforeSend: undefined,
 			persistedThreadAfterSend: 'restarted-thread',
-			restartedDynamicTools: ['client_tool'],
+			restartedDynamicTools: ['grep', 'glob', 'client_tool'],
 			requests: [
 				{ method: 'thread/start', threadId: undefined },
 				{ method: 'thread/unsubscribe', threadId: 'prewarmed-thread' },
@@ -2805,7 +2805,7 @@ suite('CodexAgent exact chat routing', () => {
 			runtime: agent['_sessionIdByChatUri'].get(chat.toString()),
 		}, {
 			advertised: [first.toString(), second.toString()],
-			launchedTools: ['tool_of_owner_first'],
+			launchedTools: ['grep', 'glob', 'tool_of_owner_first'],
 			requests: ['thread/start', 'turn/start'],
 			runtime: AgentSession.id(first),
 		});
@@ -3943,6 +3943,8 @@ suite('CodexAgent exact chat routing', () => {
 			remaining: readSessionArtifacts(stateManager.getSessionState(sessionUri.toString())?._meta),
 		}, {
 			deferrals: [
+				{ name: 'grep', deferLoading: undefined },
+				{ name: 'glob', deferLoading: undefined },
 				{ name: ArtifactServerToolName.AddArtifactOrReference, deferLoading: undefined },
 				{ name: ArtifactServerToolName.RemoveArtifactOrReference, deferLoading: undefined },
 				{ name: ArtifactServerToolName.ListArtifactsAndReferences, deferLoading: undefined },

@@ -92,7 +92,7 @@ Branch `Claude/eager-maxwell-a6423e`, replacing xAc30x/NexusIDE#15. The PR's com
 - Each git commit is indexed once, in a worker thread, under `.git/nexus/crepe/<sha>/` in the common git dir, so linked worktrees share it. On this repository (21,511 files, 276 MB of text) the build took 17–19 s, and the Agent Host's event loop never stalled more than 68 ms during the build or 57 ms during queries.
 - Every query lists the worktree layer from git, so an edit or a new file is found by the next query. Candidate files are matched by the bundled ripgrep, the same engine as the direct scan.
 - With the page cache evicted, an index query took 167–193 ms and the direct scan 725–761 ms. With a warm cache the direct scan was faster (110–140 ms against 170–300 ms), because listing the worktree layer costs about 100 ms per query.
-- Instant Grep tests: 16 passing. The full Agent Host Node suite: 15,641 passing, 4 failing (see Blockers). Type check, oxlint on the changed files and the layers check passed.
+- Instant Grep tests: 19 passing. The full Agent Host Node suite passed 15,644 tests before four expectations on main were updated to include `grep` and `glob` (three in `codexCreateChat.test.ts`, one in `copilotAgent.test.ts`); those suites now pass. Type check, oxlint on the changed files and the layers check passed.
 
 ### Architectural decisions
 
@@ -107,7 +107,7 @@ Branch `Claude/eager-maxwell-a6423e`, replacing xAc30x/NexusIDE#15. The PR's com
 
 ### Blockers
 
-- Four tests on main expect agents to get no `grep` and `glob` tools: three in `codexCreateChat.test.ts` and one in `copilotAgent.test.ts`. Updating them needs approval.
+- None in code. Instant Grep was not exercised in the running app, which needs a signed-in model.
 
 ### Next steps
 
