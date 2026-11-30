@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/nexusInlineDiff.css';
-import { $, append } from '../../../../base/browser/dom.js';
+import { $ } from '../../../../base/browser/dom.js';
 import { Button } from '../../../../base/browser/ui/button/button.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
@@ -20,6 +20,7 @@ import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize } from '../../../../nls.js';
 import { defaultButtonStyles } from '../../../../platform/theme/browser/defaultStyles.js';
 import { IInlineDiffPlan, inlineDiffEdit } from '../common/nexusInlineDiffPlan.js';
+import { INexusInlineZoneOptions, NexusInlineZone } from './nexusInlineZone.js';
 
 /**
  * How an inline diff ended.
@@ -68,7 +69,6 @@ export class NexusInlineDiff extends Disposable {
 	private readonly model: ITextModel;
 	private readonly targetDecoration: IEditorDecorationsCollection;
 	private readonly removedDecorations: IEditorDecorationsCollection;
-	private zoneId: string | undefined;
 	private outcome: NexusInlineDiffOutcome | undefined;
 
 	constructor(
@@ -168,22 +168,18 @@ export class NexusInlineDiff extends Disposable {
 
 	private renderZone(): void {
 		const lineHeight = this.editor.getOption(EditorOption.lineHeight);
-		const domNode = $('.nexus-inline-diff-zone');
-		const marginDomNode = $('.nexus-inline-diff-zone-margin');
-		let addedHeightInLines = 0;
-		let minWidthInPx = 0;
-
+		let display: INexusInlineZoneOptions['display'];
 		if (this.plan.addedLines.length > 0) {
-			const linesNode = append(domNode, $('.view-lines.nexus-inline-diff-added'));
+			const linesNode = $('.view-lines.nexus-inline-diff-added');
 			const rendered = this.renderAddedLines(linesNode);
-			addedHeightInLines = rendered.heightInLines;
-			minWidthInPx = rendered.minWidthInPx;
-			linesNode.style.height = `${addedHeightInLines * lineHeight}px`;
-			append(marginDomNode, $('.nexus-inline-diff-added-margin')).style.height = `${addedHeightInLines * lineHeight}px`;
+			const heightInPx = rendered.heightInLines * lineHeight;
+			linesNode.style.height = `${heightInPx}px`;
+			const marginDomNode = $('.nexus-inline-diff-added-margin');
+			marginDomNode.style.height = `${heightInPx}px`;
+			display = { domNode: linesNode, heightInPx, minWidthInPx: rendered.minWidthInPx, marginDomNode };
 		}
 
-		const bar = append(domNode, $('.nexus-inline-diff-bar'));
-		bar.style.height = `${lineHeight}px`;
+		const bar = $('.nexus-inline-diff-bar');
 		const store = this._register(new DisposableStore());
 		const accept = store.add(new Button(bar, { ...defaultButtonStyles, small: true, title: localize('nexusInlineDiff.acceptTitle', "Apply this change to the file") }));
 		accept.label = localize('nexusInlineDiff.accept', "Accept");
@@ -194,26 +190,15 @@ export class NexusInlineDiff extends Disposable {
 		reject.element.classList.add('nexus-inline-diff-reject');
 		store.add(reject.onDidClick(() => this.reject()));
 
-		const afterLineNumber = this.plan.startLineNumber + this.plan.removedLineCount - 1;
-		this.editor.changeViewZones(accessor => {
-			this.zoneId = accessor.addZone({
-				afterLineNumber,
-				heightInPx: (addedHeightInLines + 1) * lineHeight,
-				minWidthInPx,
-				domNode,
-				marginDomNode,
-				showInHiddenAreas: true,
-				// The buttons need mouse clicks.
-				suppressMouseDown: false,
-			});
-		});
+		// The bar sits between the red lines and the green ones.
+		this._register(new NexusInlineZone(this.editor, {
+			afterLineNumber: this.plan.startLineNumber + this.plan.removedLineCount - 1,
+			interactiveDomNode: bar,
+			interactiveHeightInPx: lineHeight,
+			display,
+		}));
 		this._register({
 			dispose: () => {
-				const zoneId = this.zoneId;
-				this.zoneId = undefined;
-				if (zoneId) {
-					this.editor.changeViewZones(accessor => accessor.removeZone(zoneId));
-				}
 				this.targetDecoration.clear();
 				this.removedDecorations.clear();
 			}

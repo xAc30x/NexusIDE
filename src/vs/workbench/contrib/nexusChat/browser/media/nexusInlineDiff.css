@@ -12,7 +12,7 @@
 	background-color: var(--vscode-diffEditorGutter-removedLineBackground, var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground)));
 }
 
-/* Lines the suggestion adds: green, in a view zone below. */
+/* Lines the suggestion adds: green, in the gap below the Accept/Reject bar. */
 .monaco-editor .nexus-inline-diff-added {
 	position: relative;
 	background-color: var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground));
@@ -23,13 +23,17 @@
 }
 
 .monaco-editor .nexus-inline-diff-bar {
+	/* Shrink-wrapped, since the editor places it as a floating widget. */
+	width: max-content;
 	display: flex;
+	flex-wrap: nowrap;
 	align-items: center;
 	gap: 6px;
 	padding-left: 4px;
 }
 
 .monaco-editor .nexus-inline-diff-bar .monaco-button {
+	flex: none;
 	width: auto;
 	padding: 0 8px;
 	line-height: 18px;
@@ -38,12 +42,11 @@
 /* The Ctrl+K prompt box above the selected lines. */
 .monaco-editor .nexus-inline-edit-prompt {
 	box-sizing: border-box;
-	max-width: 640px;
 	padding: 4px 8px;
 	border: 1px solid var(--vscode-editorWidget-border, transparent);
 	border-radius: 4px;
 	background-color: var(--vscode-editorWidget-background);
-	/* Fixed sizes: the box sits in a view zone of a fixed height (nexusInlineEditPrompt.ts). */
+	/* Fixed sizes: the box fills a gap of a fixed height (nexusInlineEditPrompt.ts). */
 	font-family: var(--vscode-font-family);
 	font-size: 13px;
 	line-height: 18px;

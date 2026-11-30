@@ -13,8 +13,10 @@ import { Disposable } from '../../../../base/common/lifecycle.js';
 import { ICodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { localize } from '../../../../nls.js';
 import { defaultInputBoxStyles } from '../../../../platform/theme/browser/defaultStyles.js';
+import { NexusInlineZone } from './nexusInlineZone.js';
 
 const PROMPT_HEIGHT_PX = 64;
+const PROMPT_MAX_WIDTH_PX = 640;
 
 /**
  * The small box Ctrl+K opens above the selected lines: one input for the
@@ -31,7 +33,6 @@ export class NexusInlineEditPrompt extends Disposable {
 
 	private readonly input: InputBox;
 	private readonly status: HTMLElement;
-	private zoneId: string | undefined;
 	private busy = false;
 
 	constructor(private readonly editor: ICodeEditor, afterLineNumber: number) {
@@ -58,27 +59,19 @@ export class NexusInlineEditPrompt extends Disposable {
 			}
 		}));
 
-		editor.changeViewZones(accessor => {
-			this.zoneId = accessor.addZone({
-				afterLineNumber,
-				// Matches the fixed sizes in media/nexusInlineDiff.css: borders 2,
-				// padding 8, input 26 plus its 2px border, status 20, plus 6 spare.
-				heightInPx: PROMPT_HEIGHT_PX,
-				domNode,
-				showInHiddenAreas: true,
-				// The input needs mouse clicks.
-				suppressMouseDown: false,
-			});
-		});
-		this._register({
-			dispose: () => {
-				const zoneId = this.zoneId;
-				this.zoneId = undefined;
-				if (zoneId) {
-					editor.changeViewZones(accessor => accessor.removeZone(zoneId));
-				}
-			}
-		});
+		this._register(new NexusInlineZone(editor, {
+			afterLineNumber,
+			// Matches the fixed sizes in media/nexusInlineDiff.css: borders 2,
+			// padding 8, input 26 plus its 2px border, status 20, plus 6 spare.
+			interactiveDomNode: domNode,
+			interactiveHeightInPx: PROMPT_HEIGHT_PX,
+		}));
+		const updateWidth = () => {
+			const layout = editor.getLayoutInfo();
+			domNode.style.width = `${Math.max(200, Math.min(PROMPT_MAX_WIDTH_PX, layout.contentWidth - layout.verticalScrollbarWidth - 8))}px`;
+		};
+		updateWidth();
+		this._register(editor.onDidLayoutChange(updateWidth));
 	}
 
 	/** Focuses the input once the editor has attached the box. */
