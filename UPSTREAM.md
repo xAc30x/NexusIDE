@@ -19,7 +19,7 @@ imported because of its size.
 | Path | Reason |
 | --- | --- |
 | `README.md` | This repository keeps its own README. |
-| `.github/workflows/` | Microsoft's CI workflows target Microsoft's private build runners and would fail or queue indefinitely in this repository. The folder holds only NexusIDE's own workflows. |
+| `.github/workflows/*.yml` | Microsoft's CI workflows target Microsoft's private build runners and would fail or queue indefinitely in this repository. The other upstream files of the folder, such as `workspace_image/`, are kept unchanged because the build scripts import them; GitHub runs only the workflow files, so they never run. NexusIDE's own workflows sit next to them. |
 | `extensions/copilot/test/simulation/cache/base.sqlite` | Stored in Git LFS upstream; the LFS content could not be downloaded at import time. Used only by the Copilot simulation tests. |
 | `extensions/copilot/test/simulation/cache/layers/225c3482-5729-4633-9555-da6ddb7cbd51.sqlite` | Same as above. |
 
