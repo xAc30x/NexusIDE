@@ -157,7 +157,8 @@ async function apply(target: string | undefined): Promise<void> {
 	const targetCommit = git('rev-parse', `refs/upstream/${tag}^{commit}`);
 
 	const patchFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nexuside-upstream-')), `${record.tag}-${tag}.patch`);
-	fs.writeFileSync(patchFile, git('diff', '--binary', '-M', `refs/upstream/${record.tag}`, `refs/upstream/${tag}`, '--', ...excludePathspecs(record)) + '\n');
+	// git writes the patch itself, so binary hunks and trailing whitespace stay byte for byte.
+	git('diff', '--binary', '-M', `--output=${patchFile}`, `refs/upstream/${record.tag}`, `refs/upstream/${tag}`, '--', ...excludePathspecs(record));
 	console.log(`Applying ${record.tag} -> ${tag} (${patchFile})...`);
 	// git apply exits 1 when it leaves conflicts and still writes everything else.
 	const result = spawnSync('git', ['apply', '--3way', '--index', '--whitespace=nowarn', patchFile], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -167,6 +168,7 @@ async function apply(target: string | undefined): Promise<void> {
 	}
 
 	writeUpstreamRecord(tag, targetCommit, new Date().toISOString().slice(0, 10));
+	git('add', 'UPSTREAM.md');
 	console.log(`UPSTREAM.md now records ${tag} (${targetCommit}).`);
 	if (conflicts.length) {
 		console.log(`\nResolve these conflicts, keeping the NexusIDE change on top of the upstream one, then git add them:\n${conflicts.map(file => `  ${file}`).join('\n')}`);

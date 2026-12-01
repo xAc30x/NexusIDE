@@ -988,17 +988,20 @@ suite('ChatConfiguration defaults', () => {
 
 	test('while a feature hides new local chats, selecting another type and then the default remembers what it remembers with local chats off in the setting, so that new chats are local again once it no longer hides them', () => {
 		const chatSessionsService = createChatSessionsService(SessionType.AgentHostCopilot, SessionType.AgentHostClaude);
-		const flow = (hide: boolean) => {
+		// NexusIDE: with Claude enabled, Agent Host Claude is the default in a local folder, so the
+		// other type picked is Copilot. With Claude off, the defaults are upstream's.
+		const flow = (hide: boolean, claude: boolean) => {
 			const configurationService = new TestConfigurationService({
 				[ChatConfiguration.DefaultToCopilotHarness]: false,
 				[ChatConfiguration.EditorLocalAgentEnabled]: hide,
+				[AgentHostClaudeAgentEnabledSettingId]: claude,
 			});
 			const storageService = disposables.add(new TestStorageService());
 			const availability = disposables.add(new LocalChatAvailabilityService());
 			const hidden = hide ? availability.hide() : undefined;
 			const localChatHidden = availability.hidden.get();
 			const shownDefault = getComputedDefaultSessionType(configurationService, chatSessionsService, localWorkspace, true, false, false, localChatHidden);
-			recordUserSelectedSessionType(storageService, configurationService, chatSessionsService, localWorkspace, SessionType.AgentHostClaude, true, localChatHidden);
+			recordUserSelectedSessionType(storageService, configurationService, chatSessionsService, localWorkspace, claude ? SessionType.AgentHostCopilot : SessionType.AgentHostClaude, true, localChatHidden);
 			recordUserSelectedSessionType(storageService, configurationService, chatSessionsService, localWorkspace, shownDefault, true, localChatHidden);
 			// Local chats on again: no longer hidden, or the setting turned back on
 			hidden?.dispose();
@@ -1010,9 +1013,11 @@ suite('ChatConfiguration defaults', () => {
 			};
 		};
 
-		assert.deepStrictEqual({ hidden: flow(true), settingOff: flow(false) }, {
+		assert.deepStrictEqual({ hidden: flow(true, false), settingOff: flow(false, false), claudeHidden: flow(true, true), claudeSettingOff: flow(false, true) }, {
 			hidden: { shownDefault: SessionType.AgentHostCopilot, remembered: undefined, nextChat: localChatSessionType },
 			settingOff: { shownDefault: SessionType.AgentHostCopilot, remembered: undefined, nextChat: localChatSessionType },
+			claudeHidden: { shownDefault: SessionType.AgentHostClaude, remembered: undefined, nextChat: SessionType.AgentHostClaude },
+			claudeSettingOff: { shownDefault: SessionType.AgentHostClaude, remembered: undefined, nextChat: SessionType.AgentHostClaude },
 		});
 	});
 

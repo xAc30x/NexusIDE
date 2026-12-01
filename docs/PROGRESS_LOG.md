@@ -125,14 +125,18 @@ Branch `Claude/vscode-1.148.0`, from `8370ce52`.
   - The codebase index settings and upstream's new Keep Awake setting sit side by side in `agentHostSchema.ts`. The codebase index warm-up and upstream's built-in skill providers are both registered in `agentHostContributions.ts`.
   - Upstream removed `ICopilotApiService` from `CopilotSessionLauncher`, so the launcher and its test helpers keep only the added `IInstantGrepService`.
   - Upstream renamed `@github/copilot-sdk` to `@microsoft/copilot-sdk` and moved tool definitions to `tools.definitions`. `copilotInstantGrepTools.ts` and the Instant Grep test expectations follow both.
-- After the update, the NexusIDE changes touch the same 172 files on 1.148.0 as on 1.147.0.
+- After the update, the NexusIDE changes touch the same 172 files on 1.148.0 as on 1.147.0. In the 28 files that both sides change, the lines NexusIDE adds are identical before and after. Only the upstream lines they replace moved: the Markdown editor's 179 became 184, and the `tools.definitions` shape changed.
+- Upstream's new `constants.test.ts` case about hidden local chats expects Copilot as the default. It now runs twice. With Claude turned off it keeps upstream's expectations unchanged. With Claude on, the default and the next chat are Agent Host Claude, and nothing is remembered.
 - `build/upstream.ts` has three commands. `check` compares `UPSTREAM.md` with the latest release. `apply` fetches both tags at depth 1 into `refs/upstream/<tag>`, checks the recorded commit and applies the upstream changes. `verify` compares the NexusIDE file list on the two bases. All three read the left-out paths from the `UPSTREAM.md` table.
 - `.github/workflows/upstream-release-check.yml` runs `check` every Monday and opens an issue for a newer release.
 - Checks run:
   - `pnpm install --frozen-lockfile` passed.
   - `pnpm run typecheck-client` and `pnpm run valid-layers-check` passed. oxlint passed on the new script and the conflicted files.
   - The Copilot launcher, Copilot agent, Agent Host contributions, Instant Grep, codebase index and server tool group suites passed (1,446, with 1 pending).
+  - Every NexusIDE common and node test file passed (25 files). The chat defaults file passed 73 tests after the change above. Every NexusIDE browser and Electron test file passed on Electron 43.8.10 (7 files, 66 tests).
+  - Two upstream canvas tests make a folder in the home directory, and Electron needs its own sandbox, so those tests and `pnpm install` ran outside the agent sandbox.
   - `check` ran against GitHub, and also from a folder holding only the workflow's sparse checkout. `verify` ran on this update.
+  - `apply` ran end to end in a scratch clone of `8370ce52`. Its patch was byte-identical to the one built by hand, the same eight files conflicted, and every other file matched the update commit.
 
 ### Architectural decisions
 
