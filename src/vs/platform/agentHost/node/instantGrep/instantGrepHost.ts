@@ -91,6 +91,12 @@ export function instantGrepRequestFromRecord(kind: 'grep' | 'glob', roots: reado
 
 type LayerKind = 'add' | 'modify' | 'delete';
 
+/** Edits on top of an indexed commit, keyed by path relative to the checkout, and the nested checkouts in it. */
+interface IWorktreeLayer {
+	readonly kinds: ReadonlyMap<string, LayerKind>;
+	readonly checkouts: readonly string[];
+}
+
 /** What one scope contributed, with absolute paths; the request decides how they are written. */
 interface IScopeResult {
 	readonly matches: readonly IGrepMatch[];
@@ -164,7 +170,7 @@ export class InstantGrepHost extends Disposable {
 		}
 		const layer = await repo.layer(reader, await this._ignore(repo.root));
 		let worktreeDocuments = 0;
-		for (const kind of layer.values()) {
+		for (const kind of layer.kinds.values()) {
 			if (kind !== 'delete') {
 				worktreeDocuments++;
 			}
@@ -266,8 +272,10 @@ export class InstantGrepHost extends Disposable {
 			return this._scan(request, scope, path);
 		}
 		const layer = this._ignore(gitRoot).then(ignore => repo.layer(reader, ignore));
+		const kinds = layer.then(worktree => worktree.kinds);
 		// Marked handled here; every path below still awaits it and sees a failure.
 		layer.catch(() => undefined);
+		kinds.catch(() => undefined);
 		const scopeRel = relativeTo(gitRoot, path);
 		// Index paths are relative to the checkout; rules and globs apply relative to the working directory.
 		const toWorking = scope.fromBase(gitRoot);
@@ -281,16 +289,16 @@ export class InstantGrepHost extends Disposable {
 		};
 		// A file of the worktree layer can be a symbolic link; the commit's files are regular files.
 		const toFiles = async (indexPaths: readonly string[]) => {
-			const changed = await layer;
+			const changed = await kinds;
 			const fromWorktree = await regularFiles(indexPaths.filter(indexPath => changed.has(indexPath)).map(indexPath => join(gitRoot, indexPath)));
 			return [...indexPaths.filter(indexPath => !changed.has(indexPath)).map(indexPath => join(gitRoot, indexPath)), ...fromWorktree];
 		};
 		let result: IScopeResult;
 		if (request.kind === 'glob') {
-			const paths = await toFiles(repo.visiblePaths(reader, await layer).filter(keeps(scope.globMatcher(request.pattern))));
+			const paths = await toFiles(repo.visiblePaths(reader, await kinds).filter(keeps(scope.globMatcher(request.pattern))));
 			result = { matches: [], paths, truncated: false, source: 'index' };
 		} else {
-			const candidates = await repo.grepCandidates(reader, layer, request);
+			const candidates = await repo.grepCandidates(reader, kinds, request);
 			if (!candidates) {
 				// No literal to look up, or a case-insensitive search: every file is a candidate, and ripgrep reads them faster.
 				return this._scan(request, scope, path);
@@ -307,6 +315,15 @@ export class InstantGrepHost extends Disposable {
 			const subWorking = toWorking(submodule);
 			if (subScope && subWorking !== undefined && scope.keeps(subWorking, true) && await this._gitRoot(subRoot) === subRoot) {
 				parts.push(await this._searchRepo(request, scope, subRoot, subScope));
+			}
+		}
+		// A nested checkout that is not a submodule has no index here; the Direct scan searches it, as from the parent.
+		for (const checkout of (await layer).checkouts) {
+			const checkoutRoot = join(gitRoot, checkout);
+			const checkoutScope = inScope(scopeRel, checkout) ? path : inScope(checkout, scopeRel) ? checkoutRoot : undefined;
+			const checkoutWorking = toWorking(checkout);
+			if (checkoutScope && checkoutWorking !== undefined && scope.keeps(checkoutWorking, true)) {
+				parts.push(await this._scan(request, scope, checkoutScope));
 			}
 		}
 		return mergeScopeResults(parts);
@@ -495,10 +512,10 @@ class RepoIndex {
 	}
 
 	/**
-	 * The worktree layer over the reader's commit: tracked changes and untracked files, listed afresh. The files a literal
-	 * `!` rule brings back are added by the Search scope, for the index and the Direct scan alike.
+	 * The worktree layer over the reader's commit: tracked changes, untracked files and nested checkouts, listed afresh.
+	 * The files a literal `!` rule brings back are added by the Search scope, for the index and the Direct scan alike.
 	 */
-	async layer(reader: InstantGrepIndexReader, ignore: InstantGrepIgnore): Promise<Map<string, LayerKind>> {
+	async layer(reader: InstantGrepIndexReader, ignore: InstantGrepIgnore): Promise<IWorktreeLayer> {
 		const [changes, untracked] = await Promise.all([diffNameStatus(this.root, reader.sha), listUntracked(this.root)]);
 		const layer = new Map<string, LayerKind>();
 		const present = (path: string) => {
@@ -522,10 +539,11 @@ class RepoIndex {
 				present(change.path);
 			}
 		}
-		for (const path of untracked) {
+		for (const path of untracked.files) {
 			present(path);
 		}
-		return layer;
+		// A nested checkout that the checkout's own rules leave out is not searched, as ripgrep would not enter it.
+		return { kinds: layer, checkouts: untracked.checkouts.filter(checkout => !ignore.ignores(checkout, true)) };
 	}
 
 	/**

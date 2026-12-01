@@ -163,9 +163,19 @@ export async function diffNameStatus(repo: string, sha: string): Promise<INameSt
 	return changes;
 }
 
-/** Untracked files that `.gitignore` does not exclude. A nested repository is listed as a folder and left out. */
-export async function listUntracked(repo: string): Promise<string[]> {
-	return splitNul(await runGit(repo, ['ls-files', '--others', '--exclude-standard', '-z', '--full-name', ':/'])).filter(path => !path.endsWith('/'));
+export interface IUntracked {
+	readonly files: string[];
+	/** Nested checkouts that are not submodules. Git lists each as one folder, ending in `/`, and none of its files. */
+	readonly checkouts: string[];
+}
+
+/** Untracked files and nested checkouts that `.gitignore` does not exclude. */
+export async function listUntracked(repo: string): Promise<IUntracked> {
+	const entries = splitNul(await runGit(repo, ['ls-files', '--others', '--exclude-standard', '-z', '--full-name', ':/']));
+	return {
+		files: entries.filter(path => !path.endsWith('/')),
+		checkouts: entries.filter(path => path.endsWith('/')).map(path => path.slice(0, -1)),
+	};
 }
 
 /**

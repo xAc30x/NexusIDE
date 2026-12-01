@@ -135,12 +135,26 @@ suite('Instant Grep', function () {
 		git(own, ['submodule', 'add', ownChild, 'libs/own']);
 		commit(own, 'add submodule');
 
+		// Nested checkouts that are not submodules: one searched from the parent, one its .gitignore leaves out.
+		const parent = createRepo('table-nested');
+		writeFileSync(join(parent, 'src', 'pay.ts'), 'export const parent = 1;\n');
+		writeFileSync(join(parent, '.gitignore'), 'ignored-nested/\n');
+		commit(parent, 'parent');
+		for (const [name, needle] of [['nested', 'NESTED_NEEDLE'], ['ignored-nested', 'IGNORED_NEEDLE']]) {
+			const nested = join(parent, name);
+			mkdirSync(nested);
+			git(nested, ['init', '-b', 'main']);
+			writeFileSync(join(nested, 'hidden.ts'), `export const ${needle} = 1;\n`);
+			commit(nested, name);
+		}
+
 		const errors: string[] = [];
 		const host = new InstantGrepHost({ onError: message => errors.push(message) });
 		await host.open(repo);
 		await host.open(other);
 		await host.open(levels);
 		await host.open(own);
+		await host.open(parent);
 		const line = (file: number) => `src/file${file}.ts:1:${REGEX_LINES[file]}`;
 		const rows: ITableRow[] = [
 			{ name: 'optional', kind: 'grep', pattern: 'paymentServiceColou?rHandler', expected: [line(0), line(1)] },
@@ -184,6 +198,10 @@ suite('Instant Grep', function () {
 				],
 			},
 			{ name: 'a submodule\'s own ignore files count when it is the working directory', kind: 'grep', pattern: 'OWN_NEEDLE', roots: [join(own, 'libs', 'own')], expected: ['src/own.ts:1:export const OWN_NEEDLE = 1;'] },
+			{ name: 'a nested checkout from the parent', kind: 'grep', pattern: 'NESTED_NEEDLE', roots: [parent], source: 'scan', expected: ['nested/hidden.ts:1:export const NESTED_NEEDLE = 1;'] },
+			{ name: 'a glob from the parent of a nested checkout', kind: 'glob', pattern: '*.ts', roots: [parent], source: 'scan', expected: ['nested/hidden.ts', 'src/pay.ts'] },
+			{ name: 'a path into a nested checkout', kind: 'grep', pattern: 'NESTED_NEEDLE', roots: [parent], paths: ['nested'], source: 'scan', expected: ['nested/hidden.ts:1:export const NESTED_NEEDLE = 1;'] },
+			{ name: 'a nested checkout the parent\'s .gitignore leaves out', kind: 'grep', pattern: 'IGNORED_NEEDLE', roots: [parent], source: 'scan', expected: ['No matches found.'] },
 		];
 		const answers: Record<string, ITableAnswer> = {};
 		const expected: Record<string, ITableAnswer> = {};
@@ -366,33 +384,6 @@ suite('Instant Grep', function () {
 			{ source: 'index', text: 'No matches found.' },
 			{ source: 'index', text: 'src/keep.ts' },
 		]);
-		host.dispose();
-	});
-
-	test('a nested repo that is not a submodule is found by the direct scan', async () => {
-		const repo = createRepo('nested-parent');
-		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const parent = 1;\n');
-		commit(repo, 'parent');
-		const nested = join(repo, 'nested');
-		mkdirSync(nested);
-		git(nested, ['init', '-b', 'main']);
-		writeFileSync(join(nested, 'hidden.ts'), 'export const NESTED_NEEDLE = 1;\n');
-		commit(nested, 'nested');
-		const host = new InstantGrepHost();
-		await host.open(repo);
-		const fromParent = await host.search(request(repo, 'grep', 'NESTED_NEEDLE'));
-		const globParent = await host.search(request(repo, 'glob', '**/*.ts'));
-		assert.strictEqual(fromParent.source, 'index');
-		assert.strictEqual(globParent.source, 'index');
-		assert.ok(!fromParent.text.includes('NESTED_NEEDLE'));
-		assert.ok(!globParent.text.includes('hidden.ts'));
-		const scanned = await host.search(request(repo, 'grep', 'NESTED_NEEDLE', { paths: [nested] }));
-		const scannedGlob = await host.search(request(repo, 'glob', '**/*.ts', { paths: [nested] }));
-		assert.strictEqual(scanned.source, 'scan');
-		assert.strictEqual(scannedGlob.source, 'scan');
-		assert.ok(scanned.text.includes('NESTED_NEEDLE'));
-		assert.ok(scanned.text.includes('hidden.ts'));
-		assert.ok(scannedGlob.text.includes('hidden.ts'));
 		host.dispose();
 	});
 
