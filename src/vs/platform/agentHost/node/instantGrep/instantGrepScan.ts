@@ -35,10 +35,10 @@ export interface IRipgrepContext {
 	readonly baseIgnoreFile: string;
 }
 
+/** What ripgrep matches. A glob is not part of it: Instant Grep applies globs itself, by the Search scope's rules. */
 export interface IGrepQuery {
 	readonly pattern: string;
 	readonly caseInsensitive?: boolean;
-	readonly glob?: string;
 }
 
 /**
@@ -69,7 +69,7 @@ async function ignoreArgs(context: IRipgrepContext, root: string): Promise<strin
 
 /** Searches the files under `scope` (relative to `root`, or `.`) that the ignore rules keep. Paths are relative to `root`. */
 export async function scanGrep(context: IRipgrepContext, root: string, scope: string, query: IGrepQuery): Promise<IGrepRun> {
-	const args = [...await ignoreArgs(context, root), ...matchArgs(query), ...(query.glob ? ['--glob', query.glob] : []), '--', scope];
+	const args = [...await ignoreArgs(context, root), ...matchArgs(query), '--', scope];
 	return parseGrep(await runRipgrep(context.rgPath, args, root, MAX_COLLECTED_LINES));
 }
 

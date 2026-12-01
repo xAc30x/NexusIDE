@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -73,40 +73,68 @@ suite('Instant Grep', function () {
 		}
 	});
 
-	test('the index returns the same matches as the direct scan for optional, grouped and escaped patterns', async () => {
-		const repo = createRepo('differential');
-		const lines = [
-			'const paymentServiceColorHandler = 1;', 'const paymentServiceColourHandler = 2;',
-			'const paymentAlphaServiceHandler = 3;', 'const paymentBravoServiceHandler = 4;', 'const serviceHandlerAlone = 5;',
-			'const PaymentServiceHandler = 6;', 'const paymentServicHandler = 7;', 'const paymentServiceeeHandler = 8;',
-			'const paymentServiceXHandler = 9;', 'const paymentService]Handler = 10;', 'call(paymentServiceHandler);',
-			'call(xpaymentServiceHandlerx);',
-		];
-		lines.forEach((line, index) => writeFileSync(join(repo, 'src', `file${index}.ts`), `${line}\n`));
-		commit(repo, 'differential');
-		const host = new InstantGrepHost();
+	test('the index, the direct scan and Restricted Mode give the same answer', async () => {
+		const child = createRepo('table-child');
+		writeFileSync(join(child, 'src', 'mod.ts'), 'export const SUB_NEEDLE = 1;\n');
+		commit(child, 'child');
+		const repo = createRepo('table');
+		REGEX_LINES.forEach((line, index) => writeFileSync(join(repo, 'src', `file${index}.ts`), `${line}\n`));
+		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const PAY_NEEDLE = 1;\n');
+		writeFileSync(join(repo, 'README.md'), 'PAY_NEEDLE at the root\n');
+		mkdirSync(join(repo, 'docs'));
+		writeFileSync(join(repo, 'docs', 'guide.md'), 'PAY_NEEDLE in the docs\n');
+		commit(repo, 'table');
+		git(repo, ['submodule', 'add', child, 'libs/mod']);
+		commit(repo, 'add submodule');
+		const other = createRepo('table-other');
+		mkdirSync(join(other, 'lib'));
+		writeFileSync(join(other, 'lib', 'extra.ts'), 'export const PAY_NEEDLE = 2;\n');
+		commit(other, 'other');
+		const otherReal = realpathSync(other);
+
+		const errors: string[] = [];
+		const host = new InstantGrepHost({ onError: message => errors.push(message) });
 		await host.open(repo);
-		const patterns = [
-			'paymentServiceColou?rHandler', '(paymentAlpha|paymentBravo)ServiceHandler', '\\x50aymentServiceHandler',
-			'paymentServicee*Handler', 'paymentServiceX{0,1}Handler', 'paymentService[\\]X]Handler',
-			'\\<paymentServiceHandler\\>', '\\U00000070aymentServiceHandler', '\\pLaymentServiceHandler',
+		await host.open(other);
+		const line = (file: number) => `src/file${file}.ts:1:${REGEX_LINES[file]}`;
+		const rows: ITableRow[] = [
+			{ name: 'optional', kind: 'grep', pattern: 'paymentServiceColou?rHandler', expected: [line(0), line(1)] },
+			{ name: 'alternation', kind: 'grep', pattern: '(paymentAlpha|paymentBravo)ServiceHandler', expected: [line(2), line(3)] },
+			{ name: 'hex escape', kind: 'grep', pattern: '\\x50aymentServiceHandler', expected: [line(5)] },
+			{ name: 'star', kind: 'grep', pattern: 'paymentServicee*Handler', expected: [line(10), line(11), line(7)] },
+			{ name: 'counted', kind: 'grep', pattern: 'paymentServiceX{0,1}Handler', expected: [line(10), line(11), line(8)] },
+			{ name: 'class', kind: 'grep', pattern: 'paymentService[\\]X]Handler', expected: [line(8), line(9)] },
+			{ name: 'word boundary', kind: 'grep', pattern: '\\<paymentServiceHandler\\>', expected: [line(10)] },
+			{ name: 'unicode escape', kind: 'grep', pattern: '\\U00000070aymentServiceHandler', expected: [line(10), line(11)] },
+			{ name: 'letter class', kind: 'grep', pattern: '\\pLaymentServiceHandler', expected: [line(10), line(11), line(5)] },
+			{ name: 'grep with a file-name glob', kind: 'grep', pattern: 'ServiceHandler', glob: 'file1*', expected: [line(10), line(11)] },
+			{ name: 'grep with a glob without a slash', kind: 'grep', pattern: 'PAY_NEEDLE', glob: '*.md', expected: ['docs/guide.md:1:PAY_NEEDLE in the docs', 'README.md:1:PAY_NEEDLE at the root'] },
+			{ name: 'grep with a glob with a slash', kind: 'grep', pattern: 'PAY_NEEDLE', glob: 'src/*.ts', expected: ['src/pay.ts:1:export const PAY_NEEDLE = 1;'] },
+			{ name: 'grep with an excluding glob', kind: 'grep', pattern: 'PAY_NEEDLE', glob: '!*.md', expected: ['src/pay.ts:1:export const PAY_NEEDLE = 1;'] },
+			{ name: 'glob without a slash', kind: 'glob', pattern: '*.md', expected: ['README.md', 'docs/guide.md'] },
+			{ name: 'glob with a slash', kind: 'glob', pattern: 'docs/*.md', expected: ['docs/guide.md'] },
+			{ name: 'excluding glob', kind: 'glob', pattern: '!*.ts', expected: ['.gitmodules', 'README.md', 'docs/guide.md'] },
+			{ name: 'a submodule from the parent', kind: 'grep', pattern: 'SUB_NEEDLE', expected: ['libs/mod/src/mod.ts:1:export const SUB_NEEDLE = 1;'] },
+			{ name: 'a path into a submodule', kind: 'grep', pattern: 'SUB_NEEDLE', paths: ['libs/mod'], expected: ['libs/mod/src/mod.ts:1:export const SUB_NEEDLE = 1;'] },
+			{ name: 'a glob through a path into a submodule', kind: 'glob', pattern: '*.ts', paths: ['libs/mod'], expected: ['libs/mod/src/mod.ts'] },
+			{
+				name: 'an extra working directory is reported with absolute paths', kind: 'grep', pattern: 'PAY_NEEDLE', roots: [repo, other], expected: [
+					`${otherReal}/lib/extra.ts:1:export const PAY_NEEDLE = 2;`, 'docs/guide.md:1:PAY_NEEDLE in the docs', 'README.md:1:PAY_NEEDLE at the root', 'src/pay.ts:1:export const PAY_NEEDLE = 1;',
+				],
+			},
 		];
-		const indexed: Record<string, string> = {};
-		const scanned: Record<string, string> = {};
-		for (const pattern of patterns) {
-			const fromIndex = await host.search(request(repo, 'grep', pattern));
-			assert.strictEqual(fromIndex.source, 'index', pattern);
-			indexed[pattern] = fromIndex.text;
-			scanned[pattern] = (await host.search(request(repo, 'grep', pattern, { enabled: false }))).text;
+		const answers: Record<string, ITableAnswer> = {};
+		const expected: Record<string, ITableAnswer> = {};
+		for (const row of rows) {
+			const base: IInstantGrepRequest = { kind: row.kind, roots: row.roots ?? [repo], paths: row.paths, pattern: row.pattern, glob: row.glob, enabled: true, restricted: false };
+			const index = await host.search(base);
+			const scan = await host.search({ ...base, enabled: false });
+			const restricted = await host.search({ ...base, restricted: true });
+			answers[row.name] = { index: index.text, scan: scan.text, restricted: restricted.text, source: index.source };
+			const text = row.expected.join('\n');
+			expected[row.name] = { index: text, scan: text, restricted: text, source: row.source ?? 'index' };
 		}
-		const globbed = { pattern: 'ServiceHandler', glob: 'file1*' };
-		const globIndexed = await host.search({ ...request(repo, 'grep', globbed.pattern), glob: globbed.glob });
-		const globScanned = await host.search({ ...request(repo, 'grep', globbed.pattern, { enabled: false }), glob: globbed.glob });
-		indexed.glob = globIndexed.text;
-		scanned.glob = globScanned.text;
-		assert.deepStrictEqual(indexed, scanned);
-		assert.ok(indexed['\\<paymentServiceHandler\\>'].includes('src/file10.ts'));
-		assert.ok(!indexed['\\<paymentServiceHandler\\>'].includes('src/file11.ts'));
+		assert.deepStrictEqual({ answers, errors }, { answers: expected, errors: [] });
 		host.dispose();
 	});
 
@@ -334,24 +362,6 @@ suite('Instant Grep', function () {
 		host.dispose();
 	});
 
-	test('a submodule is searched through the parent index', async () => {
-		const child = createRepo('sub-child');
-		writeFileSync(join(child, 'src', 'mod.ts'), 'export const SUB_NEEDLE = 1;\n');
-		commit(child, 'child');
-		const repo = createRepo('sub-parent');
-		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const parent = 1;\n');
-		commit(repo, 'parent');
-		git(repo, ['submodule', 'add', child, 'vendor/mod']);
-		commit(repo, 'add submodule');
-		const host = new InstantGrepHost();
-		await host.open(repo);
-		const result = await host.search(request(repo, 'grep', 'SUB_NEEDLE'));
-		assert.strictEqual(result.source, 'index');
-		assert.ok(result.text.includes('vendor/mod/src/mod.ts'), result.text);
-		assert.ok(result.text.includes('SUB_NEEDLE'));
-		host.dispose();
-	});
-
 	test('linked worktrees share the common git dir cache', async () => {
 		const repo = createRepo('worktree');
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const shared = 1;\n');
@@ -398,6 +408,37 @@ suite('Instant Grep', function () {
 		return ['index.bin', 'postings.bin', 'paths.json', 'metadata.json'].map(name => createHash('sha256').update(readFileSync(join(dir, name))).digest('hex')).join(':');
 	}
 });
+
+/** One line per file of the comparison table's regex rows: optional, grouped and escaped patterns tell them apart. */
+const REGEX_LINES: readonly string[] = [
+	'const paymentServiceColorHandler = 1;', 'const paymentServiceColourHandler = 2;',
+	'const paymentAlphaServiceHandler = 3;', 'const paymentBravoServiceHandler = 4;', 'const serviceHandlerAlone = 5;',
+	'const PaymentServiceHandler = 6;', 'const paymentServicHandler = 7;', 'const paymentServiceeeHandler = 8;',
+	'const paymentServiceXHandler = 9;', 'const paymentService]Handler = 10;', 'call(paymentServiceHandler);',
+	'call(xpaymentServiceHandlerx);',
+];
+
+/** One request of the comparison table and the answer all three ways of answering must give. */
+interface ITableRow {
+	readonly name: string;
+	readonly kind: 'grep' | 'glob';
+	readonly pattern: string;
+	readonly glob?: string;
+	readonly paths?: string[];
+	/** Defaults to the fixture checkout alone. */
+	readonly roots?: string[];
+	/** The answer's lines, in the order the tool writes them. */
+	readonly expected: readonly string[];
+	/** Which way the index-on run answers; defaults to `index`. */
+	readonly source?: 'index' | 'scan';
+}
+
+interface ITableAnswer {
+	readonly index: string;
+	readonly scan: string;
+	readonly restricted: string;
+	readonly source: 'index' | 'scan';
+}
 
 function commit(repo: string, message: string): void {
 	git(repo, ['add', '-A']);
