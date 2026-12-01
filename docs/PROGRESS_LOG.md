@@ -151,11 +151,10 @@ Branch `Claude/vscode-1.148.0`, from `8370ce52`.
 
 ### Blockers
 
-- The sandbox keeps `.vscode/` read-only, so three small upstream changes there are not applied yet: one removed setting in `.vscode/settings.json` and a milestone string in each of the two endgame notebooks. `node build/upstream.ts verify` lists them.
+- None for the update. The agent sandbox keeps `.vscode/` read-only, so the three small upstream changes there (one removed setting in `.vscode/settings.json` and a milestone string in each of the two endgame notebooks) were applied from a normal terminal in a separate commit. `.vscode/` now matches 1.148.0.
 - `pnpm run typecheck` in `build/` fails on main as well as here, because `build/azure-pipelines/common/workspaceImage.ts` and its test import `.github/workflows/workspace_image/image.ts`, which the snapshot leaves out.
 - The workflow has not run on GitHub yet.
 
 ### Next steps
 
-- Apply the three `.vscode` changes outside the sandbox.
 - Make `build/` type-check without the left-out workflow files.
