@@ -63,8 +63,9 @@ async function ignoreArgs(context: IRipgrepContext, root: string): Promise<strin
 			rootIgnoreFiles.push(path);
 		}
 	}
-	// The listing arguments without `--files`, so the same rules select the files a search reads.
-	return getCodebaseIndexRipgrepArgs({ baseIgnoreFile: context.baseIgnoreFile, rootIgnoreFiles }).filter(arg => arg !== '--files');
+	// The listing arguments without `--files`, so the same rules select the files a search reads. Ripgrep's own `.ignore`
+	// and `.rgignore` files are not read: the index never reads them (ADR-0002).
+	return [...getCodebaseIndexRipgrepArgs({ baseIgnoreFile: context.baseIgnoreFile, rootIgnoreFiles }).filter(arg => arg !== '--files'), '--no-ignore-dot'];
 }
 
 /** Searches the files under `scope` (relative to `root`, or `.`) that the ignore rules keep. Paths are relative to `root`. */

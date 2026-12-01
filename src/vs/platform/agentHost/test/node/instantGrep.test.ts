@@ -85,17 +85,62 @@ suite('Instant Grep', function () {
 		writeFileSync(join(repo, 'docs', 'guide.md'), 'PAY_NEEDLE in the docs\n');
 		commit(repo, 'table');
 		git(repo, ['submodule', 'add', child, 'libs/mod']);
-		commit(repo, 'add submodule');
+		// `vendor/` is on the default ignore list, so this submodule is left out.
+		const dependency = createRepo('table-dependency');
+		writeFileSync(join(dependency, 'src', 'dep.ts'), 'export const DEP_NEEDLE = 1;\n');
+		commit(dependency, 'dependency');
+		git(repo, ['submodule', 'add', dependency, 'vendor/dep']);
+		commit(repo, 'add submodules');
 		const other = createRepo('table-other');
 		mkdirSync(join(other, 'lib'));
 		writeFileSync(join(other, 'lib', 'extra.ts'), 'export const PAY_NEEDLE = 2;\n');
 		commit(other, 'other');
 		const otherReal = realpathSync(other);
 
+		// Ignore files at the checkout root and at a working directory below it, `!` files, and symbolic links.
+		const outside = join(root, 'table-outside');
+		mkdirSync(outside);
+		writeFileSync(join(outside, 'target.ts'), 'LEVEL_NEEDLE outside\n');
+		const levels = createRepo('table-levels');
+		mkdirSync(join(levels, 'sub'));
+		writeFileSync(join(levels, '.gitignore'), 'secret.txt\nnode_modules/\n');
+		writeFileSync(join(levels, '.nexusignore'), '/sub/private.ts\n!secret.txt\n!sub/secret.txt\n');
+		writeFileSync(join(levels, '.ignore'), 'top.ts\n');
+		writeFileSync(join(levels, 'src', 'top.ts'), 'LEVEL_NEEDLE top\n');
+		writeFileSync(join(levels, 'src', 'nul.dat'), 'LEVEL_NEEDLE before a NUL\n\0after\n');
+		writeFileSync(join(levels, 'src', 'turned.ts'), 'LEVEL_NEEDLE turned\n');
+		writeFileSync(join(levels, 'sub', 'a.ts'), 'LEVEL_NEEDLE a\n');
+		writeFileSync(join(levels, 'sub', 'local.ts'), 'LEVEL_NEEDLE local\n');
+		writeFileSync(join(levels, 'sub', 'private.ts'), 'LEVEL_NEEDLE private\n');
+		writeFileSync(join(levels, 'sub', '.nexusignore'), 'local.ts\n');
+		commit(levels, 'levels');
+		writeFileSync(join(levels, 'secret.txt'), 'LEVEL_NEEDLE root secret\n');
+		writeFileSync(join(levels, 'sub', 'secret.txt'), 'LEVEL_NEEDLE sub secret\n');
+		mkdirSync(join(levels, 'node_modules'));
+		writeFileSync(join(levels, 'node_modules', 'dep.ts'), 'LEVEL_NEEDLE dependency\n');
+		symlinkSync(join(outside, 'target.ts'), join(levels, 'sub', 'link.ts'));
+		rmSync(join(levels, 'src', 'turned.ts'));
+		symlinkSync(join(outside, 'target.ts'), join(levels, 'src', 'turned.ts'));
+		const levelsSub = join(levels, 'sub');
+
+		// A submodule with ignore files of its own.
+		const ownChild = createRepo('table-own-child');
+		writeFileSync(join(ownChild, 'src', 'own.ts'), 'export const OWN_NEEDLE = 1;\n');
+		writeFileSync(join(ownChild, 'hidden.ts'), 'export const OWN_NEEDLE = 2;\n');
+		writeFileSync(join(ownChild, '.nexusignore'), 'hidden.ts\n');
+		commit(ownChild, 'own');
+		const own = createRepo('table-own');
+		writeFileSync(join(own, 'src', 'parent.ts'), 'export const parent = 1;\n');
+		commit(own, 'parent');
+		git(own, ['submodule', 'add', ownChild, 'libs/own']);
+		commit(own, 'add submodule');
+
 		const errors: string[] = [];
 		const host = new InstantGrepHost({ onError: message => errors.push(message) });
 		await host.open(repo);
 		await host.open(other);
+		await host.open(levels);
+		await host.open(own);
 		const line = (file: number) => `src/file${file}.ts:1:${REGEX_LINES[file]}`;
 		const rows: ITableRow[] = [
 			{ name: 'optional', kind: 'grep', pattern: 'paymentServiceColou?rHandler', expected: [line(0), line(1)] },
@@ -122,6 +167,23 @@ suite('Instant Grep', function () {
 					`${otherReal}/lib/extra.ts:1:export const PAY_NEEDLE = 2;`, 'docs/guide.md:1:PAY_NEEDLE in the docs', 'README.md:1:PAY_NEEDLE at the root', 'src/pay.ts:1:export const PAY_NEEDLE = 1;',
 				],
 			},
+			{ name: 'a submodule in a left-out folder from the parent', kind: 'grep', pattern: 'DEP_NEEDLE', expected: ['No matches found.'] },
+			{ name: 'a path into a left-out folder', kind: 'grep', pattern: 'DEP_NEEDLE', paths: ['vendor/dep'], expected: ['No matches found.'], source: 'scan' },
+			{
+				name: 'the checkout root level, its ! files, and no .ignore or symbolic links', kind: 'grep', pattern: 'LEVEL_NEEDLE', roots: [levels], expected: [
+					'secret.txt:1:LEVEL_NEEDLE root secret', 'src/top.ts:1:LEVEL_NEEDLE top', 'sub/a.ts:1:LEVEL_NEEDLE a', 'sub/local.ts:1:LEVEL_NEEDLE local', 'sub/secret.txt:1:LEVEL_NEEDLE sub secret',
+				],
+			},
+			{ name: 'a glob at the checkout root skips symbolic links', kind: 'glob', pattern: '*.ts', roots: [levels], expected: ['src/top.ts', 'sub/a.ts', 'sub/local.ts'] },
+			{ name: 'both levels from a working directory below the checkout root', kind: 'grep', pattern: 'LEVEL_NEEDLE', roots: [levelsSub], expected: ['a.ts:1:LEVEL_NEEDLE a', 'secret.txt:1:LEVEL_NEEDLE sub secret'] },
+			{ name: 'a glob from a working directory below the checkout root', kind: 'glob', pattern: '*.ts', roots: [levelsSub], expected: ['a.ts'] },
+			{ name: 'a path to a file the working directory level leaves out', kind: 'grep', pattern: 'LEVEL_NEEDLE', roots: [levelsSub], paths: ['local.ts'], expected: ['No matches found.'], source: 'scan' },
+			{
+				name: 'a submodule\'s own ignore files do not count from the parent', kind: 'grep', pattern: 'OWN_NEEDLE', roots: [own], source: 'scan', expected: [
+					'libs/own/hidden.ts:1:export const OWN_NEEDLE = 2;', 'libs/own/src/own.ts:1:export const OWN_NEEDLE = 1;',
+				],
+			},
+			{ name: 'a submodule\'s own ignore files count when it is the working directory', kind: 'grep', pattern: 'OWN_NEEDLE', roots: [join(own, 'libs', 'own')], expected: ['src/own.ts:1:export const OWN_NEEDLE = 1;'] },
 		];
 		const answers: Record<string, ITableAnswer> = {};
 		const expected: Record<string, ITableAnswer> = {};
@@ -204,37 +266,23 @@ suite('Instant Grep', function () {
 		]);
 	});
 
-	test('an ignored path is absent and a nexusignore negation brings it back', async () => {
+	test('new ignore rules mean a rebuild under them', async () => {
 		const repo = createRepo('ignore');
-		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const keep = 1;\n');
+		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const PAY_NEEDLE = 1;\n');
+		writeFileSync(join(repo, 'src', 'keep.ts'), 'export const PAY_NEEDLE = 2;\n');
 		commit(repo, 'keep');
-		mkdirSync(join(repo, 'node_modules'));
-		writeFileSync(join(repo, 'node_modules', 'hidden.ts'), 'export const HIDDEN_NEEDLE = 1;\n');
-		writeFileSync(join(repo, 'secret.txt'), 'export const SECRET_NEEDLE = 1;\n');
-		writeFileSync(join(repo, '.gitignore'), 'secret.txt\nnode_modules/\n');
 		const host = new InstantGrepHost();
 		await host.open(repo);
-		const hidden = await host.search(request(repo, 'grep', 'HIDDEN_NEEDLE'));
-		const secret = await host.search(request(repo, 'grep', 'SECRET_NEEDLE'));
-		assert.strictEqual(hidden.source, 'index');
-		assert.strictEqual(secret.source, 'index');
-		assert.ok(!hidden.text.includes('HIDDEN_NEEDLE'));
-		assert.ok(!secret.text.includes('SECRET_NEEDLE'));
-
-		// New ignore rules mean a rebuild under them.
-		writeFileSync(join(repo, '.nexusignore'), '!secret.txt\n');
+		const before = await host.search(request(repo, 'grep', 'PAY_NEEDLE'));
+		const builtBefore = fingerprint(repo);
+		writeFileSync(join(repo, '.nexusignore'), 'src/pay.ts\n');
 		await host.open(repo);
-		const restored = await host.search(request(repo, 'grep', 'SECRET_NEEDLE'));
-		assert.strictEqual(restored.source, 'index');
-		assert.ok(restored.text.includes('secret.txt'));
-		assert.ok(restored.text.includes('SECRET_NEEDLE'));
-
-		const scanned = await host.search(request(repo, 'grep', 'SECRET_NEEDLE', { enabled: false }));
-		const scannedHidden = await host.search(request(repo, 'grep', 'HIDDEN_NEEDLE', { enabled: false }));
-		assert.strictEqual(scanned.source, 'scan');
-		assert.ok(scanned.text.includes('SECRET_NEEDLE'));
-		assert.strictEqual(scannedHidden.source, 'scan');
-		assert.ok(!scannedHidden.text.includes('HIDDEN_NEEDLE'));
+		const after = await host.search(request(repo, 'grep', 'PAY_NEEDLE'));
+		assert.deepStrictEqual({ before, after, rebuilt: fingerprint(repo) !== builtBefore }, {
+			before: { source: 'index', text: 'src/keep.ts:1:export const PAY_NEEDLE = 2;\nsrc/pay.ts:1:export const PAY_NEEDLE = 1;' },
+			after: { source: 'index', text: 'src/keep.ts:1:export const PAY_NEEDLE = 2;' },
+			rebuilt: true,
+		});
 		host.dispose();
 	});
 
