@@ -45,7 +45,9 @@ export interface IAgentHostWorkspaceFilesResult {
  *
  * Files are returned as absolute {@link URI}s relative to the working
  * directory. `.gitignore` and other `.ignore` files are honoured by
- * ripgrep. Symlinks are followed.
+ * ripgrep. Symbolic links are skipped, as Instant Grep skips them: a link
+ * to a folder outside the working directory would otherwise offer its files
+ * as `@` mentions, and an attached mention is read.
  */
 export class AgentHostWorkspaceFiles extends Disposable {
 
@@ -137,8 +139,9 @@ export class AgentHostWorkspaceFiles extends Disposable {
 			const cwd = workingDirectory.fsPath;
 			// Mirror the workbench's `ripgrepFileSearch.ts` invocation: pass
 			// `--no-config` so a user's global `~/.ripgreprc` cannot change
-			// enumeration results (or enable preprocessors etc.).
-			const args = ['--files', '--hidden', '--no-require-git', '--follow', '--no-config', '--glob', '!.git'];
+			// enumeration results (or enable preprocessors etc.). Unlike the
+			// workbench, leave out `--follow`, so no symbolic link is listed.
+			const args = ['--files', '--hidden', '--no-require-git', '--no-config', '--glob', '!.git'];
 
 			let child: cp.ChildProcessWithoutNullStreams;
 			try {

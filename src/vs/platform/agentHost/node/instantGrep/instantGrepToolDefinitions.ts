@@ -10,9 +10,9 @@ export const InstantGrepToolText = {
 	grep: (globName: string) => `Search file contents with a regular expression in ripgrep syntax. Use ${globName} for file names.`,
 	glob: (grepName: string) => `Find files by glob pattern. Use for file names and paths; use ${grepName} for contents.`,
 	pattern: 'Regular expression to match, in ripgrep syntax. Lookaround and backreferences are supported.',
-	include: 'Include files matching this glob.',
+	include: 'Only search files matching this glob, relative to the working directory. A pattern without / also matches file names at any depth (*.ts); a leading ! excludes (!*.test.ts).',
 	ignoreCase: 'Case-insensitive search.',
-	globPattern: 'Glob pattern, for example **/*.ts.',
+	globPattern: 'Glob pattern relative to the working directory, for example src/**/*.ts. A pattern without / also matches file names at any depth; a leading ! excludes.',
 	grepPath: 'Directory or file to search. Defaults to the working directory.',
 	globPath: 'Directory to search. Defaults to the working directory.',
 } as const;

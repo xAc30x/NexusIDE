@@ -4,8 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { CancellationError } from '../../../../base/common/errors.js';
+import { join } from '../../../../base/common/path.js';
+import { relativePath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../log/common/log.js';
@@ -144,13 +148,15 @@ suite('AgentHostFileCompletionProvider', () => {
 			files?: readonly URI[];
 			results?: ReadonlyMap<string, readonly URI[] | Error>;
 			truncatedRoots?: ReadonlySet<string>;
+			/** A real listing the provider uses instead of the fake one. */
+			listing?: AgentHostWorkspaceFiles;
 		}) {
 			const sessionUri = URI.from({ scheme: 'copilot', path: '/test' }).toString();
 			const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
 			const workingDirectories = opts.workingDirectories ?? (opts.workingDirectory ? [opts.workingDirectory] : undefined);
 			stateManager.createSession(makeSummary(sessionUri, workingDirectories?.map(workingDirectory => workingDirectory.toString())));
 			const workspaceFiles = disposables.add(new FakeWorkspaceFiles(opts.results ?? opts.files ?? [], opts.truncatedRoots ?? new Set()));
-			const provider = new AgentHostFileCompletionProvider(stateManager, workspaceFiles, new NullLogService());
+			const provider = new AgentHostFileCompletionProvider(stateManager, opts.listing ?? workspaceFiles, new NullLogService());
 			return { sessionUri, defaultChatUri: buildDefaultChatUri(sessionUri).toString(), provider, stateManager, workspaceFiles };
 		}
 
@@ -509,6 +515,70 @@ suite('AgentHostFileCompletionProvider', () => {
 				enumerated: [rootB.path],
 				subset: ['@b.ts'],
 				emptySubset: [],
+			});
+		});
+
+		suite('symbolic links', () => {
+
+			const trees: string[] = [];
+
+			teardown(() => {
+				for (const tree of trees.splice(0)) {
+					rmSync(tree, { recursive: true, force: true, maxRetries: 10 });
+				}
+			});
+
+			/**
+			 * A working directory `ws` beside a folder `outside` that mentions must not reach: `ws/linkdir` links to that
+			 * folder, `ws/linkfile.ts` to a file in it, and `ws-link` to `ws` itself.
+			 */
+			function createTree(nexusignore?: string): { readonly workingDirectory: URI; readonly linkedWorkingDirectory: URI } {
+				const root = realpathSync(mkdtempSync(join(tmpdir(), 'ahp-mentions-')));
+				trees.push(root);
+				const ws = join(root, 'ws');
+				const outside = join(root, 'outside');
+				mkdirSync(join(ws, 'src'), { recursive: true });
+				mkdirSync(outside);
+				writeFileSync(join(ws, 'src', 'a.ts'), 'a');
+				writeFileSync(join(ws, 'kept.ts'), 'kept');
+				writeFileSync(join(outside, 'target.ts'), 'outside');
+				writeFileSync(join(outside, 'file.ts'), 'outside');
+				symlinkSync(outside, join(ws, 'linkdir'));
+				symlinkSync(join(outside, 'file.ts'), join(ws, 'linkfile.ts'));
+				symlinkSync(ws, join(root, 'ws-link'));
+				if (nexusignore !== undefined) {
+					writeFileSync(join(ws, '.nexusignore'), nexusignore);
+				}
+				return { workingDirectory: URI.file(ws), linkedWorkingDirectory: URI.file(join(root, 'ws-link')) };
+			}
+
+			/** The paths an empty `@` offers, relative to `workingDirectory`. */
+			async function offered(workingDirectory: URI, listing?: AgentHostWorkspaceFiles): Promise<string[]> {
+				const { sessionUri, provider } = setup({ workingDirectory, listing });
+				const items = await provider.provideCompletionItems(
+					{ kind: CompletionItemKind.UserMessage, channel: sessionUri, text: '@', offset: 1 },
+					{ chat: undefined }, CancellationToken.None,
+				);
+				return items.map(item => {
+					const uri = item.attachment?.type === MessageAttachmentKind.Resource ? URI.parse(item.attachment.uri) : undefined;
+					return (uri && relativePath(workingDirectory, uri)) ?? String(uri);
+				}).sort();
+			}
+
+			test('leaves out files a literal ! rule names through a symbolic link', async () => {
+				const { workingDirectory } = createTree('!kept.ts\n!linkdir/target.ts\n!linkfile.ts\n');
+				assert.deepStrictEqual(await offered(workingDirectory), ['kept.ts']);
+			});
+
+			test('keeps the files a literal ! rule brings back when the working directory is reached through a symbolic link', async () => {
+				const { linkedWorkingDirectory } = createTree('!kept.ts\n!linkdir/target.ts\n');
+				assert.deepStrictEqual(await offered(linkedWorkingDirectory), ['kept.ts']);
+			});
+
+			test('does not list the files a symbolic link leads to', async () => {
+				const { workingDirectory } = createTree();
+				const listing = disposables.add(new AgentHostWorkspaceFiles(new NullLogService()));
+				assert.deepStrictEqual(await offered(workingDirectory, listing), ['kept.ts', 'src/a.ts']);
 			});
 		});
 	});

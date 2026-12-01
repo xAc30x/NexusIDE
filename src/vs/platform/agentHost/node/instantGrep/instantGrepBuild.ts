@@ -76,7 +76,10 @@ export async function buildInstantGrepIndex(request: IInstantGrepBuildRequest): 
 		for (let gap = previousEnd; gap < id; gap++) {
 			docEnds[gap] = pairCount;
 		}
-		if (content.subarray(0, BINARY_SAMPLE_BYTES).includes(0)) {
+		if (startsWithUtf16ByteOrderMark(content)) {
+			// Ripgrep decodes UTF-16 by its byte-order mark, so every grep hands the file to it; grams would be of bytes.
+			flags[id] = DOCUMENT_MUST_SCAN;
+		} else if (content.subarray(0, BINARY_SAMPLE_BYTES).includes(0)) {
 			flags[id] = DOCUMENT_BINARY;
 		} else {
 			const text = content.toString('utf8');
@@ -141,6 +144,11 @@ export async function buildInstantGrepIndex(request: IInstantGrepBuildRequest): 
 	}
 	await pruneCache(request.cacheDir, request.sha);
 	return { kind: 'built', documents: blobs.length };
+}
+
+/** Whether `content` starts with the UTF-16 little- or big-endian byte-order mark. */
+function startsWithUtf16ByteOrderMark(content: Buffer): boolean {
+	return content.length >= 2 && ((content[0] === 0xFF && content[1] === 0xFE) || (content[0] === 0xFE && content[1] === 0xFF));
 }
 
 /** About one bucket per 64 bytes of text, as a power of two between 4K and 4M buckets. */

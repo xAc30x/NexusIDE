@@ -55,8 +55,12 @@ export class InstantGrepIgnore {
 
 /** The ignore-file texts of `root` in precedence order, for {@link InstantGrepIgnore.fromTexts}. */
 export async function readIgnoreTexts(root: string, globalIgnore: readonly string[] = []): Promise<string[]> {
-	const rootTexts = await Promise.all(CODEBASE_INDEX_ROOT_IGNORE_FILES.map(name => fs.readFile(join(root, name), 'utf8').catch(() => '')));
-	return [[...DEFAULT_CODEBASE_INDEX_IGNORE, ...globalIgnore].join('\n'), ...rootTexts];
+	return [[...DEFAULT_CODEBASE_INDEX_IGNORE, ...globalIgnore].join('\n'), ...await readRootIgnoreTexts(root)];
+}
+
+/** The texts of the root `.cursorignore` and `.nexusignore` of `root` alone; a missing file reads as empty. */
+export function readRootIgnoreTexts(root: string): Promise<string[]> {
+	return Promise.all(CODEBASE_INDEX_ROOT_IGNORE_FILES.map(name => fs.readFile(join(root, name), 'utf8').catch(() => '')));
 }
 
 /**

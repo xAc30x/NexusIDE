@@ -7,11 +7,10 @@ import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { Worker } from 'worker_threads';
-import { parse } from '../../../../base/common/glob.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { FileAccess } from '../../../../base/common/network.js';
-import { isEqualOrParent } from '../../../../base/common/extpath.js';
-import { isAbsolute, join, relative, resolve, sep } from '../../../../base/common/path.js';
+import { isEqual, isEqualOrParent } from '../../../../base/common/extpath.js';
+import { isAbsolute, join, resolve } from '../../../../base/common/path.js';
 import { isLinux } from '../../../../base/common/platform.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { rgDiskPath } from '../../../../base/node/ripgrep.js';
@@ -19,10 +18,11 @@ import type { IInstantGrepStatus } from '../../common/instantGrep.js';
 import { getCodebaseIndexBaseIgnoreContent } from '../codebaseIndex/codebaseIndexIgnore.js';
 import type { IInstantGrepBuildRequest, InstantGrepBuildResult } from './instantGrepBuild.js';
 import { DOCUMENT_BINARY, DOCUMENT_MUST_SCAN, InstantGrepIndexReader, readMetadata } from './instantGrepFormat.js';
-import { cacheDirectory, chooseCachedSha, diffNameStatus, driftedFrom, findGitRoot, gitHead, listSubmodules, listUntracked } from './instantGrepGit.js';
-import { InstantGrepIgnore, negatedPaths, readIgnoreTexts } from './instantGrepIgnore.js';
+import { cacheDirectory, chooseCachedSha, diffNameStatus, driftedFrom, findGitRoot, gitHead, listSubmodules, listTrackedIgnored, listUntracked, trackedIgnoreSources } from './instantGrepGit.js';
+import { InstantGrepIgnore, readIgnoreTexts } from './instantGrepIgnore.js';
 import { buildCovering, gramBucket, literalGroups } from './instantGrepNgrams.js';
 import { grepFiles, scanFiles, scanGrep, type IGrepMatch, type IGrepQuery, type IRipgrepContext } from './instantGrepScan.js';
+import { hasOwnIgnoreFiles, inScope, regularFiles, relativeTo, reportPath, SearchScope, type GlobMatcher } from './instantGrepScope.js';
 import type { InstantGrepWorkerResponse } from './instantGrepWorkerMain.js';
 
 const MAX_RESULTS = 200;
@@ -91,7 +91,13 @@ export function instantGrepRequestFromRecord(kind: 'grep' | 'glob', roots: reado
 
 type LayerKind = 'add' | 'modify' | 'delete';
 
-/** What one scope contributed, with paths relative to the request's root. */
+/** Edits on top of an indexed commit, keyed by path relative to the checkout, and the nested checkouts in it. */
+interface IWorktreeLayer {
+	readonly kinds: ReadonlyMap<string, LayerKind>;
+	readonly checkouts: readonly string[];
+}
+
+/** What one scope contributed, with absolute paths; the request decides how they are written. */
 interface IScopeResult {
 	readonly matches: readonly IGrepMatch[];
 	readonly paths: readonly string[];
@@ -164,7 +170,7 @@ export class InstantGrepHost extends Disposable {
 		}
 		const layer = await repo.layer(reader, await this._ignore(repo.root));
 		let worktreeDocuments = 0;
-		for (const kind of layer.values()) {
+		for (const kind of layer.kinds.values()) {
 			if (kind !== 'delete') {
 				worktreeDocuments++;
 			}
@@ -193,9 +199,16 @@ export class InstantGrepHost extends Disposable {
 		if (outside.length > 0) {
 			return { text: `Path is outside the working directories: ${outside.join(', ')}`, source: 'scan' };
 		}
+		const globalIgnore = this._options.globalIgnore?.() ?? [];
+		const searchScopes = new Map<string, Promise<SearchScope>>();
 		const parts: IScopeResult[] = [];
 		for (const { root, scope } of scopes) {
-			parts.push(await this._searchScope(request, root, scope));
+			let searchScope = searchScopes.get(root);
+			if (!searchScope) {
+				searchScope = SearchScope.create(root, globalIgnore);
+				searchScopes.set(root, searchScope);
+			}
+			parts.push(await this._searchScope(request, await searchScope, scope));
 		}
 		const invalid = parts.find(part => part.invalidPattern);
 		const source = parts.every(part => part.source === 'index') ? 'index' : 'scan';
@@ -203,113 +216,164 @@ export class InstantGrepHost extends Disposable {
 			return { text: `Invalid regular expression: ${invalid.invalidPattern}`, source };
 		}
 		const truncated = parts.some(part => part.truncated);
+		const report = (path: string) => reportPath(roots[0], path);
 		const text = request.kind === 'grep'
-			? formatMatches(parts.flatMap(part => part.matches), truncated)
-			: formatPaths(parts.flatMap(part => part.paths), truncated);
+			? formatMatches(uniqueMatches(parts.flatMap(part => part.matches)).map(match => ({ ...match, path: report(match.path) })), truncated)
+			: formatPaths(parts.flatMap(part => part.paths.map(report)), truncated);
 		return { text, source };
 	}
 
-	private async _searchScope(request: IInstantGrepRequest, root: string, scope: string): Promise<IScopeResult> {
+	/** Answers for the files under `path` from the index or the Direct scan, plus the files a literal `!` rule brings back. */
+	private async _searchScope(request: IInstantGrepRequest, scope: SearchScope, path: string): Promise<IScopeResult> {
+		const scopeRel = relativeTo(scope.workingDirectory, path);
+		if (scopeRel && !scope.keeps(scopeRel, await isDirectory(path))) {
+			// Ripgrep reads an explicitly named path whatever its ignore files say, so a left-out one is answered here.
+			return { matches: [], paths: [], truncated: false, source: 'scan' };
+		}
+		const [answer, extras] = await Promise.all([this._answer(request, scope, path), scope.extras(scopeRel)]);
+		if (extras.length === 0 || answer.invalidPattern) {
+			return answer;
+		}
+		const files = await regularFiles(extras.map(extra => join(scope.workingDirectory, extra)));
+		return mergeScopeResults([answer, await this._searchFiles(request, scope, files, answer.source)]);
+	}
+
+	private async _answer(request: IInstantGrepRequest, scope: SearchScope, path: string): Promise<IScopeResult> {
 		// Trust and the setting are checked before any git command runs in the folder.
 		if (!request.enabled || request.restricted) {
-			return this._scan(request, root, scope);
+			return this._scan(request, scope, path);
 		}
-		const [rootGit, scopeGit] = await Promise.all([this._gitRoot(root), this._gitRoot(scope)]);
+		const [rootGit, scopeGit] = await Promise.all([this._gitRoot(scope.workingDirectory), this._gitRoot(path)]);
 		if (!scopeGit) {
-			return this._scan(request, root, scope);
+			return this._scan(request, scope, path);
 		}
 		// A nested checkout that is not a submodule of the root's checkout is outside its index.
 		if (rootGit && scopeGit !== rootGit && !(await this._repo(rootGit).submodules()).includes(relativeTo(rootGit, scopeGit))) {
-			return this._scan(request, root, scope);
+			return this._scan(request, scope, path);
 		}
 		try {
-			return await this._searchRepo(request, root, scopeGit, scope);
+			return await this._searchRepo(request, scope, scopeGit, path);
 		} catch (error) {
 			// The index is an optimization; when it fails, the scan still answers.
 			this._options.onError?.(`[InstantGrep] The index could not answer for ${scopeGit}; the direct scan answered`, error);
-			return this._scan(request, root, scope);
+			return this._scan(request, scope, path);
 		}
 	}
 
-	private async _searchRepo(request: IInstantGrepRequest, root: string, gitRoot: string, scope: string): Promise<IScopeResult> {
+	/** The index of the checkout at `gitRoot` answers for the files under `path`, matched through `scope`. */
+	private async _searchRepo(request: IInstantGrepRequest, scope: SearchScope, gitRoot: string, path: string): Promise<IScopeResult> {
+		// Git and the file system can spell the same folder in another case on Windows and macOS.
+		if (!isEqual(gitRoot, scope.top, !isLinux) && await hasOwnIgnoreFiles(gitRoot)) {
+			// A submodule's own ignore files do not count from the parent, but its index was built under them.
+			return this._scan(request, scope, path);
+		}
 		const repo = this._repo(gitRoot);
 		const reader = await repo.current();
 		if (!reader) {
-			return this._scan(request, root, scope);
+			return this._scan(request, scope, path);
 		}
 		const layer = this._ignore(gitRoot).then(ignore => repo.layer(reader, ignore));
+		const kinds = layer.then(worktree => worktree.kinds);
 		// Marked handled here; every path below still awaits it and sees a failure.
 		layer.catch(() => undefined);
-		const scopeRel = relativeTo(gitRoot, scope);
-		const toReport = (path: string) => relativeTo(root, join(gitRoot, path));
+		kinds.catch(() => undefined);
+		const scopeRel = relativeTo(gitRoot, path);
+		// Index paths are relative to the checkout; rules and globs apply relative to the working directory.
+		const toWorking = scope.fromBase(gitRoot);
+		const rules = scope.rulesLeftAfter(gitRoot);
+		const keeps = (matcher: GlobMatcher | undefined) => (indexPath: string) => {
+			if (!inScope(indexPath, scopeRel)) {
+				return false;
+			}
+			const workingPath = toWorking(indexPath);
+			return workingPath !== undefined && (!rules || rules(workingPath)) && (!matcher || matcher(workingPath));
+		};
+		// A file of the worktree layer can be a symbolic link; the commit's files are regular files.
+		const toFiles = async (indexPaths: readonly string[]) => {
+			const changed = await kinds;
+			const fromWorktree = await regularFiles(indexPaths.filter(indexPath => changed.has(indexPath)).map(indexPath => join(gitRoot, indexPath)));
+			return [...indexPaths.filter(indexPath => !changed.has(indexPath)).map(indexPath => join(gitRoot, indexPath)), ...fromWorktree];
+		};
 		let result: IScopeResult;
 		if (request.kind === 'glob') {
-			const matcher = parse(request.pattern);
-			const paths = repo.visiblePaths(reader, await layer)
-				.filter(path => inScope(path, scopeRel) && (matcher(path) || matcher(basename(path))))
-				.map(toReport);
+			const paths = await toFiles(repo.visiblePaths(reader, await kinds).filter(keeps(scope.globMatcher(request.pattern))));
 			result = { matches: [], paths, truncated: false, source: 'index' };
 		} else {
-			const candidates = await repo.grepCandidates(reader, layer, request);
+			const candidates = await repo.grepCandidates(reader, kinds, request);
 			if (!candidates) {
 				// No literal to look up, or a case-insensitive search: every file is a candidate, and ripgrep reads them faster.
-				return this._scan(request, root, scope);
+				return this._scan(request, scope, path);
 			}
-			const globMatcher = request.glob ? parse(request.glob) : undefined;
-			const files = candidates
-				.filter(path => inScope(path, scopeRel) && (!globMatcher || globMatcher(path) || globMatcher(basename(path))))
-				.map(path => join(gitRoot, path));
+			const files = await toFiles(candidates.filter(keeps(request.glob ? scope.globMatcher(request.glob) : undefined)));
 			const run = await grepFiles(await this._ripgrep(), files, request);
-			result = {
-				matches: run.matches.map(match => ({ ...match, path: relativeTo(root, match.path) })),
-				paths: [],
-				truncated: run.truncated,
-				invalidPattern: run.invalidPattern,
-				source: 'index',
-			};
+			result = { matches: run.matches, paths: [], truncated: run.truncated, invalidPattern: run.invalidPattern, source: 'index' };
 		}
-		// Submodules have indexes of their own, searched under their path in the parent.
+		// Submodules have indexes of their own, searched under their path in the parent unless the rules leave it out.
 		const parts = [result];
 		for (const submodule of await repo.submodules()) {
 			const subRoot = join(gitRoot, submodule);
-			const subScope = inScope(scopeRel, submodule) ? scope : inScope(submodule, scopeRel) ? subRoot : undefined;
-			if (subScope && await this._gitRoot(subRoot) === subRoot) {
-				parts.push(await this._searchRepo(request, root, subRoot, subScope));
+			const subScope = inScope(scopeRel, submodule) ? path : inScope(submodule, scopeRel) ? subRoot : undefined;
+			const subWorking = toWorking(submodule);
+			if (subScope && subWorking !== undefined && scope.keeps(subWorking, true) && await this._gitRoot(subRoot) === subRoot) {
+				parts.push(await this._searchRepo(request, scope, subRoot, subScope));
+			}
+		}
+		// A nested checkout that is not a submodule has no index here; the Direct scan searches it, as from the parent.
+		for (const checkout of (await layer).checkouts) {
+			const checkoutRoot = join(gitRoot, checkout);
+			const checkoutScope = inScope(scopeRel, checkout) ? path : inScope(checkout, scopeRel) ? checkoutRoot : undefined;
+			const checkoutWorking = toWorking(checkout);
+			if (checkoutScope && checkoutWorking !== undefined && scope.keeps(checkoutWorking, true)) {
+				parts.push(await this._scan(request, scope, checkoutScope));
 			}
 		}
 		return mergeScopeResults(parts);
 	}
 
-	/** The direct scan: ripgrep under the ignore rules of `root`, plus the files a literal `!` rule brings back. */
-	private async _scan(request: IInstantGrepRequest, root: string, scope: string): Promise<IScopeResult> {
+	/**
+	 * The Direct scan: ripgrep run at the top level of `scope`, where its `--ignore-file` patterns anchor. A glob, and
+	 * ignore files of the working directory's own, are applied to a listing before ripgrep reads anything, by the same
+	 * rules as the index applies them.
+	 */
+	private async _scan(request: IInstantGrepRequest, scope: SearchScope, path: string): Promise<IScopeResult> {
 		const context = await this._ripgrep();
-		const scopeArg = relativeTo(root, scope) || '.';
-		const scopeRel = scopeArg === '.' ? '' : scopeArg;
-		const ignore = await this._ignore(root);
-		if (scopeRel && ignore.ignores(scopeRel)) {
-			// Ripgrep reads an explicitly named path whatever its ignore files say.
-			return { matches: [], paths: [], truncated: false, source: 'scan' };
+		const top = scope.top;
+		const pathArg = relativeTo(top, path) || '.';
+		const query: IGrepQuery = { pattern: request.pattern, caseInsensitive: request.caseInsensitive };
+		const globPattern = request.kind === 'glob' ? request.pattern : request.glob;
+		const rules = scope.rulesLeftAfter(top);
+		if (globPattern || rules) {
+			// Ripgrep's `--glob` does not apply to files named on its command line, so the rules are applied here.
+			const matcher = globPattern ? scope.globMatcher(globPattern) : undefined;
+			const toWorking = scope.fromBase(top);
+			const listed = await scanFiles(context, top, pathArg);
+			const kept: string[] = [];
+			for (const file of listed.paths) {
+				const workingPath = toWorking(file);
+				if (workingPath !== undefined && (!rules || rules(workingPath)) && (!matcher || matcher(workingPath))) {
+					kept.push(join(top, file));
+				}
+			}
+			if (request.kind === 'glob') {
+				return { matches: [], paths: kept, truncated: listed.truncated, source: 'scan' };
+			}
+			const run = await grepFiles(context, kept, query);
+			return { matches: run.matches, paths: [], truncated: listed.truncated || run.truncated, invalidPattern: run.invalidPattern, source: 'scan' };
 		}
-		const extras = (await negatedPaths(root, ignore)).filter(path => inScope(path, scopeRel));
+		const run = await scanGrep(context, top, pathArg, query);
+		return { matches: run.matches.map(match => ({ ...match, path: join(top, match.path) })), paths: [], truncated: run.truncated, invalidPattern: run.invalidPattern, source: 'scan' };
+	}
+
+	/** Searches exactly `files`, absolute regular files under the working directory, under the request's glob. */
+	private async _searchFiles(request: IInstantGrepRequest, scope: SearchScope, files: readonly string[], source: 'index' | 'scan'): Promise<IScopeResult> {
+		const globPattern = request.kind === 'glob' ? request.pattern : request.glob;
+		const matcher = globPattern ? scope.globMatcher(globPattern) : undefined;
+		const kept = matcher ? files.filter(file => matcher(relativeTo(scope.workingDirectory, file))) : [...files];
 		if (request.kind === 'glob') {
-			const matcher = parse(request.pattern);
-			const listed = await scanFiles(context, root, scopeArg);
-			const paths = [...listed.paths, ...extras].filter(path => matcher(path) || matcher(basename(path)));
-			return { matches: [], paths, truncated: listed.truncated, source: 'scan' };
+			return { matches: [], paths: kept, truncated: false, source };
 		}
-		const query: IGrepQuery = request;
-		const run = await scanGrep(context, root, scopeArg, query);
-		if (run.invalidPattern || extras.length === 0) {
-			return { ...run, paths: [], source: 'scan' };
-		}
-		const globMatcher = request.glob ? parse(request.glob) : undefined;
-		const extraRun = await grepFiles(context, extras.filter(path => !globMatcher || globMatcher(path) || globMatcher(basename(path))).map(path => join(root, path)), query);
-		return {
-			matches: [...run.matches, ...extraRun.matches.map(match => ({ ...match, path: relativeTo(root, match.path) }))],
-			paths: [],
-			truncated: run.truncated || extraRun.truncated,
-			source: 'scan',
-		};
+		const run = await grepFiles(await this._ripgrep(), kept, request);
+		return { matches: run.matches, paths: [], truncated: run.truncated, invalidPattern: run.invalidPattern, source };
 	}
 
 	private _repo(gitRoot: string): RepoIndex {
@@ -405,6 +469,12 @@ class RepoIndex {
 	private _failure: { readonly head: string; readonly at: number; readonly permanent: boolean } | undefined;
 	private readonly _drift = new Map<string, boolean>();
 	private _submodules: { readonly head: string; readonly paths: Promise<string[]> } | undefined;
+	/**
+	 * Tracked files that git's ignore rules list, kept per checkout rather than in the shared index because linked
+	 * worktrees can differ in them. Listed again when the fingerprint of what decides them changes.
+	 */
+	private _trackedIgnored: { readonly key: string; readonly paths: Promise<ReadonlySet<string>> } | undefined;
+	private _trackedIgnoreSources: Promise<string[]> | undefined;
 	private _disposed = false;
 
 	constructor(readonly root: string, private readonly _host: IRepoIndexHost) { }
@@ -448,12 +518,17 @@ class RepoIndex {
 		return this._submodules.paths;
 	}
 
-	/** The worktree layer over the reader's commit: tracked changes, untracked files and `!`-rule files, listed afresh. */
-	async layer(reader: InstantGrepIndexReader, ignore: InstantGrepIgnore): Promise<Map<string, LayerKind>> {
-		const [changes, untracked, negated] = await Promise.all([diffNameStatus(this.root, reader.sha), listUntracked(this.root), negatedPaths(this.root, ignore)]);
+	/**
+	 * The worktree layer over the reader's commit: tracked changes, untracked files and nested checkouts, listed afresh.
+	 * The files a literal `!` rule brings back are added by the Search scope, for the index and the Direct scan alike.
+	 */
+	async layer(reader: InstantGrepIndexReader, ignore: InstantGrepIgnore): Promise<IWorktreeLayer> {
+		const [changes, untracked] = await Promise.all([diffNameStatus(this.root, reader.sha), listUntracked(this.root)]);
+		const gitIgnored = await this._trackedIgnoredPaths(reader.sha, [...changes.flatMap(change => change.oldPath ? [change.path, change.oldPath] : [change.path]), ...untracked.files]);
 		const layer = new Map<string, LayerKind>();
 		const present = (path: string) => {
-			if (ignore.ignores(path)) {
+			// Ripgrep skips a tracked file that git's ignore rules list, so the index leaves it out too.
+			if (ignore.ignores(path) || gitIgnored.has(path)) {
 				if (reader.id(path) !== undefined) {
 					layer.set(path, 'delete');
 				}
@@ -473,13 +548,16 @@ class RepoIndex {
 				present(change.path);
 			}
 		}
-		for (const path of untracked) {
+		for (const path of untracked.files) {
 			present(path);
 		}
-		for (const path of negated) {
-			layer.set(path, reader.id(path) !== undefined ? 'modify' : 'add');
+		for (const path of gitIgnored) {
+			if (!layer.has(path) && reader.id(path) !== undefined) {
+				layer.set(path, 'delete');
+			}
 		}
-		return layer;
+		// A nested checkout that the checkout's own rules leave out is not searched, as ripgrep would not enter it.
+		return { kinds: layer, checkouts: untracked.checkouts.filter(checkout => !ignore.ignores(checkout, true)) };
 	}
 
 	/**
@@ -541,6 +619,34 @@ class RepoIndex {
 			}
 		}
 		return paths;
+	}
+
+	/**
+	 * The tracked files git's ignore rules list. `changed` are the paths the worktree layer saw change; a change to a
+	 * `.gitignore` among them, to `info/exclude`, to the global excludes file or to git's index lists them again.
+	 */
+	private async _trackedIgnoredPaths(sha: string, changed: readonly string[]): Promise<ReadonlySet<string>> {
+		const fixedSources = this._trackedIgnoreSources ??= trackedIgnoreSources(this.root);
+		// A failed lookup is not kept, so the next query asks again.
+		fixedSources.catch(() => {
+			if (this._trackedIgnoreSources === fixedSources) {
+				this._trackedIgnoreSources = undefined;
+			}
+		});
+		const gitignores = changed.filter(path => path === '.gitignore' || path.endsWith('/.gitignore'));
+		const sources = [...await fixedSources, ...gitignores.map(path => join(this.root, path))];
+		const stamps = await Promise.all(sources.map(source => fs.stat(source).then(stat => `${stat.size}:${stat.mtimeMs}`, () => 'missing')));
+		const key = [sha, ...sources, ...stamps].join('\0');
+		if (this._trackedIgnored?.key !== key) {
+			const paths = listTrackedIgnored(this.root).then(list => new Set(list));
+			paths.catch(() => {
+				if (this._trackedIgnored?.paths === paths) {
+					this._trackedIgnored = undefined;
+				}
+			});
+			this._trackedIgnored = { key, paths };
+		}
+		return this._trackedIgnored.paths;
 	}
 
 	dispose(): void {
@@ -654,19 +760,19 @@ function emptyText(kind: 'grep' | 'glob'): string {
 	return kind === 'glob' ? 'No files found.' : 'No matches found.';
 }
 
-/** `target` relative to `root` with `/` separators; empty when they are equal. */
-function relativeTo(root: string, target: string): string {
-	return relative(root, target).split(sep).join('/');
-}
-
-function basename(path: string): string {
-	return path.slice(path.lastIndexOf('/') + 1);
-}
-
-function inScope(path: string, scopeRel: string): boolean {
-	if (!scopeRel || scopeRel === '.') {
+/** Each matched line once: a `!` file can also be one the index or ripgrep already searched. */
+function uniqueMatches(matches: readonly IGrepMatch[]): IGrepMatch[] {
+	const seen = new Set<string>();
+	return matches.filter(match => {
+		const key = `${match.path}\0${match.line}`;
+		if (seen.has(key)) {
+			return false;
+		}
+		seen.add(key);
 		return true;
-	}
-	const prefix = scopeRel.replace(/\/$/, '');
-	return path === prefix || path.startsWith(`${prefix}/`);
+	});
+}
+
+function isDirectory(path: string): Promise<boolean> {
+	return fs.stat(path).then(stat => stat.isDirectory(), () => false);
 }
