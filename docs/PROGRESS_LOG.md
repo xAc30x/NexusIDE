@@ -112,3 +112,46 @@ Branch `Claude/eager-maxwell-a6423e`, replacing xAc30x/NexusIDE#15. The PR's com
 ### Next steps
 
 - Skip the per-query git listing when the file monitor reports no change, so warm-cache queries beat the direct scan.
+
+## 2026-12-01 03:22 ET — Code-OSS 1.148.0 and the upstream release check
+
+Branch `Claude/vscode-1.148.0`, from `8370ce52`.
+
+### Accomplishments
+
+- The base moved from Code-OSS 1.147.0 to 1.148.0 (`661626d0e72f97806550790a98fb87116c9db825`), released on November 25. The 1.147.0 tag fetched from Microsoft matched the commit in `UPSTREAM.md`.
+- The upstream changes (2,746 files) were applied with a three-way merge. Eight files had conflicts:
+  - The Markdown editor stays on `0.0.2-187` (upstream has 184). The lockfile is upstream's, with that bump carried in.
+  - The codebase index settings and upstream's new Keep Awake setting sit side by side in `agentHostSchema.ts`. The codebase index warm-up and upstream's built-in skill providers are both registered in `agentHostContributions.ts`.
+  - Upstream removed `ICopilotApiService` from `CopilotSessionLauncher`, so the launcher and its test helpers keep only the added `IInstantGrepService`.
+  - Upstream renamed `@github/copilot-sdk` to `@microsoft/copilot-sdk` and moved tool definitions to `tools.definitions`. `copilotInstantGrepTools.ts` and the Instant Grep test expectations follow both.
+- After the update, the NexusIDE changes touch the same 172 files on 1.148.0 as on 1.147.0.
+- `build/upstream.ts` has three commands. `check` compares `UPSTREAM.md` with the latest release. `apply` fetches both tags at depth 1 into `refs/upstream/<tag>`, checks the recorded commit and applies the upstream changes. `verify` compares the NexusIDE file list on the two bases. All three read the left-out paths from the `UPSTREAM.md` table.
+- `.github/workflows/upstream-release-check.yml` runs `check` every Monday and opens an issue for a newer release.
+- Checks run:
+  - `pnpm install --frozen-lockfile` passed.
+  - `pnpm run typecheck-client` and `pnpm run valid-layers-check` passed. oxlint passed on the new script and the conflicted files.
+  - The Copilot launcher, Copilot agent, Agent Host contributions, Instant Grep, codebase index and server tool group suites passed (1,446, with 1 pending).
+  - `check` ran against GitHub, and also from a folder holding only the workflow's sparse checkout. `verify` ran on this update.
+
+### Architectural decisions
+
+- The update stays one commit, as before. The tooling and documentation are a separate commit.
+- No `microsoft/vscode` remote is added. The tags are fetched by URL into `refs/upstream/`, so no other worktree's config changes and Microsoft's history is not downloaded.
+- The lockfile is never merged by hand. The upstream file is taken and the NexusIDE dependency changes are carried into it.
+- The workflow only reports. Applying a release needs conflict resolution and checks, so it stays a manual step.
+
+### Fixes
+
+- `copilotInstantGrepTools.ts` imported the renamed SDK package and would not have type-checked on 1.148.0.
+
+### Blockers
+
+- The sandbox keeps `.vscode/` read-only, so three small upstream changes there are not applied yet: one removed setting in `.vscode/settings.json` and a milestone string in each of the two endgame notebooks. `node build/upstream.ts verify` lists them.
+- `pnpm run typecheck` in `build/` fails on main as well as here, because `build/azure-pipelines/common/workspaceImage.ts` and its test import `.github/workflows/workspace_image/image.ts`, which the snapshot leaves out.
+- The workflow has not run on GitHub yet.
+
+### Next steps
+
+- Apply the three `.vscode` changes outside the sandbox.
+- Make `build/` type-check without the left-out workflow files.

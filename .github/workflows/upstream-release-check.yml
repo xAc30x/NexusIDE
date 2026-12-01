@@ -1,0 +1,50 @@
+# Opens an issue when a Code - OSS release newer than the one in UPSTREAM.md is out.
+# The update itself is done by hand with `node build/upstream.ts apply` (see UPSTREAM.md).
+name: Upstream Release Check
+
+on:
+  schedule:
+    - cron: '0 14 * * 1' # Mondays, 14:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            UPSTREAM.md
+            .nvmrc
+            build/upstream.ts
+            build/package.json
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - id: check
+        run: node build/upstream.ts check --github-output
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - if: steps.check.outputs.behind == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.check.outputs.current }}
+          LATEST: ${{ steps.check.outputs.latest }}
+        run: |
+          title="Update the Code-OSS base to $LATEST"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq 'length')
+          if [ "$open" != "0" ]; then
+            echo "An open issue already tracks $LATEST."
+            exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "NexusIDE is on Code - OSS \`$CURRENT\`. Release \`$LATEST\` is out: https://github.com/microsoft/vscode/releases/tag/$LATEST
+
+          Follow *Updating to a newer upstream release* in \`UPSTREAM.md\`, starting with \`node build/upstream.ts apply $LATEST\`."

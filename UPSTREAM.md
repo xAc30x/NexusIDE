@@ -19,7 +19,7 @@ imported because of its size.
 | Path | Reason |
 | --- | --- |
 | `README.md` | This repository keeps its own README. |
-| `.github/workflows/` | Microsoft's CI workflows target Microsoft's private build runners and would fail or queue indefinitely in this repository. NexusIDE CI will be added separately. |
+| `.github/workflows/` | Microsoft's CI workflows target Microsoft's private build runners and would fail or queue indefinitely in this repository. The folder holds only NexusIDE's own workflows. |
 | `extensions/copilot/test/simulation/cache/base.sqlite` | Stored in Git LFS upstream; the LFS content could not be downloaded at import time. Used only by the Copilot simulation tests. |
 | `extensions/copilot/test/simulation/cache/layers/225c3482-5729-4633-9555-da6ddb7cbd51.sqlite` | Same as above. |
 
@@ -28,6 +28,12 @@ in later commits so they can be reviewed separately from the upstream code.
 
 ## Updating to a newer upstream release
 
-1. Download the new release tag from https://github.com/microsoft/vscode.
-2. Compare it with the tag above and apply the differences in a dedicated commit.
-3. Update the table at the top of this file.
+Code - OSS ships a release about every week. The `Upstream Release Check` workflow (`.github/workflows/upstream-release-check.yml`) runs every Monday and opens an issue when a release newer than the tag above is out. To check by hand, run `node build/upstream.ts check`. Behind a proxy, set `NODE_USE_ENV_PROXY=1` first.
+
+To update, start from a clean branch off `main`:
+
+1. Run `node build/upstream.ts apply` (or `apply <tag>` for a specific release). It fetches the recorded tag and the new one at depth 1 into `refs/upstream/<tag>`, checks the recorded tag against the commit above, and applies the upstream changes between them with a three-way merge. The paths in the table above are left out. It also updates the table at the top of this file.
+2. Resolve the conflicts it lists. Keep the NexusIDE change on top of the upstream one, and follow upstream renames, such as a renamed package, in files NexusIDE added. For `pnpm-lock.yaml`, take the upstream file and carry the NexusIDE dependency changes into it with `pnpm install`; don't merge it by hand. Then `git add` the resolved files.
+3. Run `node build/upstream.ts verify`. It confirms that the NexusIDE changes touch the same files on the new release as on the old one, so nothing was lost or brought in by accident.
+4. Run `pnpm install`, `pnpm run typecheck-client`, `pnpm run valid-layers-check`, `pnpm run typecheck` in `build/`, and the test suites of the areas that had conflicts.
+5. Commit the update as one commit, `Update the Code-OSS base from <old> to <new>.`, and add an entry to `docs/PROGRESS_LOG.md`.
