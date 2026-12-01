@@ -240,7 +240,7 @@ suite('Instant Grep', function () {
 		}
 		assert.deepStrictEqual({ answers, errors }, { answers: expected, errors: [] });
 		host.dispose();
-	});
+	}).timeout(60000); // Several repositories with submodules, each queried three ways: 4.6 s alone, 22 s late in a full `pnpm run test-node` run.
 
 	test('a path outside the working directories is refused, also through a symbolic link', async () => {
 		const repo = createRepo('confined');

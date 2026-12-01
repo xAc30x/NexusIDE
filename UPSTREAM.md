@@ -19,12 +19,23 @@ imported because of its size.
 | Path | Reason |
 | --- | --- |
 | `README.md` | This repository keeps its own README. |
-| `.github/workflows/` | Microsoft's CI workflows target Microsoft's private build runners and would fail or queue indefinitely in this repository. The folder holds only NexusIDE's own workflows. |
+| `.github/workflows/*.yml` | Microsoft's CI workflows target Microsoft's private build runners and would fail or queue indefinitely in this repository. The other upstream files of the folder, such as `workspace_image/`, are kept unchanged because the build scripts import them; GitHub runs only the workflow files, so they never run. NexusIDE's own workflows sit next to them. |
 | `extensions/copilot/test/simulation/cache/base.sqlite` | Stored in Git LFS upstream; the LFS content could not be downloaded at import time. Used only by the Copilot simulation tests. |
 | `extensions/copilot/test/simulation/cache/layers/225c3482-5729-4633-9555-da6ddb7cbd51.sqlite` | Same as above. |
 
 All other upstream files are unchanged in the import commit. NexusIDE changes are made
 in later commits so they can be reviewed separately from the upstream code.
+
+## Tests that do not apply
+
+19 build tests read Microsoft's CI workflows, which are left out above, so they cannot pass here. `pnpm run check` leaves out exactly those tests, by name, and prints them on every run; the other tests of their files run. The names are kept in `NOT_APPLICABLE` in `build/nexus/check.ts`, and the gate fails if a listed file or test no longer exists. Revisit the list when NexusIDE's own CI lands.
+
+| Build test file | Tests left out | They read |
+| --- | --- | --- |
+| `build/lib/test/agentHostTestSelection.test.ts` | 3 of 11 | `pr.yml` and the `pr-*-test.yml` workflows |
+| `build/lib/test/detectChanges.test.ts` | 10 of 18 | `pr.yml` and the `pr-*-test.yml` workflows |
+| `build/lib/test/detectMissingCaches.test.ts` | 5 of 7 | `pr-pnpm-store.yml` and `pr-win32-test.yml` |
+| `build/lib/test/workspaceImage.test.ts` | 1 of 5 | `pr-workspace-images.yml` |
 
 ## Updating to a newer upstream release
 
