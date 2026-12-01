@@ -148,13 +148,15 @@ suite('AgentHostFileCompletionProvider', () => {
 			files?: readonly URI[];
 			results?: ReadonlyMap<string, readonly URI[] | Error>;
 			truncatedRoots?: ReadonlySet<string>;
+			/** A real listing the provider uses instead of the fake one. */
+			listing?: AgentHostWorkspaceFiles;
 		}) {
 			const sessionUri = URI.from({ scheme: 'copilot', path: '/test' }).toString();
 			const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
 			const workingDirectories = opts.workingDirectories ?? (opts.workingDirectory ? [opts.workingDirectory] : undefined);
 			stateManager.createSession(makeSummary(sessionUri, workingDirectories?.map(workingDirectory => workingDirectory.toString())));
 			const workspaceFiles = disposables.add(new FakeWorkspaceFiles(opts.results ?? opts.files ?? [], opts.truncatedRoots ?? new Set()));
-			const provider = new AgentHostFileCompletionProvider(stateManager, workspaceFiles, new NullLogService());
+			const provider = new AgentHostFileCompletionProvider(stateManager, opts.listing ?? workspaceFiles, new NullLogService());
 			return { sessionUri, defaultChatUri: buildDefaultChatUri(sessionUri).toString(), provider, stateManager, workspaceFiles };
 		}
 
@@ -551,8 +553,8 @@ suite('AgentHostFileCompletionProvider', () => {
 			}
 
 			/** The paths an empty `@` offers, relative to `workingDirectory`. */
-			async function offered(workingDirectory: URI): Promise<string[]> {
-				const { sessionUri, provider } = setup({ workingDirectory });
+			async function offered(workingDirectory: URI, listing?: AgentHostWorkspaceFiles): Promise<string[]> {
+				const { sessionUri, provider } = setup({ workingDirectory, listing });
 				const items = await provider.provideCompletionItems(
 					{ kind: CompletionItemKind.UserMessage, channel: sessionUri, text: '@', offset: 1 },
 					{ chat: undefined }, CancellationToken.None,
@@ -571,6 +573,12 @@ suite('AgentHostFileCompletionProvider', () => {
 			test('keeps the files a literal ! rule brings back when the working directory is reached through a symbolic link', async () => {
 				const { linkedWorkingDirectory } = createTree('!kept.ts\n!linkdir/target.ts\n');
 				assert.deepStrictEqual(await offered(linkedWorkingDirectory), ['kept.ts']);
+			});
+
+			test('does not list the files a symbolic link leads to', async () => {
+				const { workingDirectory } = createTree();
+				const listing = disposables.add(new AgentHostWorkspaceFiles(new NullLogService()));
+				assert.deepStrictEqual(await offered(workingDirectory, listing), ['kept.ts', 'src/a.ts']);
 			});
 		});
 	});
