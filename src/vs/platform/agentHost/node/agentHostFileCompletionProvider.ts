@@ -3,10 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { promises as fs } from 'fs';
 import { CancellationToken } from '../../../base/common/cancellation.js';
 import { isCancellationError } from '../../../base/common/errors.js';
 import { compareItemsByFuzzyScore, FuzzyScorerCache, IItemAccessor, prepareQuery, scoreItemFuzzy } from '../../../base/common/fuzzyScorer.js';
 import { shorten } from '../../../base/common/labels.js';
+import { join } from '../../../base/common/path.js';
 import { basename, extUriBiasedIgnorePathCase } from '../../../base/common/resources.js';
 import { compare } from '../../../base/common/strings.js';
 import { URI } from '../../../base/common/uri.js';
@@ -19,9 +21,22 @@ import { IAgentHostFileCompletionRoots, resolveAgentHostFileCompletionRoots } fr
 import { AgentHostStateManager } from './agentHostStateManager.js';
 import { AgentHostWorkspaceFiles } from './agentHostWorkspaceFiles.js';
 import { InstantGrepIgnore, negatedPaths } from './instantGrep/instantGrepIgnore.js';
+import { regularFiles } from './instantGrep/instantGrepScope.js';
 
 /** Maximum number of completion items returned per call. */
 const MAX_RESULTS = 50;
+
+/**
+ * The files a literal `!` rule in `root`'s `.nexusignore` brings back, relative to `root`, that are regular files no
+ * symbolic link leads to. A rule naming a file under a linked folder would otherwise offer, and the attached mention
+ * then read, a file outside the working directory. Paths are checked from the real root, so a working directory
+ * reached through a symbolic link keeps its own files.
+ */
+async function negatedRegularFiles(root: string, ignore: InstantGrepIgnore): Promise<string[]> {
+	const [paths, realRoot] = await Promise.all([negatedPaths(root, ignore), fs.realpath(root)]);
+	const kept = new Set(await regularFiles(paths.map(path => join(realRoot, path))));
+	return paths.filter(path => kept.has(join(realRoot, path)));
+}
 
 /**
  * Result of {@link extractAtToken}.
@@ -180,7 +195,7 @@ export class AgentHostFileCompletionProvider implements IAgentHostCompletionItem
 			if (!ignore) {
 				continue;
 			}
-			const extras = await negatedPaths(owner.fsPath, ignore).catch(() => []);
+			const extras = await negatedRegularFiles(owner.fsPath, ignore).catch(() => []);
 			for (const relativePath of extras) {
 				const uri = URI.joinPath(owner, relativePath);
 				const key = extUriBiasedIgnorePathCase.getComparisonKey(uri);
