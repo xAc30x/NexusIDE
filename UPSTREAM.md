@@ -5,10 +5,10 @@ NexusIDE is built on Code - OSS, the open-source core of Visual Studio Code.
 | Item | Value |
 | --- | --- |
 | Upstream repository | https://github.com/microsoft/vscode |
-| Release tag | `1.147.0` |
-| Commit | `8a14f0cc1b08d531eb83255ea3764ae22aa932b5` |
+| Release tag | `1.148.0` |
+| Commit | `661626d0e72f97806550790a98fb87116c9db825` |
 | Imported on | 2026-11-17 (`1.146.0`, `69047191fc427f2f92828279aae1d90d8eeda7ab`) |
-| Updated on | 2026-11-21 |
+| Updated on | 2026-12-01 |
 | License | MIT (see `LICENSE.txt` and `ThirdPartyNotices.txt`) |
 
 The source was copied as a single snapshot commit. Microsoft's git history was not

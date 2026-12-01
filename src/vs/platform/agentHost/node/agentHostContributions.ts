@@ -29,6 +29,9 @@ import { URI } from '../../../base/common/uri.js';
 import { ActionType } from '../common/state/sessionActions.js';
 import { IAgentHostCodebaseIndexService } from './codebaseIndex/codebaseIndexService.js';
 import { getCodebaseSearchFolders } from './shared/codebaseSearchToolGroup.js';
+import { AGENT_BUILTIN_CUSTOMIZATION_SCHEME, AGENT_BUILTIN_SKILL_SCHEME } from '../common/agentHostCustomizationUri.js';
+import { IAgentHostResourceProviders } from './agentHostResourceProviders.js';
+import { CopilotBuiltinSkillResourceProvider } from './copilot/copilotBuiltinSkills.js';
 
 export function activateAgentHostContributions(accessor: ServicesAccessor, instantiationService: IInstantiationService): DisposableStore {
 	const store = new DisposableStore();
@@ -66,6 +69,10 @@ export function activateAgentHostContributions(accessor: ServicesAccessor, insta
 				}
 			}
 		}));
+		const resources = accessor.get(IAgentHostResourceProviders);
+		const builtinSkills = new CopilotBuiltinSkillResourceProvider();
+		store.add(resources.registerProvider(AGENT_BUILTIN_SKILL_SCHEME, builtinSkills));
+		store.add(resources.registerProvider(AGENT_BUILTIN_CUSTOMIZATION_SCHEME, builtinSkills));
 		return store;
 	} catch (error) {
 		store.dispose();
