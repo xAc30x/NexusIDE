@@ -26,6 +26,17 @@ imported because of its size.
 All other upstream files are unchanged in the import commit. NexusIDE changes are made
 in later commits so they can be reviewed separately from the upstream code.
 
+## Tests that do not apply
+
+19 build tests read Microsoft's CI workflows, which are left out above, so they cannot pass here. `pnpm run check` leaves out exactly those tests, by name, and prints them on every run; the other tests of their files run. The names are kept in `NOT_APPLICABLE` in `build/nexus/check.ts`, and the gate fails if a listed file or test no longer exists. Revisit the list when NexusIDE's own CI lands.
+
+| Build test file | Tests left out | They read |
+| --- | --- | --- |
+| `build/lib/test/agentHostTestSelection.test.ts` | 3 of 11 | `pr.yml` and the `pr-*-test.yml` workflows |
+| `build/lib/test/detectChanges.test.ts` | 10 of 18 | `pr.yml` and the `pr-*-test.yml` workflows |
+| `build/lib/test/detectMissingCaches.test.ts` | 5 of 7 | `pr-pnpm-store.yml` and `pr-win32-test.yml` |
+| `build/lib/test/workspaceImage.test.ts` | 1 of 5 | `pr-workspace-images.yml` |
+
 ## Updating to a newer upstream release
 
 Code - OSS ships a release about every week. The `Upstream Release Check` workflow (`.github/workflows/upstream-release-check.yml`) runs every Monday and opens an issue when a release newer than the tag above is out. To check by hand, run `node build/upstream.ts check`. Behind a proxy, set `NODE_USE_ENV_PROXY=1` first.
