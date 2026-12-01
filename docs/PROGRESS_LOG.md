@@ -158,3 +158,37 @@ Branch `Claude/vscode-1.148.0`, from `8370ce52`.
 ### Next steps
 
 - Make `build/` type-check without the left-out workflow files.
+
+## 2026-12-01 06:05 ET — Test gate
+
+Branch `Claude/app-shipping-strategy-14d85c`, rebased onto `a7f57486` (Code-OSS 1.148.0). First item of Pass 0 in the ship-pass checklist (public download, Linux and Windows).
+
+### Accomplishments
+
+- `pnpm run check` (`build/nexus/check.ts`) is the NexusIDE test gate. It runs the `src/` and `build/` type checks, the layers check, the build tests, `pnpm run build-fast --client-only`, `pnpm run test-node`, and the Electron runner on `vs/{workbench/contrib/nexusChat,platform/ai}/test/**`. All steps run even after a failure, a summary follows, and the exit code is 1 if any step failed. `--list` prints the steps; `--skip a,b` is for local reruns only.
+- `build/` type-checks again (the next step of the 1.148.0 entry). It had 3 errors from one cause: `.github/workflows/workspace_image/` was left out with Microsoft's workflows, and the build scripts import it. The left-out row in `UPSTREAM.md` is now `.github/workflows/*.yml`, and the six other upstream files of the folder are copied unchanged from upstream `661626d0` (each matches upstream's git hash and mode). `build/upstream.ts` turns the row into a pathspec, so later updates keep these files in step; NexusIDE's `upstream-release-check.yml` is still left out of its comparisons.
+- Full gate run on 1.148.0, on this machine (8 cores, 7 GB), outside the Claude sandbox: every step passed in 625 s. Client type check 75 s, build type check 2 s, layers 99 s, build tests 28 s (1,852 passing, none failing), compile 19 s, Node unit tests 382 s (33,710 passing, 237 pending), Electron 20 s (195 passing).
+- Mutation checks: a type error in a nexusChat file and in a build script each failed the right step with exit code 1; a stale not-applicable entry failed the build tests step.
+
+### Architectural decisions
+
+- **Not applicable, not skipped silently:** the 19 build tests that read Microsoft's CI workflows are listed by name in `NOT_APPLICABLE` with a reason, printed on every run, and mirrored in `UPSTREAM.md`. They are left out with `--test-skip-pattern`; the other 22 tests of their 4 files run. The gate fails if a listed file or test name no longer exists.
+- The build test globs are read from `build/package.json`'s `test` script, so the gate runs the same files as upstream. The gate fails if that script changes shape.
+- The Electron runner passes when its glob matches nothing, so the gate's Electron step first checks that NexusIDE test files match in `out/` (19 do).
+- Upstream's `test` script, which fails on purpose, is left as it is.
+- Lint is not in the gate yet; nexusChat has 15 oxlint findings that were already there (PR #20).
+
+### Fixes
+
+- The Instant Grep comparison test takes 4.6 s alone but 22 s late in a full `test-node` run, past the suite's 20 s. It has its own 60 s timeout; its assertions are unchanged.
+- This worktree's `node_modules` and Electron did not match the lockfile (`@github/copilot-sdk` missing, Electron 43.8.10 instead of 43.8.9). `pnpm install --frozen-lockfile` and `scripts/test.sh` fixed them.
+
+### Blockers
+
+- None in code.
+- Inside the Claude sandbox, 108 Node unit tests fail (tests that use local HTTP servers, IPC sockets, file locks or the MAC address), Electron cannot start its own sandbox, and the build test `cloudSandbox` cannot take the pnpm store lock. Run the gate outside it.
+- The gate has not run on Windows yet.
+
+### Next steps
+
+- Run `pnpm run check` on every pull request, on Linux and Windows. GitHub's Linux runners need a display (xvfb) and a working Chromium sandbox for the Electron step.
