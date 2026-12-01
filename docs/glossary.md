@@ -16,4 +16,8 @@ _Avoid_: HEAD. The baseline can sit behind it.
 User and agent edits on top of the baseline, listed by git on every query.
 
 **Direct scan**:
-The search used when Instant Grep is off, the folder is not a git checkout, Restricted Mode is on, the index is not built yet, or the pattern has no literal to look up. It runs ripgrep under the same ignore rules, and the call still succeeds.
+The search used when Instant Grep is off, the folder is not a git checkout, Restricted Mode is on, the index is not built yet, or the pattern has no literal to look up. It runs ripgrep under the same ignore rules, and the call still succeeds. Its answers are the reference the index must reproduce.
+
+**Search scope**:
+One working directory's view of a search: paths relative to it, one set of glob rules, and the ignore files of both its checkout root and itself. The index and the Direct scan answer through the same Search scope.
+_Avoid_: Path model, a bare "scope".
