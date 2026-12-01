@@ -18,7 +18,7 @@ import type { IInstantGrepStatus } from '../../common/instantGrep.js';
 import { getCodebaseIndexBaseIgnoreContent } from '../codebaseIndex/codebaseIndexIgnore.js';
 import type { IInstantGrepBuildRequest, InstantGrepBuildResult } from './instantGrepBuild.js';
 import { DOCUMENT_BINARY, DOCUMENT_MUST_SCAN, InstantGrepIndexReader, readMetadata } from './instantGrepFormat.js';
-import { cacheDirectory, chooseCachedSha, diffNameStatus, driftedFrom, findGitRoot, gitHead, listSubmodules, listUntracked } from './instantGrepGit.js';
+import { cacheDirectory, chooseCachedSha, diffNameStatus, driftedFrom, findGitRoot, gitHead, listSubmodules, listTrackedIgnored, listUntracked, trackedIgnoreSources } from './instantGrepGit.js';
 import { InstantGrepIgnore, readIgnoreTexts } from './instantGrepIgnore.js';
 import { buildCovering, gramBucket, literalGroups } from './instantGrepNgrams.js';
 import { grepFiles, scanFiles, scanGrep, type IGrepMatch, type IGrepQuery, type IRipgrepContext } from './instantGrepScan.js';
@@ -468,6 +468,12 @@ class RepoIndex {
 	private _failure: { readonly head: string; readonly at: number; readonly permanent: boolean } | undefined;
 	private readonly _drift = new Map<string, boolean>();
 	private _submodules: { readonly head: string; readonly paths: Promise<string[]> } | undefined;
+	/**
+	 * Tracked files that git's ignore rules list, kept per checkout rather than in the shared index because linked
+	 * worktrees can differ in them. Listed again when the fingerprint of what decides them changes.
+	 */
+	private _trackedIgnored: { readonly key: string; readonly paths: Promise<ReadonlySet<string>> } | undefined;
+	private _trackedIgnoreSources: Promise<string[]> | undefined;
 	private _disposed = false;
 
 	constructor(readonly root: string, private readonly _host: IRepoIndexHost) { }
@@ -517,9 +523,11 @@ class RepoIndex {
 	 */
 	async layer(reader: InstantGrepIndexReader, ignore: InstantGrepIgnore): Promise<IWorktreeLayer> {
 		const [changes, untracked] = await Promise.all([diffNameStatus(this.root, reader.sha), listUntracked(this.root)]);
+		const gitIgnored = await this._trackedIgnoredPaths(reader.sha, [...changes.flatMap(change => change.oldPath ? [change.path, change.oldPath] : [change.path]), ...untracked.files]);
 		const layer = new Map<string, LayerKind>();
 		const present = (path: string) => {
-			if (ignore.ignores(path)) {
+			// Ripgrep skips a tracked file that git's ignore rules list, so the index leaves it out too.
+			if (ignore.ignores(path) || gitIgnored.has(path)) {
 				if (reader.id(path) !== undefined) {
 					layer.set(path, 'delete');
 				}
@@ -541,6 +549,11 @@ class RepoIndex {
 		}
 		for (const path of untracked.files) {
 			present(path);
+		}
+		for (const path of gitIgnored) {
+			if (!layer.has(path) && reader.id(path) !== undefined) {
+				layer.set(path, 'delete');
+			}
 		}
 		// A nested checkout that the checkout's own rules leave out is not searched, as ripgrep would not enter it.
 		return { kinds: layer, checkouts: untracked.checkouts.filter(checkout => !ignore.ignores(checkout, true)) };
@@ -605,6 +618,34 @@ class RepoIndex {
 			}
 		}
 		return paths;
+	}
+
+	/**
+	 * The tracked files git's ignore rules list. `changed` are the paths the worktree layer saw change; a change to a
+	 * `.gitignore` among them, to `info/exclude`, to the global excludes file or to git's index lists them again.
+	 */
+	private async _trackedIgnoredPaths(sha: string, changed: readonly string[]): Promise<ReadonlySet<string>> {
+		const fixedSources = this._trackedIgnoreSources ??= trackedIgnoreSources(this.root);
+		// A failed lookup is not kept, so the next query asks again.
+		fixedSources.catch(() => {
+			if (this._trackedIgnoreSources === fixedSources) {
+				this._trackedIgnoreSources = undefined;
+			}
+		});
+		const gitignores = changed.filter(path => path === '.gitignore' || path.endsWith('/.gitignore'));
+		const sources = [...await fixedSources, ...gitignores.map(path => join(this.root, path))];
+		const stamps = await Promise.all(sources.map(source => fs.stat(source).then(stat => `${stat.size}:${stat.mtimeMs}`, () => 'missing')));
+		const key = [sha, ...sources, ...stamps].join('\0');
+		if (this._trackedIgnored?.key !== key) {
+			const paths = listTrackedIgnored(this.root).then(list => new Set(list));
+			paths.catch(() => {
+				if (this._trackedIgnored?.paths === paths) {
+					this._trackedIgnored = undefined;
+				}
+			});
+			this._trackedIgnored = { key, paths };
+		}
+		return this._trackedIgnored.paths;
 	}
 
 	dispose(): void {

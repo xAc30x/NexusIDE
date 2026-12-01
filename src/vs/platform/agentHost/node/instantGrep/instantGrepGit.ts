@@ -5,6 +5,7 @@
 
 import * as cp from 'child_process';
 import { promises as fs } from 'fs';
+import { homedir } from 'os';
 import { dirname, isAbsolute, join, resolve } from '../../../../base/common/path.js';
 
 const DRIFT_COMMITS = 50;
@@ -176,6 +177,26 @@ export async function listUntracked(repo: string): Promise<IUntracked> {
 		files: entries.filter(path => !path.endsWith('/')),
 		checkouts: entries.filter(path => path.endsWith('/')).map(path => path.slice(0, -1)),
 	};
+}
+
+/** Tracked files that `.gitignore`, `info/exclude` or the global excludes file list. Ripgrep skips them. */
+export async function listTrackedIgnored(repo: string): Promise<string[]> {
+	return splitNul(await runGit(repo, ['ls-files', '--cached', '--ignored', '--exclude-standard', '-z', '--full-name', ':/']));
+}
+
+/**
+ * The files whose change can change {@link listTrackedIgnored} while no `.gitignore` in the worktree changes: the
+ * repository's `info/exclude`, git's index, where `git add -f` records a file, and the global excludes file.
+ */
+export async function trackedIgnoreSources(repo: string): Promise<string[]> {
+	const [commonDir, index, configured] = await Promise.all([
+		gitCommonDir(repo),
+		gitText(repo, ['rev-parse', '--git-path', 'index']),
+		// Exits with 1 when the setting is not there.
+		gitText(repo, ['config', '--path', '--get', 'core.excludesFile']).catch(() => ''),
+	]);
+	const globalExcludes = configured || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'ignore');
+	return [join(commonDir, 'info', 'exclude'), isAbsolute(index) ? index : resolve(repo, index), globalExcludes];
 }
 
 /**

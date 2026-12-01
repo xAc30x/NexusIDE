@@ -81,6 +81,7 @@ suite('Instant Grep', function () {
 		REGEX_LINES.forEach((line, index) => writeFileSync(join(repo, 'src', `file${index}.ts`), `${line}\n`));
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const PAY_NEEDLE = 1;\n');
 		writeFileSync(join(repo, 'README.md'), 'PAY_NEEDLE at the root\n');
+		writeFileSync(join(repo, 'src', 'wide.ts'), Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from('UTF16_NEEDLE here\n', 'utf16le')]));
 		mkdirSync(join(repo, 'docs'));
 		writeFileSync(join(repo, 'docs', 'guide.md'), 'PAY_NEEDLE in the docs\n');
 		commit(repo, 'table');
@@ -103,7 +104,7 @@ suite('Instant Grep', function () {
 		writeFileSync(join(outside, 'target.ts'), 'LEVEL_NEEDLE outside\n');
 		const levels = createRepo('table-levels');
 		mkdirSync(join(levels, 'sub'));
-		writeFileSync(join(levels, '.gitignore'), 'secret.txt\nnode_modules/\n');
+		writeFileSync(join(levels, '.gitignore'), 'secret.txt\nnode_modules/\nbuild/\ngen.ts\n');
 		writeFileSync(join(levels, '.nexusignore'), '/sub/private.ts\n!secret.txt\n!sub/secret.txt\n');
 		writeFileSync(join(levels, '.ignore'), 'top.ts\n');
 		writeFileSync(join(levels, 'src', 'top.ts'), 'LEVEL_NEEDLE top\n');
@@ -113,7 +114,14 @@ suite('Instant Grep', function () {
 		writeFileSync(join(levels, 'sub', 'local.ts'), 'LEVEL_NEEDLE local\n');
 		writeFileSync(join(levels, 'sub', 'private.ts'), 'LEVEL_NEEDLE private\n');
 		writeFileSync(join(levels, 'sub', '.nexusignore'), 'local.ts\n');
+		// Tracked files that .gitignore lists: ripgrep skips them, so the index must too, also once one is edited.
+		mkdirSync(join(levels, 'build'));
+		writeFileSync(join(levels, 'build', 'out.txt'), 'TRACKED_NEEDLE build\n');
+		writeFileSync(join(levels, 'sub', 'gen.ts'), 'TRACKED_NEEDLE generated\n');
 		commit(levels, 'levels');
+		git(levels, ['add', '-f', 'build/out.txt', 'sub/gen.ts']);
+		git(levels, ['commit', '-m', 'tracked but ignored']);
+		writeFileSync(join(levels, 'build', 'out.txt'), 'TRACKED_NEEDLE build, edited\n');
 		writeFileSync(join(levels, 'secret.txt'), 'LEVEL_NEEDLE root secret\n');
 		writeFileSync(join(levels, 'sub', 'secret.txt'), 'LEVEL_NEEDLE sub secret\n');
 		mkdirSync(join(levels, 'node_modules'));
@@ -202,6 +210,9 @@ suite('Instant Grep', function () {
 			{ name: 'a glob from the parent of a nested checkout', kind: 'glob', pattern: '*.ts', roots: [parent], source: 'scan', expected: ['nested/hidden.ts', 'src/pay.ts'] },
 			{ name: 'a path into a nested checkout', kind: 'grep', pattern: 'NESTED_NEEDLE', roots: [parent], paths: ['nested'], source: 'scan', expected: ['nested/hidden.ts:1:export const NESTED_NEEDLE = 1;'] },
 			{ name: 'a nested checkout the parent\'s .gitignore leaves out', kind: 'grep', pattern: 'IGNORED_NEEDLE', roots: [parent], source: 'scan', expected: ['No matches found.'] },
+			{ name: 'a UTF-16 file', kind: 'grep', pattern: 'UTF16_NEEDLE', expected: ['src/wide.ts:1:UTF16_NEEDLE here'] },
+			{ name: 'tracked files .gitignore lists, one edited', kind: 'grep', pattern: 'TRACKED_NEEDLE', roots: [levels], expected: ['No matches found.'] },
+			{ name: 'a tracked file .gitignore lists, from a working directory below the checkout root', kind: 'grep', pattern: 'TRACKED_NEEDLE', roots: [levelsSub], expected: ['No matches found.'] },
 		];
 		const answers: Record<string, ITableAnswer> = {};
 		const expected: Record<string, ITableAnswer> = {};
@@ -300,6 +311,35 @@ suite('Instant Grep', function () {
 			before: { source: 'index', text: 'src/keep.ts:1:export const PAY_NEEDLE = 2;\nsrc/pay.ts:1:export const PAY_NEEDLE = 1;' },
 			after: { source: 'index', text: 'src/keep.ts:1:export const PAY_NEEDLE = 2;' },
 			rebuilt: true,
+		});
+		host.dispose();
+	});
+
+	test('the next query sees a change to info/exclude and a file added with git add -f', async () => {
+		const repo = createRepo('excluded');
+		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const EXCLUDE_NEEDLE = 1;\n');
+		writeFileSync(join(repo, 'src', 'keep.ts'), 'export const EXCLUDE_NEEDLE = 2;\n');
+		writeFileSync(join(repo, '.gitignore'), 'forced.ts\n');
+		commit(repo, 'excluded');
+		const host = new InstantGrepHost();
+		await host.open(repo);
+		const answers = async () => {
+			const index = await host.search(request(repo, 'grep', 'EXCLUDE_NEEDLE'));
+			const scan = await host.search(request(repo, 'grep', 'EXCLUDE_NEEDLE', { enabled: false }));
+			return { index: index.text, scan: scan.text, source: index.source };
+		};
+		const before = await answers();
+		writeFileSync(join(repo, '.git', 'info', 'exclude'), 'src/pay.ts\n');
+		const excluded = await answers();
+		writeFileSync(join(repo, 'src', 'forced.ts'), 'export const EXCLUDE_NEEDLE = 3;\n');
+		git(repo, ['add', '-f', 'src/forced.ts']);
+		const forced = await answers();
+		const both = 'src/keep.ts:1:export const EXCLUDE_NEEDLE = 2;\nsrc/pay.ts:1:export const EXCLUDE_NEEDLE = 1;';
+		const keep = 'src/keep.ts:1:export const EXCLUDE_NEEDLE = 2;';
+		assert.deepStrictEqual({ before, excluded, forced }, {
+			before: { index: both, scan: both, source: 'index' },
+			excluded: { index: keep, scan: keep, source: 'index' },
+			forced: { index: keep, scan: keep, source: 'index' },
 		});
 		host.dispose();
 	});

@@ -8,9 +8,9 @@ import { endianness } from 'os';
 import { join } from '../../../../base/common/path.js';
 
 /** Nexus postings format. A different version is rebuilt, never read. */
-export const INSTANT_GREP_VERSION = 5;
+export const INSTANT_GREP_VERSION = 6;
 
-/** The document is larger than the gram limit, so every grep reads it. */
+/** The document is larger than the gram limit, or UTF-16 text that ripgrep decodes, so every grep reads it. */
 export const DOCUMENT_MUST_SCAN = 1;
 /** The document holds a NUL byte. Glob lists it; grep skips it like ripgrep does. */
 export const DOCUMENT_BINARY = 2;
