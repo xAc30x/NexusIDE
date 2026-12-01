@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { promises as fs } from 'fs';
-import { isEqualOrParent } from '../../../../base/common/extpath.js';
+import { isEqual, isEqualOrParent } from '../../../../base/common/extpath.js';
 import { parse } from '../../../../base/common/glob.js';
 import { dirname, isAbsolute, join, relative, sep } from '../../../../base/common/path.js';
 import { isLinux } from '../../../../base/common/platform.js';
@@ -67,7 +67,7 @@ export class SearchScope {
 	 */
 	rulesLeftAfter(base: string): ((path: string) => boolean) | undefined {
 		const inner = this._innerIgnore;
-		const topOwn = base === this.top ? undefined : this._topOwnIgnore;
+		const topOwn = isEqual(base, this.top, !isLinux) ? undefined : this._topOwnIgnore;
 		if (!inner && !topOwn) {
 			return undefined;
 		}
@@ -99,7 +99,7 @@ export class SearchScope {
 	 * path of an index stays cheap.
 	 */
 	fromBase(base: string): (path: string) => string | undefined {
-		if (base === this.workingDirectory) {
+		if (isEqual(base, this.workingDirectory, !isLinux)) {
 			return path => path;
 		}
 		if (isEqualOrParent(base, this.workingDirectory, !isLinux)) {
@@ -152,12 +152,19 @@ export async function hasOwnIgnoreFiles(folder: string): Promise<boolean> {
 }
 
 /**
- * The regular files among the absolute `paths`. Ripgrep skips symbolic links while it walks a folder but follows one it
- * is given by name, which could read outside the working directory, so only regular files are named to it.
+ * The regular files among the absolute `paths`, built from real paths, that no symbolic link leads to. Ripgrep skips
+ * symbolic links while it walks a folder but follows one it is given by name, which could read outside the working
+ * directory. A link to a folder anywhere on the path does that too, so the real path must be the path itself.
  */
 export async function regularFiles(paths: readonly string[]): Promise<string[]> {
-	const kinds = await Promise.all(paths.map(path => fs.lstat(path).then(stat => stat.isFile(), () => false)));
-	return paths.filter((_, index) => kinds[index]);
+	const kept = await Promise.all(paths.map(async path => {
+		try {
+			return (await fs.lstat(path)).isFile() && isEqual(await fs.realpath(path), path, !isLinux);
+		} catch {
+			return false;
+		}
+	}));
+	return paths.filter((_, index) => kept[index]);
 }
 
 /**

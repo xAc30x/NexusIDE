@@ -9,7 +9,7 @@ import { tmpdir } from 'os';
 import { Worker } from 'worker_threads';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { FileAccess } from '../../../../base/common/network.js';
-import { isEqualOrParent } from '../../../../base/common/extpath.js';
+import { isEqual, isEqualOrParent } from '../../../../base/common/extpath.js';
 import { isAbsolute, join, resolve } from '../../../../base/common/path.js';
 import { isLinux } from '../../../../base/common/platform.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
@@ -262,7 +262,8 @@ export class InstantGrepHost extends Disposable {
 
 	/** The index of the checkout at `gitRoot` answers for the files under `path`, matched through `scope`. */
 	private async _searchRepo(request: IInstantGrepRequest, scope: SearchScope, gitRoot: string, path: string): Promise<IScopeResult> {
-		if (gitRoot !== scope.top && await hasOwnIgnoreFiles(gitRoot)) {
+		// Git and the file system can spell the same folder in another case on Windows and macOS.
+		if (!isEqual(gitRoot, scope.top, !isLinux) && await hasOwnIgnoreFiles(gitRoot)) {
 			// A submodule's own ignore files do not count from the parent, but its index was built under them.
 			return this._scan(request, scope, path);
 		}

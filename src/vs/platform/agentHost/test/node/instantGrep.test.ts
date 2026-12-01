@@ -76,8 +76,11 @@ suite('Instant Grep', function () {
 	test('the index, the direct scan and Restricted Mode give the same answer', async () => {
 		const child = createRepo('table-child');
 		writeFileSync(join(child, 'src', 'mod.ts'), 'export const SUB_NEEDLE = 1;\n');
+		writeFileSync(join(child, 'src', 'secret.ts'), 'export const SUB_NEEDLE = 2;\n');
 		commit(child, 'child');
 		const repo = createRepo('table');
+		// The parent's rules reach into a submodule that has no ignore files of its own.
+		writeFileSync(join(repo, '.nexusignore'), 'libs/mod/src/secret.ts\n');
 		REGEX_LINES.forEach((line, index) => writeFileSync(join(repo, 'src', `file${index}.ts`), `${line}\n`));
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const PAY_NEEDLE = 1;\n');
 		writeFileSync(join(repo, 'README.md'), 'PAY_NEEDLE at the root\n');
@@ -105,7 +108,12 @@ suite('Instant Grep', function () {
 		const levels = createRepo('table-levels');
 		mkdirSync(join(levels, 'sub'));
 		writeFileSync(join(levels, '.gitignore'), 'secret.txt\nnode_modules/\nbuild/\ngen.ts\n');
-		writeFileSync(join(levels, '.nexusignore'), '/sub/private.ts\n!secret.txt\n!sub/secret.txt\n');
+		writeFileSync(join(levels, '.nexusignore'), '/sub/private.ts\n/plain/hidden.ts\n!secret.txt\n!sub/secret.txt\n!linkdir/target.ts\n');
+		mkdirSync(join(levels, 'plain'));
+		writeFileSync(join(levels, 'plain', 'x.ts'), 'LEVEL_NEEDLE plain\n');
+		writeFileSync(join(levels, 'plain', 'hidden.ts'), 'LEVEL_NEEDLE plain hidden\n');
+		mkdirSync(join(levels, 'tracked-dir'));
+		writeFileSync(join(levels, 'tracked-dir', 'file.ts'), 'LEVEL_NEEDLE tracked folder\n');
 		writeFileSync(join(levels, '.ignore'), 'top.ts\n');
 		writeFileSync(join(levels, 'src', 'top.ts'), 'LEVEL_NEEDLE top\n');
 		writeFileSync(join(levels, 'src', 'nul.dat'), 'LEVEL_NEEDLE before a NUL\n\0after\n');
@@ -129,6 +137,10 @@ suite('Instant Grep', function () {
 		symlinkSync(join(outside, 'target.ts'), join(levels, 'sub', 'link.ts'));
 		rmSync(join(levels, 'src', 'turned.ts'));
 		symlinkSync(join(outside, 'target.ts'), join(levels, 'src', 'turned.ts'));
+		// Folders that are symbolic links: an untracked one named by a `!` rule, and a tracked one turned into a link.
+		symlinkSync(outside, join(levels, 'linkdir'));
+		rmSync(join(levels, 'tracked-dir'), { recursive: true });
+		symlinkSync(outside, join(levels, 'tracked-dir'));
 		const levelsSub = join(levels, 'sub');
 
 		// A submodule with ignore files of its own.
@@ -180,7 +192,7 @@ suite('Instant Grep', function () {
 			{ name: 'grep with an excluding glob', kind: 'grep', pattern: 'PAY_NEEDLE', glob: '!*.md', expected: ['src/pay.ts:1:export const PAY_NEEDLE = 1;'] },
 			{ name: 'glob without a slash', kind: 'glob', pattern: '*.md', expected: ['README.md', 'docs/guide.md'] },
 			{ name: 'glob with a slash', kind: 'glob', pattern: 'docs/*.md', expected: ['docs/guide.md'] },
-			{ name: 'excluding glob', kind: 'glob', pattern: '!*.ts', expected: ['.gitmodules', 'README.md', 'docs/guide.md'] },
+			{ name: 'excluding glob', kind: 'glob', pattern: '!*.ts', expected: ['.gitmodules', '.nexusignore', 'README.md', 'docs/guide.md'] },
 			{ name: 'a submodule from the parent', kind: 'grep', pattern: 'SUB_NEEDLE', expected: ['libs/mod/src/mod.ts:1:export const SUB_NEEDLE = 1;'] },
 			{ name: 'a path into a submodule', kind: 'grep', pattern: 'SUB_NEEDLE', paths: ['libs/mod'], expected: ['libs/mod/src/mod.ts:1:export const SUB_NEEDLE = 1;'] },
 			{ name: 'a glob through a path into a submodule', kind: 'glob', pattern: '*.ts', paths: ['libs/mod'], expected: ['libs/mod/src/mod.ts'] },
@@ -193,10 +205,11 @@ suite('Instant Grep', function () {
 			{ name: 'a path into a left-out folder', kind: 'grep', pattern: 'DEP_NEEDLE', paths: ['vendor/dep'], expected: ['No matches found.'], source: 'scan' },
 			{
 				name: 'the checkout root level, its ! files, and no .ignore or symbolic links', kind: 'grep', pattern: 'LEVEL_NEEDLE', roots: [levels], expected: [
-					'secret.txt:1:LEVEL_NEEDLE root secret', 'src/top.ts:1:LEVEL_NEEDLE top', 'sub/a.ts:1:LEVEL_NEEDLE a', 'sub/local.ts:1:LEVEL_NEEDLE local', 'sub/secret.txt:1:LEVEL_NEEDLE sub secret',
+					'plain/x.ts:1:LEVEL_NEEDLE plain', 'secret.txt:1:LEVEL_NEEDLE root secret', 'src/top.ts:1:LEVEL_NEEDLE top', 'sub/a.ts:1:LEVEL_NEEDLE a', 'sub/local.ts:1:LEVEL_NEEDLE local', 'sub/secret.txt:1:LEVEL_NEEDLE sub secret',
 				],
 			},
-			{ name: 'a glob at the checkout root skips symbolic links', kind: 'glob', pattern: '*.ts', roots: [levels], expected: ['src/top.ts', 'sub/a.ts', 'sub/local.ts'] },
+			{ name: 'a glob at the checkout root skips symbolic links', kind: 'glob', pattern: '*.ts', roots: [levels], expected: ['plain/x.ts', 'src/top.ts', 'sub/a.ts', 'sub/local.ts'] },
+			{ name: 'a working directory below the checkout root without ignore files of its own', kind: 'grep', pattern: 'LEVEL_NEEDLE', roots: [join(levels, 'plain')], expected: ['x.ts:1:LEVEL_NEEDLE plain'] },
 			{ name: 'both levels from a working directory below the checkout root', kind: 'grep', pattern: 'LEVEL_NEEDLE', roots: [levelsSub], expected: ['a.ts:1:LEVEL_NEEDLE a', 'secret.txt:1:LEVEL_NEEDLE sub secret'] },
 			{ name: 'a glob from a working directory below the checkout root', kind: 'glob', pattern: '*.ts', roots: [levelsSub], expected: ['a.ts'] },
 			{ name: 'a path to a file the working directory level leaves out', kind: 'grep', pattern: 'LEVEL_NEEDLE', roots: [levelsSub], paths: ['local.ts'], expected: ['No matches found.'], source: 'scan' },
