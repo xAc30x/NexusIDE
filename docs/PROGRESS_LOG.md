@@ -224,3 +224,34 @@ Branch `Claude/agent-window-architecture-0ab3d9`, on `3f8a5570`. Stage 2 of the 
 - Hide the leftover Copilot prompts with a NexusIDE condition on each gate. The permission picker's "Copilot asks before running tools" text belongs to Stage 4 branding.
 - In a packaged build, check that the Claude SDK is stamped (`agentSdks`); without it Claude is not registered and the windows fall back to Copilot.
 - The `ChatViewSessionsGate` test expects a local chat where NexusIDE defaults to Claude; update it for the Claude default.
+
+## 2026-12-02 06:34 ET — Pull request checks on Linux and Windows
+
+Merged in https://github.com/xAc30x/NexusIDE/pull/29. Pass 0: the test gate now runs on every pull request to `main` and every push to `main`.
+
+### Accomplishments
+
+- `.github/workflows/nexus-check.yml` runs `pnpm run check` on `ubuntu-24.04` and `windows-latest`. The checks report as "NexusIDE check / Linux" and "NexusIDE check / Windows". There is no paths filter, so both always report.
+- The setup reuses upstream's composite actions in `.github/actions`: pnpm, the Linux packages, the pnpm store cache and Electron. Linux allows Chromium's sandbox and starts an X server on `:10`, as upstream's `pr-linux-test.yml` does. Windows runs `pnpm run preinstall` before installing, as `pr-win32-test.yml` does.
+- Pushes to `main` save the pnpm store and Electron caches, and pull requests read them. With the caches, the Linux job took about 10 minutes instead of 19, and the Windows job about 17.
+- First full run on Windows. Both type checks, the layers check, the compile, 33,688 Node unit tests and the NexusIDE Electron tests pass there.
+
+### Architectural decisions
+
+- The gate runs the build tests on Linux only, as upstream's Compile & Hygiene job does; 14 of them assume POSIX paths and file modes. A step now carries the platforms it does not run on and why, the gate prints the reason, and a test keeps the build tests the only such step.
+- Absolute Instant Grep results use the platform's separators. On Windows the index wrote `C:/...` and the Direct scan `C:\...`; the Direct scan is the reference (ADR 0002), so `reportPath` normalizes.
+
+### Fixes
+
+- The Instant Grep table test wrote `src/nul.dat`, a name Windows reserves; it is `zero-byte.dat` now.
+- The Instant Grep worktree test compared the temp folder's 8.3 short name with the long path git reports; the test root is the long path now.
+- The codebase index test deleted its temp folder while the store was still closing its database; the teardown retries until the close completes.
+
+### Blockers
+
+- None. One `cloudSandbox` build test failed once locally while Corepack downloaded pnpm and passed alone; it passed on GitHub.
+
+### Next steps
+
+- Make both checks required for merging to `main` (a repository setting).
+- Stage 3 of the Agents window rework: delete the custom Agents window and its chat stack.
