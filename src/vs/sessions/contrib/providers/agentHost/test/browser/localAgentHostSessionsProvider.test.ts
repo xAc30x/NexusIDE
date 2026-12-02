@@ -1902,8 +1902,9 @@ suite('LocalAgentHostSessionsProvider', () => {
 		assert.deepStrictEqual(
 			provider.sessionTypes.map(t => ({ id: t.id, icon: t.icon.id, supportsWorktreeConfiguration: t.supportsWorktreeConfiguration })),
 			[
-				{ id: 'copilotcli', icon: 'copilot', supportsWorktreeConfiguration: true },
+				// NexusIDE lists Claude first.
 				{ id: 'claude', icon: 'claude', supportsWorktreeConfiguration: true },
+				{ id: 'copilotcli', icon: 'copilot', supportsWorktreeConfiguration: true },
 				{ id: 'openai', icon: 'openai', supportsWorktreeConfiguration: true },
 				{ id: 'unknown-agent', icon: 'vm', supportsWorktreeConfiguration: true },
 			],
@@ -1964,7 +1965,20 @@ suite('LocalAgentHostSessionsProvider', () => {
 		]);
 		const provider = createProvider(disposables, agentHost);
 
-		assert.deepStrictEqual(provider.sessionTypes.map(t => t.id), ['copilotcli', 'claude']);
+		assert.deepStrictEqual(provider.sessionTypes.map(t => t.id), ['claude', 'copilotcli']);
+	});
+
+	test('lists Claude first and keeps the host order of the other agents (NexusIDE)', () => {
+		agentHost.setAgents([
+			{ provider: 'copilotcli', displayName: 'Copilot', description: '', models: [] } as AgentInfo,
+			{ provider: 'codex', displayName: 'Codex', description: '', models: [] } as AgentInfo,
+			{ provider: 'claude', displayName: 'Claude', description: '', models: [] } as AgentInfo,
+		]);
+		const configService = new TestConfigurationService();
+		configService.setUserConfiguration(AgentHostCodexAgentEnabledSettingId, true);
+		const provider = createProvider(disposables, agentHost, undefined, { configurationService: configService, isSessionsWindow: true });
+
+		assert.deepStrictEqual(provider.sessionTypes.map(t => t.id), ['claude', 'copilotcli', 'codex']);
 	});
 
 	test('gates agent-host Codex in the Agents window on the provider enablement setting', () => {
