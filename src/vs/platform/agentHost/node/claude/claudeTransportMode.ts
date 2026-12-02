@@ -92,6 +92,9 @@ export function isClaudeAccountSetUp(account: AccountInfo | undefined): boolean 
 	}
 	// `tokenSource` spells "no credential" as `'none'` rather than absence;
 	// `apiKeySource` has only ever been observed absent in that case.
+	// A claude.ai subscription login read from `~/.claude/.credentials.json`
+	// reports neither field, only the subscription, so it is counted on its own.
 	return (account.tokenSource !== undefined && account.tokenSource !== 'none')
-		|| account.apiKeySource !== undefined;
+		|| account.apiKeySource !== undefined
+		|| account.subscriptionType !== undefined;
 }
