@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, promises as fsPromises, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -63,8 +63,10 @@ suite('CodebaseIndex', () => {
 		mkdirSync(folder.fsPath);
 	});
 
-	teardown(() => {
-		rmSync(root, { recursive: true, force: true });
+	teardown(async () => {
+		// The store closes its database asynchronously on dispose, and Windows can't delete an open file, so
+		// retry while the close completes
+		await fsPromises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	});
 
 	function createService(options: { databasePath?: string; trusted?: boolean; globalIgnore?: string[]; readFiles?: string[] } = {}) {

@@ -1,0 +1,150 @@
+# The NexusIDE test gate on every pull request to main and every push to main, on Linux and Windows.
+#
+# Each job runs `pnpm run check` (build/nexus/check.ts) as it runs on a developer's machine: every
+# step, with no --skip. The checks report as "NexusIDE check / Linux" and "NexusIDE check / Windows".
+# There is no paths filter, so both always report and can be made required for merging.
+#
+# The setup steps reuse upstream's composite actions in .github/actions, which follow upstream
+# updates. Upstream's own workflows (pr*.yml) run on Microsoft's private runners and are left out of
+# this repository (see UPSTREAM.md); this file is NexusIDE's and `build/upstream.ts` never touches it.
+#
+# Caches: pull requests read the caches that pushes to main save (pnpm store and Electron). The first
+# run after a dependency change downloads everything.
+
+name: NexusIDE check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NPM_ARCH: x64
+  VSCODE_ARCH: x64
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Pinned like upstream's Linux jobs: the AppArmor setting below is for Ubuntu 24.04
+          - name: Linux
+            runner: ubuntu-24.04
+          - name: Windows
+            runner: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+
+      - name: Install system packages
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/install-linux-packages
+
+      # As in upstream's pr-linux-test.yml
+      - name: Setup system services
+        if: runner.os == 'Linux'
+        run: |
+          set -e
+          # Allow unprivileged user namespaces for Chromium's namespace sandbox
+          # Ubuntu 24.04 restricts this by default via AppArmor
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Start the X server on display :10 for the Electron tests
+          sudo cp build/azure-pipelines/linux/xvfb.init /etc/init.d/xvfb
+          sudo chmod +x /etc/init.d/xvfb
+          sudo update-rc.d xvfb defaults
+          sudo service xvfb start
+
+      - name: Restore pnpm store cache
+        id: pnpm-store
+        uses: ./.github/actions/restore-pnpm-store
+        with:
+          key-prefix: nexus-pnpm-store-${{ runner.os }}
+
+      - name: Install dependencies
+        if: runner.os != 'Windows'
+        run: |
+          set -e
+          for i in {1..5}; do # try 5 times
+            pnpm install --frozen-lockfile && break
+            if [ $i -eq 5 ]; then
+              echo "pnpm install failed too many times" >&2
+              exit 1
+            fi
+            echo "pnpm install failed $i, trying again..."
+          done
+        env:
+          npm_config_arch: ${{ env.NPM_ARCH }}
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # As in upstream's pr-win32-test.yml
+      - name: Install dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          . build/azure-pipelines/win32/exec.ps1
+          $ErrorActionPreference = "Stop"
+
+          # Run preinstall script before root dependencies are installed
+          # so that Electron/v8 headers are patched correctly for native modules.
+          exec { pnpm run preinstall }
+
+          for ($i = 1; $i -le 5; $i++) {
+            try {
+              exec { pnpm install --frozen-lockfile }
+              break
+            }
+            catch {
+              if ($i -eq 5) {
+                Write-Error "pnpm install failed after 5 attempts"
+                throw
+              }
+              Write-Host "pnpm install failed attempt $i, retrying..."
+              Start-Sleep -Seconds 2
+            }
+          }
+        env:
+          npm_config_arch: ${{ env.NPM_ARCH }}
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Before the gate, so that a failing gate still saves the store
+      - name: Save pnpm store cache
+        if: github.event_name == 'push' && steps.pnpm-store.outputs.cache-hit != 'true'
+        uses: ./.github/actions/save-pnpm-store
+
+      - name: Setup Electron
+        uses: ./.github/actions/setup-electron
+        with:
+          arch: ${{ env.VSCODE_ARCH }}
+          save-cache: ${{ github.event_name == 'push' }}
+
+      - name: Run the NexusIDE check
+        run: pnpm run check
+        env:
+          DISPLAY: ':10'

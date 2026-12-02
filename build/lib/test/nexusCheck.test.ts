@@ -7,7 +7,7 @@ import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 import { suite, test } from 'node:test';
-import { NOT_APPLICABLE, listBuildTestFiles, readBuildTestGlobs, skipArgs } from '../../nexus/check.ts';
+import { NOT_APPLICABLE, STEPS, listBuildTestFiles, readBuildTestGlobs, skipArgs } from '../../nexus/check.ts';
 
 suite('NexusIDE check', () => {
 
@@ -40,5 +40,10 @@ suite('NexusIDE check', () => {
 		const build = path.join(import.meta.dirname, '..', '..');
 		const globs = readBuildTestGlobs(JSON.parse(fs.readFileSync(path.join(build, 'package.json'), 'utf8')));
 		assert.doesNotThrow(() => listBuildTestFiles(fs.globSync(globs, { cwd: build }), NOT_APPLICABLE, file => fs.readFileSync(path.join(build, file), 'utf8')));
+	});
+
+	test('every step runs on Linux, and only the build tests are left out on Windows, as upstream does', () => {
+		const leftOut = (platform: NodeJS.Platform) => STEPS.filter(step => step.notOn?.platforms.includes(platform)).map(step => step.id);
+		assert.deepStrictEqual({ linux: leftOut('linux'), win32: leftOut('win32') }, { linux: [], win32: ['build-tests'] });
 	});
 });

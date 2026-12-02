@@ -25,7 +25,8 @@ suite('Instant Grep', function () {
 	ensureNoDisposablesAreLeakedInTestSuite();
 	this.timeout(20000);
 
-	const root = mkdtempSync(join(tmpdir(), 'instant-grep-'));
+	// The long path: git reports a linked worktree's common dir as one, not as Windows' 8.3 short name of the temp folder
+	const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'instant-grep-')));
 	suiteTeardown(() => rmSync(root, { recursive: true, force: true }));
 
 	test('exact and regex needles resolve through the one host path', async () => {
@@ -116,7 +117,8 @@ suite('Instant Grep', function () {
 		writeFileSync(join(levels, 'tracked-dir', 'file.ts'), 'LEVEL_NEEDLE tracked folder\n');
 		writeFileSync(join(levels, '.ignore'), 'top.ts\n');
 		writeFileSync(join(levels, 'src', 'top.ts'), 'LEVEL_NEEDLE top\n');
-		writeFileSync(join(levels, 'src', 'nul.dat'), 'LEVEL_NEEDLE before a NUL\n\0after\n');
+		// Not nul.dat: Windows reserves the name NUL with any extension
+		writeFileSync(join(levels, 'src', 'zero-byte.dat'), 'LEVEL_NEEDLE before a NUL\n\0after\n');
 		writeFileSync(join(levels, 'src', 'turned.ts'), 'LEVEL_NEEDLE turned\n');
 		writeFileSync(join(levels, 'sub', 'a.ts'), 'LEVEL_NEEDLE a\n');
 		writeFileSync(join(levels, 'sub', 'local.ts'), 'LEVEL_NEEDLE local\n');
@@ -198,7 +200,7 @@ suite('Instant Grep', function () {
 			{ name: 'a glob through a path into a submodule', kind: 'glob', pattern: '*.ts', paths: ['libs/mod'], expected: ['libs/mod/src/mod.ts'] },
 			{
 				name: 'an extra working directory is reported with absolute paths', kind: 'grep', pattern: 'PAY_NEEDLE', roots: [repo, other], expected: [
-					`${otherReal}/lib/extra.ts:1:export const PAY_NEEDLE = 2;`, 'docs/guide.md:1:PAY_NEEDLE in the docs', 'README.md:1:PAY_NEEDLE at the root', 'src/pay.ts:1:export const PAY_NEEDLE = 1;',
+					`${join(otherReal, 'lib', 'extra.ts')}:1:export const PAY_NEEDLE = 2;`, 'docs/guide.md:1:PAY_NEEDLE in the docs', 'README.md:1:PAY_NEEDLE at the root', 'src/pay.ts:1:export const PAY_NEEDLE = 1;',
 				],
 			},
 			{ name: 'a submodule in a left-out folder from the parent', kind: 'grep', pattern: 'DEP_NEEDLE', expected: ['No matches found.'] },

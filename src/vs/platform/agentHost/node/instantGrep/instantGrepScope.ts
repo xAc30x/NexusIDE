@@ -6,7 +6,7 @@
 import { promises as fs } from 'fs';
 import { isEqual, isEqualOrParent } from '../../../../base/common/extpath.js';
 import { parse } from '../../../../base/common/glob.js';
-import { dirname, isAbsolute, join, relative, sep } from '../../../../base/common/path.js';
+import { dirname, isAbsolute, join, normalize, relative, sep } from '../../../../base/common/path.js';
 import { isLinux } from '../../../../base/common/platform.js';
 import { InstantGrepIgnore, negatedPaths, readIgnoreTexts, readRootIgnoreTexts } from './instantGrepIgnore.js';
 
@@ -169,12 +169,13 @@ export async function regularFiles(paths: readonly string[]): Promise<string[]> 
 
 /**
  * How a result path is written: relative to the main working directory when the file is under it, otherwise absolute,
- * so every path a tool returns can be passed back as `path` and reaches the same file.
+ * so every path a tool returns can be passed back as `path` and reaches the same file. An absolute path uses the
+ * platform's separators, as the Direct scan writes it; ripgrep's output for the index's candidates uses `/`.
  */
 export function reportPath(mainDirectory: string, path: string): string {
 	const relativePath = relativeTo(mainDirectory, path);
 	if (!relativePath || relativePath === '..' || relativePath.startsWith('../') || isAbsolute(relativePath)) {
-		return path;
+		return normalize(path);
 	}
 	return relativePath;
 }

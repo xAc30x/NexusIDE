@@ -116,6 +116,8 @@ export function skipArgs(notApplicable: readonly NotApplicableTests[]): string[]
 interface Step {
 	readonly id: string;
 	readonly title: string;
+	/** Platforms the step does not run on, as upstream does not run it there, with the reason the gate prints. */
+	readonly notOn?: { readonly platforms: readonly NodeJS.Platform[]; readonly reason: string };
 	run(): number;
 }
 
@@ -140,12 +142,14 @@ function pnpm(args: readonly string[], cwd = ROOT): number {
 
 const ELECTRON_TEST_GLOB = 'vs/{workbench/contrib/nexusChat,platform/ai}/test/**/*.test.js';
 
-const STEPS: readonly Step[] = [
+export const STEPS: readonly Step[] = [
 	{ id: 'typecheck-client', title: 'Type check src/', run: () => pnpm(['run', 'typecheck-client']) },
 	{ id: 'typecheck-build', title: 'Type check build/', run: () => pnpm(['run', 'typecheck'], BUILD) },
 	{ id: 'layers', title: 'Layers check', run: () => pnpm(['run', 'valid-layers-check']) },
 	{
-		id: 'build-tests', title: 'Build tests', run: () => {
+		id: 'build-tests', title: 'Build tests',
+		notOn: { platforms: ['win32'], reason: 'upstream runs the build tests on Linux only (its Compile & Hygiene job), and some of them assume POSIX paths and file modes' },
+		run: () => {
 			const globs = readBuildTestGlobs(JSON.parse(fs.readFileSync(path.join(BUILD, 'package.json'), 'utf8')));
 			const files = listBuildTestFiles(fs.globSync(globs, { cwd: BUILD }), NOT_APPLICABLE, file => fs.readFileSync(path.join(BUILD, file), 'utf8'));
 			return run(process.execPath, ['--test', ...skipArgs(NOT_APPLICABLE), ...files], BUILD);
@@ -185,7 +189,7 @@ function main(argv: readonly string[]): number {
 		} else if (argv[i] === '--list') {
 			console.log('Steps:');
 			for (const step of STEPS) {
-				console.log(`  ${step.id.padEnd(18)}${step.title}`);
+				console.log(`  ${step.id.padEnd(18)}${step.title}${step.notOn ? ` (not on ${step.notOn.platforms.join(', ')}: ${step.notOn.reason})` : ''}`);
 			}
 			printNotApplicable();
 			return 0;
@@ -203,10 +207,15 @@ function main(argv: readonly string[]): number {
 	}
 
 	printNotApplicable();
-	const results: { readonly step: Step; readonly result: 'passed' | 'FAILED' | 'skipped by flag'; readonly seconds: number }[] = [];
+	const results: { readonly step: Step; readonly result: 'passed' | 'FAILED' | 'skipped by flag' | 'not on this OS'; readonly seconds: number }[] = [];
 	for (const step of STEPS) {
 		if (skip.has(step.id)) {
 			results.push({ step, result: 'skipped by flag', seconds: 0 });
+			continue;
+		}
+		if (step.notOn?.platforms.includes(process.platform)) {
+			console.log(`\n=== ${step.title} (${step.id}) ===\nNot run on ${process.platform}: ${step.notOn.reason}.`);
+			results.push({ step, result: 'not on this OS', seconds: 0 });
 			continue;
 		}
 		console.log(`\n=== ${step.title} (${step.id}) ===`);

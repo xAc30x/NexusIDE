@@ -28,7 +28,7 @@ in later commits so they can be reviewed separately from the upstream code.
 
 ## Tests that do not apply
 
-19 build tests read Microsoft's CI workflows, which are left out above, so they cannot pass here. `pnpm run check` leaves out exactly those tests, by name, and prints them on every run; the other tests of their files run. The names are kept in `NOT_APPLICABLE` in `build/nexus/check.ts`, and the gate fails if a listed file or test no longer exists. Revisit the list when NexusIDE's own CI lands.
+19 build tests read Microsoft's CI workflows, which are left out above, so they cannot pass here. `pnpm run check` leaves out exactly those tests, by name, and prints them on every run; the other tests of their files run. The names are kept in `NOT_APPLICABLE` in `build/nexus/check.ts`, and the gate fails if a listed file or test no longer exists. NexusIDE's own CI, `.github/workflows/nexus-check.yml`, runs `pnpm run check` on Linux and Windows for every pull request to `main` and every push to `main`; these tests still don't apply, because they test Microsoft's workflows, not that one. The gate runs the build tests on Linux only, as upstream's Compile & Hygiene job does; on Windows it says so and moves on.
 
 | Build test file | Tests left out | They read |
 | --- | --- | --- |
