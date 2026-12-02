@@ -255,3 +255,31 @@ Merged in https://github.com/xAc30x/NexusIDE/pull/29. Pass 0: the test gate now 
 
 - Make both checks required for merging to `main` (a repository setting).
 - Stage 3 of the Agents window rework: delete the custom Agents window and its chat stack.
+
+## 2026-12-02 08:29 ET — Delete the custom Agents window (Agents window rework, Stage 3)
+
+Branch `Claude/bold-proskuriakova-929602`, on `70dff5b3`. Stage 3 of the Agents window rework (ADR 0003): the Agents window and the editor-window chat are upstream's, both on the Agent Host.
+
+### Accomplishments
+
+- Deleted the custom NexusIDE Agents window of #11 and #12 and its chat stack: 20 files, about 5,750 lines. That is the Agents editor and shell, its document and document service, the window coordinator (`BroadcastChannel`), the chat widget, model, code blocks, preview and problems, the account status bar entry, `nexusChat.css`, and their tests. Before deleting, a search of the whole repository confirmed that only these files, `nexusChat.contribution.ts` and `workbench.desktop.main.ts` used them, including their command, context key, editor and status bar IDs.
+- Gone from the app: the "Agent" and "IDE" title bar buttons, the second "Open Agents Window" command (upstream's is the only one now), "Go to IDE Window", the simulated "Sign In" command and the account status bar entry.
+- Kept: the Ctrl+K inline edit, `IAIService`, the NexusIDE setting defaults, and `testAIService.ts`, which the inline edit tests use.
+- A cleanup removes the old window's data (`nexus.agents.document` in application storage) on every start; removing a missing key does nothing. A "NexusIDE Agents" tab left open in a window is dropped when the window restores, because no editor type is registered for it any more.
+- Checked in the running app, in a throwaway copy of the dev profile: no Agent or IDE buttons, the chat panel is on Claude, the command palette has one "Open Agents Window", and it opens upstream's Agents window with Claude preselected.
+- Tests: `pnpm run typecheck-client`, the layers check, the build type check and oxlint on the changed files pass. Outside the sandbox, the build tests (1,853), the Node unit tests (33,671 passing) and the NexusIDE Electron tests (128) pass. Inside the agent's sandbox, 111 tests failed that open sockets, take the pnpm store lock or start Chromium's sandbox; they pass outside it.
+
+### Architectural decisions
+
+- NexusIDE still changes the same upstream files: `workbench.desktop.main.ts` now imports one NexusIDE contribution instead of three. `node build/upstream.ts verify` applies only during an upstream update, so it was not run.
+- The storage cleanup has no "done" marker key, since that would be one more stale key.
+
+### Blockers
+
+- None. The Copilot prompts listed under Stage 2 still show.
+
+### Next steps
+
+- Hide the leftover Copilot prompts with a NexusIDE condition on each gate: the status bar icon, "Set up Copilot", the walkthrough step and the "Sign in to use Agents" dialog.
+- Stage 4: brand the Agents and editor window switch.
+- When Ctrl+K moves onto the Agent Host: `IAIService.respondToPermission` and the types `AIExecutionMode`, `AIPermissionDecision`, `IAIProviderInfo`, `AIStreamChunk`, `IAIStreamDelta` and `IAIStreamReadResult` were used only by the deleted chat; Ctrl+K uses the rest.
