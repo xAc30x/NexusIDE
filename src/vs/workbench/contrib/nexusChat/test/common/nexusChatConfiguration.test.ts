@@ -8,6 +8,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { ChatAIDisabledSettingId } from '../../../../../platform/chat/common/chatSettings.js';
 import { Extensions as ConfigurationExtensions, IConfigurationNode, IConfigurationRegistry } from '../../../../../platform/configuration/common/configurationRegistry.js';
 import { Registry } from '../../../../../platform/registry/common/platform.js';
+import { ChatConfiguration } from '../../../chat/common/constants.js';
 import { NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE } from '../../common/nexusChatConfiguration.js';
 
 suite('NexusChatConfiguration', () => {
@@ -16,27 +17,38 @@ suite('NexusChatConfiguration', () => {
 
 	const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration);
 
-	test('turns on chat.disableAIFeatures by default, credited to NexusIDE', () => {
-		const override = registry.getConfigurationDefaultsOverrides().get(ChatAIDisabledSettingId);
-		assert.deepStrictEqual(
-			{ value: override?.value, source: override?.source },
-			{ value: true, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
-		);
+	test('turns off the GitHub sign-in buttons and onboarding and leaves AI features on, credited to NexusIDE', () => {
+		const overrides = registry.getConfigurationDefaultsOverrides();
+		const describe = (id: string) => {
+			const override = overrides.get(id);
+			return override ? { value: override.value, source: override.source } : undefined;
+		};
+		assert.deepStrictEqual({
+			titleBarSignIn: describe(ChatConfiguration.TitleBarSignInEnabled),
+			welcomePageSignIn: describe(ChatConfiguration.WelcomePageSignInEnabled),
+			onboarding: describe('workbench.welcomePage.experimentalOnboarding'),
+			disableAIFeatures: describe(ChatAIDisabledSettingId),
+		}, {
+			titleBarSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			welcomePageSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			onboarding: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			disableAIFeatures: undefined,
+		});
 	});
 
 	test('the default still applies when the setting is registered after NexusIDE loads', () => {
-		// Upstream registers the setting with default false in chat.shared.contribution.ts,
+		// Upstream registers the setting with default true in chat.shared.contribution.ts,
 		// which can load after the NexusIDE module. Register a stand-in the same way.
 		const node: IConfigurationNode = {
 			id: 'nexusChatConfigurationTest',
-			properties: { [ChatAIDisabledSettingId]: { type: 'boolean', default: false } },
+			properties: { [ChatConfiguration.TitleBarSignInEnabled]: { type: 'boolean', default: true } },
 		};
-		const alreadyRegistered = registry.getConfigurationProperties()[ChatAIDisabledSettingId] !== undefined;
+		const alreadyRegistered = registry.getConfigurationProperties()[ChatConfiguration.TitleBarSignInEnabled] !== undefined;
 		if (!alreadyRegistered) {
 			registry.registerConfiguration(node);
 		}
 		try {
-			assert.strictEqual(registry.getConfigurationProperties()[ChatAIDisabledSettingId].default, true);
+			assert.strictEqual(registry.getConfigurationProperties()[ChatConfiguration.TitleBarSignInEnabled].default, false);
 		} finally {
 			if (!alreadyRegistered) {
 				registry.deregisterConfigurations([node]);

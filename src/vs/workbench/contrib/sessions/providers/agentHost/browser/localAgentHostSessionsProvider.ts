@@ -13,12 +13,13 @@ import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
 import { type AgentHostUriMapper, LOCAL_AGENT_HOST_AUTHORITY, toAgentHostContentUri } from '../../../../../../platform/agentHost/common/agentHostUri.js';
-import { AgentSession, type IAgentSessionMetadata } from '../../../../../../platform/agentHost/common/agent.js';
+import { AgentSession, CLAUDE_AGENT_PROVIDER_ID, type IAgentSessionMetadata } from '../../../../../../platform/agentHost/common/agent.js';
 import { AMBIENT_AGENT_HOST_AUTHORITY, IAgentHostConnectionsService } from '../../../../../../platform/agentHost/common/agentHostConnectionsService.js';
 import { affectsAgentHostProviderPreference, getPolicyUnavailableLocalAgentHostProviders, isLocalAgentHostProviderDisabledByPolicy, IAgentConnection, IAgentHostService, shouldSurfaceLocalAgentHostProvider } from '../../../../../../platform/agentHost/common/agentService.js';
 import { workspacelessScratchDir } from '../../../../../../platform/agentHost/common/workspacelessScratchDir.js';
 import { findDevContainerSample, getDevContainerSampleUrl } from '../../../../../../platform/agentHost/common/devContainerSamples.js';
 import { type ISessionGitState, readSessionEhcliAdoptable } from '../../../../../../platform/agentHost/common/state/sessionState.js';
+import type { RootState } from '../../../../../../platform/agentHost/common/state/protocol/state.js';
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
 import { ILabelService } from '../../../../../../platform/label/common/label.js';
@@ -64,6 +65,26 @@ const LOCAL_AGENT_HOST_CACHED_SESSIONS_STORAGE_KEY = 'localAgentHost.cachedSessi
 // Stable's v4 cache must remain separate because its host advertises the stored legacy addresses.
 // TODO@sandy081 Remove this legacy cache-key cleanup after 2026-10-14.
 const LOCAL_AGENT_HOST_CACHED_SESSIONS_STORAGE_KEYS_LEGACY = ['localAgentHost.cachedSessions.v3', 'localAgentHost.cachedSessions.v2', 'localAgentHost.cachedSessions'];
+
+const claudeFirstAgents = new WeakMap<RootState['agents'], RootState['agents']>();
+
+/**
+ * NexusIDE: the host's agents with Claude moved to the front. The same input list always
+ * gives the same output list, because the base provider skips work when the agents list
+ * it is given is unchanged by reference.
+ */
+function listClaudeFirst(agents: RootState['agents']): RootState['agents'] {
+	const index = agents.findIndex(agent => agent.provider === CLAUDE_AGENT_PROVIDER_ID);
+	if (index <= 0) {
+		return agents;
+	}
+	let reordered = claudeFirstAgents.get(agents);
+	if (!reordered) {
+		reordered = [agents[index], ...agents.slice(0, index), ...agents.slice(index + 1)];
+		claudeFirstAgents.set(agents, reordered);
+	}
+	return reordered;
+}
 
 /**
  * Local-window sessions provider backed by the in-process
@@ -372,6 +393,15 @@ export class LocalAgentHostSessionsProvider extends DevContainerAgentHostSession
 
 	protected override _shouldAdvertiseAgent(provider: string): boolean {
 		return shouldSurfaceLocalAgentHostProvider(provider, this._configurationService, this._surfacesAllAgents.get());
+	}
+
+	/**
+	 * NexusIDE: lists Claude first, so a new session preselects it. The host registers
+	 * Copilot first, and the session type picker defaults to the first type; a type the
+	 * user picked is still remembered. The other agents keep the host's order.
+	 */
+	protected override _syncSessionTypesFromRootState(rootState: RootState): void {
+		super._syncSessionTypesFromRootState({ ...rootState, agents: listClaudeFirst(rootState.agents) });
 	}
 
 	protected override _shouldShowSavedSession(provider: string): boolean {

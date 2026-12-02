@@ -192,3 +192,35 @@ Branch `Claude/app-shipping-strategy-14d85c`, rebased onto `a7f57486` (Code-OSS 
 ### Next steps
 
 - Run `pnpm run check` on every pull request, on Linux and Windows. GitHub's Linux runners need a display (xvfb) and a working Chromium sandbox for the Electron step.
+
+## 2026-12-02 04:11 ET — One engine, upstream windows (Agents window rework, Stage 2)
+
+Branch `Claude/agent-window-architecture-0ab3d9`, on `3f8a5570`. Stage 2 of the Agents window rework; Stage 1 (the spike) passed with #26.
+
+### Accomplishments
+
+- ADR 0003 (`docs/adr/0003-one-engine-upstream-windows.md`) records the four rules every task is checked against: one engine (Agent Host), upstream owns the windows, NexusIDE owns the seams, hide exactly what is meant.
+- `chat.disableAIFeatures` is no longer turned on by default. A new profile now has the Agent Host, the chat and the Agents window. NexusIDE turns off three narrower things instead: the Copilot Sign In button in the title bar (`chat.titleBar.signIn.enabled`), the GitHub sign-in on the Welcome page, which now offers the Agents window (`chat.welcomePage.signIn.enabled`), and the first-run onboarding that opened on a GitHub Copilot sign-in step (`workbench.welcomePage.experimentalOnboarding`).
+- The Agents window preselects Claude for a new session. The local Agent Host provider lists Claude first; the host still registers Copilot first, and a type the user picked is still remembered. The editor-window chat already defaulted to Claude (#13).
+- Checked in the running app with an empty profile and no GitHub sign-in: the chat panel is on Claude, the Welcome page shows "Try out the new Agents window", the Agents window opens with Claude preselected, and Claude answered a prompt there.
+- Tests: the targeted suites pass (`NexusChatConfiguration`, `LocalAgentHostSessionsProvider`, `getComputedDefaultSessionType`, the session type picker), with no failures. Two upstream test expectations in `localAgentHostSessionsProvider.test.ts` changed for the new order only (Claude before Copilot); a new test covers the order with Codex. `pnpm run typecheck-client` and oxlint on the changed files pass. A wider run over the Agent Host and sessions suites had 20 failures; the same suites fail without these changes (timeouts in DOM layout tests, and `ChatViewSessionsGate` expecting a local chat where NexusIDE's Claude default applies), so they were already there.
+
+### Architectural decisions
+
+- The Claude-first order lives in one override in `localAgentHostSessionsProvider.ts`, not in the base provider or the host's registration order, so remote hosts and the host's default provider are unchanged. The reordered list is cached per input list, because the base provider skips work when the agents list is unchanged by reference.
+- `openToWelcomeMainPage` in `product.json` was tried and left out: it also shows a footer saying NexusIDE collects usage data, which it does not.
+
+### Blockers
+
+- None in code. With AI features on, these Copilot prompts show again; none has a switch narrower than `Setup.hidden`, which also turns off the Agents window: the status bar Copilot icon and Sign In, "Set up Copilot" in the chat and the accounts menu, the "Use AI features with Copilot for free" walkthrough step, and the "Sign in to use Agents" dialog the first time the Agents window opens (it has "Continue Without Signing In").
+- Until Stage 3, the old NexusIDE Agents window buttons sit next to upstream's.
+
+- Ctrl+K in the editor still opens the NexusIDE inline edit prompt with AI features on.
+
+### Next steps
+
+- Pass 0: run `pnpm run check` on every pull request, on Linux and Windows, before Stage 3's large deletion.
+- Stage 3: delete the custom Agents window and its chat stack.
+- Hide the leftover Copilot prompts with a NexusIDE condition on each gate. The permission picker's "Copilot asks before running tools" text belongs to Stage 4 branding.
+- In a packaged build, check that the Claude SDK is stamped (`agentSdks`); without it Claude is not registered and the windows fall back to Copilot.
+- The `ChatViewSessionsGate` test expects a local chat where NexusIDE defaults to Claude; update it for the Claude default.
