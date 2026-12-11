@@ -774,6 +774,23 @@ export function isBuiltinChatMode(mode: IChatMode): boolean {
 }
 
 /**
+ * Next mode for Shift+Tab / "Switch to Next Agent": walks builtin modes (Agent → Plan →
+ * Debug → Ask → Edit when the session is empty) then custom agents. Edit is skipped once
+ * the chat already has requests, matching {@link ToggleChatModeAction}.
+ */
+export function getNextChatModeInCycle(modes: IChatModes, currentModeId: string, requestCount: number): IChatMode {
+	const flat = [
+		...modes.builtin.filter(mode => mode.kind !== ChatModeKind.Edit || requestCount === 0),
+		...(modes.custom ?? []),
+	];
+	if (flat.length === 0) {
+		return modes.builtin[0] ?? ChatMode.Ask;
+	}
+	const curModeIndex = flat.findIndex(mode => mode.id === currentModeId);
+	return flat[(curModeIndex + 1) % flat.length];
+}
+
+/**
  * Returns a telemetry-safe mode name. User/local mode names are hashed
  * to avoid leaking PII; builtin and extension mode names are returned as-is.
  */
