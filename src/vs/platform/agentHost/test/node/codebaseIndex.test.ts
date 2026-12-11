@@ -34,7 +34,7 @@ function inProcessWorker(parser: ICodebaseIndexParser | undefined, readFiles: st
 			return engine.index(folderKey, files, maxFileSize);
 		},
 		remove: async (folderKey, paths) => engine.remove(folderKey, paths),
-		search: async (folderKey, query, limit, pathPrefix) => engine.search(folderKey, query, limit, pathPrefix),
+		search: async (folderKey, query, limit, pathPrefix, queryEmbedding) => engine.search(folderKey, query, limit, pathPrefix, queryEmbedding),
 		drop: async folderKey => engine.drop(folderKey),
 	};
 }
