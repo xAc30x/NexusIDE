@@ -100,6 +100,14 @@ export const instructionAttributes: Record<string, IAttributeDefinition> = {
 			'\'**/*.py\''
 		],
 	},
+	[PromptHeaderAttributes.globs]: {
+		type: ['scalar', 'sequence'],
+		description: localize('promptHeader.instructions.globs', 'Cursor-style glob list for when this rule applies. Same role as applyTo; preferred for `.cursor/rules` and `.nexuside/rules` files.'),
+	},
+	[PromptHeaderAttributes.alwaysApply]: {
+		type: 'scalar',
+		description: localize('promptHeader.instructions.alwaysApply', 'When true, always attach this rule (Cursor project rules). When omitted and no globs are set, the rule is available on demand instead of auto-attached.'),
+	},
 	[PromptHeaderAttributes.excludeAgent]: {
 		type: ['scalar', 'sequence'],
 		description: localize('promptHeader.instructions.excludeAgent', 'One or more agents to exclude from using this instruction file.'),
