@@ -98,8 +98,9 @@ suite('MCP Discovery - nativeMcpDiscoveryAdapters', () => {
 		}), ['/home/test/.copilot/mcp-config.json']);
 	});
 
-	test('watches only the Copilot user MCP configuration by default and respects explicit values', () => {
+	test('watches Copilot and Cursor MCP configs by default and respects explicit values', () => {
 		const copilot = '/home/test/.copilot/mcp-config.json';
+		const cursor = '/home/test/.cursor/mcp.json';
 		const claude = '/home/test/.config/Claude/claude_desktop_config.json';
 		const userValues: [string, boolean | Partial<Record<ExternalDiscoverySource, boolean>> | undefined][] = [
 			['unset', undefined],
@@ -111,24 +112,25 @@ suite('MCP Discovery - nativeMcpDiscoveryAdapters', () => {
 			['legacy true', true],
 		];
 		assert.deepStrictEqual(userValues.map(([label, value]) => [label, readNativeDiscoveryPaths(value)]), [
-			['unset', [copilot]],
-			['empty object', [copilot]],
-			['other source enabled', [claude, copilot]],
-			['copilot disabled', []],
-			['copilot disabled, other enabled', [claude]],
+			['unset', [copilot, cursor]],
+			['empty object', [copilot, cursor]],
+			['other source enabled', [claude, copilot, cursor]],
+			['copilot disabled', [cursor]],
+			['copilot disabled, other enabled', [claude, cursor]],
 			['legacy false', []],
-			['legacy true', [claude, copilot, '/home/test/.cursor/mcp.json', '/home/test/.codeium/windsurf/mcp_config.json']],
+			['legacy true', [claude, copilot, cursor, '/home/test/.codeium/windsurf/mcp_config.json']],
 		]);
 	});
 
 	test('falls back to source defaults when the setting has no registered default', () => {
 		const values: unknown[] = [undefined, null, {}, { [ExternalDiscoverySource.Copilot]: 'yes' }, { [ExternalDiscoverySource.Copilot]: false }, false, true];
+		const defaultEnabled = [ExternalDiscoverySource.Copilot, ExternalDiscoverySource.CursorGlobal, ExternalDiscoverySource.CursorWorkspace];
 		assert.deepStrictEqual(values.map(value => allDiscoverySources.filter(source => isDiscoverySourceEnabled(value, source))), [
-			[ExternalDiscoverySource.Copilot],
-			[ExternalDiscoverySource.Copilot],
-			[ExternalDiscoverySource.Copilot],
-			[ExternalDiscoverySource.Copilot],
-			[],
+			defaultEnabled,
+			defaultEnabled,
+			defaultEnabled,
+			defaultEnabled,
+			[ExternalDiscoverySource.CursorGlobal, ExternalDiscoverySource.CursorWorkspace],
 			[],
 			allDiscoverySources,
 		]);

@@ -517,6 +517,12 @@ export class ClaudeCustomizationWatcher extends Disposable {
 			addClaudeTriggers(projectClaude);
 			watch(primary, false);
 			triggers.push(URI.joinPath(primary, '.mcp.json'));
+			const projectCursor = URI.joinPath(primary, '.cursor');
+			watch(projectCursor, false);
+			triggers.push(URI.joinPath(projectCursor, 'mcp.json'));
+			const projectNexus = URI.joinPath(primary, '.nexuside');
+			watch(projectNexus, false);
+			triggers.push(URI.joinPath(projectNexus, 'mcp.json'));
 		}
 		for (const additional of roots.slice(1)) {
 			const projectClaude = URI.joinPath(additional, '.claude');
@@ -531,6 +537,9 @@ export class ClaudeCustomizationWatcher extends Disposable {
 		const userClaude = URI.joinPath(userHome, '.claude');
 		watch(userClaude, true);
 		addClaudeTriggers(userClaude);
+		const userCursor = URI.joinPath(userHome, '.cursor');
+		watch(userCursor, false);
+		triggers.push(URI.joinPath(userCursor, 'mcp.json'));
 
 		// Memory files (CLAUDE.md / CLAUDE.local.md) — reuse the scanner's
 		// canonical list so the watcher never drifts from what it actually
