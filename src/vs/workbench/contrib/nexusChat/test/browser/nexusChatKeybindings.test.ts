@@ -14,7 +14,13 @@ import { KeybindingsRegistry, KeybindingWeight } from '../../../../../platform/k
 import { ResolvedKeybindingItem } from '../../../../../platform/keybinding/common/resolvedKeybindingItem.js';
 import { USLayoutResolvedKeybinding } from '../../../../../platform/keybinding/common/usLayoutResolvedKeybinding.js';
 import { ChatContextKeys } from '../../../chat/common/actions/chatContextKeys.js';
-import { NEXUS_OPEN_CHAT_COMMAND_ID, NEXUS_OPEN_CHAT_KEYBINDING, NEXUS_OPEN_CHAT_KEYBINDING_WEIGHT } from '../../browser/nexusChatKeybindings.js';
+import {
+	NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	NEXUS_OPEN_AGENT_COMMAND_ID,
+	NEXUS_OPEN_AGENT_KEYBINDING,
+	NEXUS_OPEN_CHAT_COMMAND_ID,
+	NEXUS_OPEN_CHAT_KEYBINDING,
+} from '../../browser/nexusChatKeybindings.js';
 
 suite('NexusChatKeybindings', () => {
 
@@ -30,14 +36,20 @@ suite('NexusChatKeybindings', () => {
 		return USLayoutResolvedKeybinding.getDispatchStr(decoded.chords[0] as Parameters<typeof USLayoutResolvedKeybinding.getDispatchStr>[0])!;
 	}
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean } = {}): KeybindingResolver {
-		// Importing nexusChatKeybindings registers the Open Chat rule. Re-register under
-		// the same id/weight so the suite stays hermetic if load order differs.
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean } = {}): KeybindingResolver {
+		// Importing nexusChatKeybindings registers the rules. Re-register under the same
+		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
 			id: NEXUS_OPEN_CHAT_COMMAND_ID,
 			primary: NEXUS_OPEN_CHAT_KEYBINDING,
-			weight: NEXUS_OPEN_CHAT_KEYBINDING_WEIGHT,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 			when: ChatContextKeys.enabled,
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_OPEN_AGENT_COMMAND_ID,
+			primary: NEXUS_OPEN_AGENT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatInput.negate()),
 		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -55,7 +67,30 @@ suite('NexusChatKeybindings', () => {
 				when: ContextKeyExpr.has('inChat'),
 			}));
 		}
-		const commands = new Set([NEXUS_OPEN_CHAT_COMMAND_ID, 'expandLineSelection', 'workbench.action.chat.newChat']);
+		if (extra.inlineChat) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'inlineChat.start',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyI,
+				weight: KeybindingWeight.WorkbenchContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
+		if (extra.dictation) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.chat.toggleSpeechToText',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyI,
+				weight: KeybindingWeight.WorkbenchContrib + 1,
+				when: ContextKeyExpr.has('inChatInput'),
+			}));
+		}
+		const commands = new Set([
+			NEXUS_OPEN_CHAT_COMMAND_ID,
+			NEXUS_OPEN_AGENT_COMMAND_ID,
+			'expandLineSelection',
+			'workbench.action.chat.newChat',
+			'inlineChat.start',
+			'workbench.action.chat.toggleSpeechToText',
+		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
 			.map(item => new ResolvedKeybindingItem(
@@ -92,5 +127,32 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_OPEN_CHAT_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+I opens Agent when AI chat is enabled and focus is not in the chat input', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChatInput: false }),
+			[],
+			dispatch(NEXUS_OPEN_AGENT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_AGENT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+I beats Inline Chat while the editor has text focus', () => {
+		const result = resolver({ inlineChat: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChatInput: false, editorTextFocus: true }),
+			[],
+			dispatch(NEXUS_OPEN_AGENT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_AGENT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+I leaves the chat-input chord for dictation', () => {
+		const result = resolver({ dictation: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChatInput: true }),
+			[],
+			dispatch(NEXUS_OPEN_AGENT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.chat.toggleSpeechToText');
 	});
 });

@@ -19,12 +19,14 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Shift+Tab mode cycle | Done | Shift+Tab in chat input cycles Agent → Plan → Debug → Ask |
 | Mode-specific context | Done | Debug keeps its own transcript; Plan shares Agent transcript for Cursor-style handoff |
 | Ctrl/Cmd+L open chat | Done | NexusIDE keybinding; beats Expand Line Selection and in-session New Chat |
+| Ctrl/Cmd+I open Agent | Done | NexusIDE keybinding (Composer); beats Inline Chat; yields chat-input dictation |
 
 ## Inline edit and Composer
 
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Cmd/Ctrl+K inline edit | Partial | Agent Host RPC / host-only on stacked PRs |
+| Composer via Ctrl/Cmd+I | Done | Opens Agent chat; same chord as Cursor Composer |
 | Multi-file Agent edits | Done | Agent Host tools + review |
 | Apply / Accept / Reject diffs | Done | Inline and agent review paths |
 
