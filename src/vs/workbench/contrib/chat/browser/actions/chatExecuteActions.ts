@@ -293,7 +293,7 @@ class ToggleChatModeAction extends Action2 {
 			precondition: ContextKeyExpr.and(
 				ChatContextKeys.enabled,
 				ChatContextKeys.requestInProgress.negate()),
-			// Cursor-shaped Shift+Tab mode cycle while typing in the chat input (Ask → Agent → Plan → Debug).
+			// Cursor-shaped Shift+Tab mode cycle while typing in the chat input (Agent → Plan → Debug → Ask).
 			keybinding: {
 				when: ContextKeyExpr.and(
 					ChatContextKeys.inChatInput,
