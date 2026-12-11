@@ -93,8 +93,11 @@ suite('MCP Discovery - nativeMcpDiscoveryAdapters', () => {
 	});
 
 	test('watches the Copilot user MCP configuration', () => {
+		// Cursor stays default-on; disable it here so this case isolates Copilot only.
 		assert.deepStrictEqual(readNativeDiscoveryPaths({
 			[ExternalDiscoverySource.Copilot]: true,
+			[ExternalDiscoverySource.CursorGlobal]: false,
+			[ExternalDiscoverySource.CursorWorkspace]: false,
 		}), ['/home/test/.copilot/mcp-config.json']);
 	});
 
@@ -139,6 +142,8 @@ suite('MCP Discovery - nativeMcpDiscoveryAdapters', () => {
 	test('watches the configured Copilot home instead of the default', () => {
 		assert.deepStrictEqual(readNativeDiscoveryPaths({
 			[ExternalDiscoverySource.Copilot]: true,
+			[ExternalDiscoverySource.CursorGlobal]: false,
+			[ExternalDiscoverySource.CursorWorkspace]: false,
 		}, {
 			copilotHome: URI.file('/custom/copilot'),
 		}), ['/custom/copilot/mcp-config.json']);
