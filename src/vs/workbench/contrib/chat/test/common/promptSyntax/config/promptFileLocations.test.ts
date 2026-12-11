@@ -6,11 +6,17 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { getPromptFileType, getCleanPromptName, isPromptOrInstructionsFile, isSkillFilename } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { CURSOR_USER_RULES_SOURCE_FOLDER, DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS, getPromptFileType, getCleanPromptName, isPromptOrInstructionsFile, isSkillFilename, NEXUS_USER_RULES_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('default instruction folders include Cursor and NexusIDE user rules', () => {
+		const paths = DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS.map(folder => folder.path);
+		assert.ok(paths.includes(CURSOR_USER_RULES_SOURCE_FOLDER));
+		assert.ok(paths.includes(NEXUS_USER_RULES_SOURCE_FOLDER));
+	});
 
 	suite('getPromptFileType', () => {
 		test('.prompt.md files', () => {
@@ -98,8 +104,17 @@ suite('promptFileLocations', function () {
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/rules/nested/api.mdc')), PromptsType.instructions);
 		});
 
+		test('.mdc files in ~/.cursor/rules should be recognized as user instructions', () => {
+			assert.strictEqual(getPromptFileType(URI.file('/home/user/.cursor/rules/house-style.mdc')), PromptsType.instructions);
+			assert.strictEqual(getPromptFileType(URI.file('/home/user/.cursor/rules/nested/api.mdc')), PromptsType.instructions);
+		});
+
 		test('.md files in .nexuside/rules should be recognized as instructions', () => {
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.nexuside/rules/policy.md')), PromptsType.instructions);
+		});
+
+		test('.md files in ~/.nexuside/rules should be recognized as user instructions', () => {
+			assert.strictEqual(getPromptFileType(URI.file('/home/user/.nexuside/rules/policy.md')), PromptsType.instructions);
 		});
 
 		test('.mdc outside Cursor/Nexus rules folders should return undefined', () => {

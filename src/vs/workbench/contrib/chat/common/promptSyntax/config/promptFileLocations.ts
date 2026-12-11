@@ -132,9 +132,19 @@ export const CLAUDE_RULES_SOURCE_FOLDER = '.claude/rules';
 export const CURSOR_RULES_SOURCE_FOLDER = '.cursor/rules';
 
 /**
+ * Cursor user rules folder under the home directory.
+ */
+export const CURSOR_USER_RULES_SOURCE_FOLDER = '~/.cursor/rules';
+
+/**
  * NexusIDE project rules folder (Cursor-compatible `.mdc` / `.md` layout).
  */
 export const NEXUS_RULES_SOURCE_FOLDER = '.nexuside/rules';
+
+/**
+ * NexusIDE user rules folder under the home directory.
+ */
+export const NEXUS_USER_RULES_SOURCE_FOLDER = '~/.nexuside/rules';
 
 /**
  * Legacy single-file Cursor rules at the workspace root.
@@ -208,6 +218,8 @@ export const DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS: readonly IPromptSourceFolder[]
 	{ path: NEXUS_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: '~/.copilot/instructions', source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
 	{ path: '~/' + CLAUDE_RULES_SOURCE_FOLDER, source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
+	{ path: CURSOR_USER_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
+	{ path: NEXUS_USER_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 ];
 
 /**
