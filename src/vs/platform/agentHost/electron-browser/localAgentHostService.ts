@@ -551,6 +551,10 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		return this._requireClient().removeSessionArtifact(session, artifactId);
 	}
 
+	requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }> {
+		return this._requireClient().requestTabCompletion?.(request, token) ?? Promise.resolve({});
+	}
+
 	stopBackgroundWork(chat: URI, id: string): Promise<boolean> {
 		return this._requireClient().stopBackgroundWork(chat, id);
 	}

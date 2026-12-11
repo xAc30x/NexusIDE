@@ -14,6 +14,7 @@ import type { McpServerAuthenticateTarget } from './state/sessionProtocol.js';
 import type { InitializeResult } from './state/protocol/common/commands.js';
 import type { McpAuthRequirement } from './state/protocol/channels-session/state.js';
 import { AgentHostArtifactRemovalCapabilityMetaKey } from './meta/agentHostArtifactRemovalMeta.js';
+import { AgentHostTabCompletionCapabilityMetaKey } from './meta/agentHostTabCompletionMeta.js';
 import { AgentHostSessionImportCapabilityMetaKey } from './meta/agentHostSessionImportMeta.js';
 import { AgentHostSessionMoveCapabilityMetaKey } from './meta/agentHostSessionMoveMeta.js';
 import { AgentHostSavedChatCapabilityMetaKey, AgentHostSavedChatContinuationCapabilityMetaKey } from './meta/agentHostSavedChatMeta.js';
@@ -41,6 +42,7 @@ import { AgentHostGitHubEnvironmentCapabilityMetaKey, type IAgentHostGitHubEnvir
 import { AgentHostBuildMetaKey, AgentHostUpgradeMethodCapabilityMetaKey, type IAgentHostBuild } from './meta/agentHostUpgradeMeta.js';
 
 export { supportsAgentHostArtifactRemoval } from './meta/agentHostArtifactRemovalMeta.js';
+export { supportsAgentHostTabCompletion } from './meta/agentHostTabCompletionMeta.js';
 export { StageCreateSessionImportChunkExtensionMethod, stageCreateSessionImportChunkParamsValidator, supportsAgentHostCreateSessionImport };
 export { supportsAgentHostDevContainerEnvironments, supportsAgentHostDevContainers } from './meta/agentHostDevContainersMeta.js';
 export { supportsAgentHostSessionMove } from './meta/agentHostSessionMoveMeta.js';
@@ -104,6 +106,8 @@ export const SetAgentHostDetachedWorktreeArchivedExtensionMethod = 'vscode/setAg
 export const RequestAgentHostWorkspaceTrustExtensionMethod = 'vscode/requestWorkspaceTrust';
 export const RequestAgentHostMcpAuthenticationExtensionMethod = 'vscode/requestMcpAuthentication';
 export const RemoveSessionArtifactExtensionMethod = 'vscode/removeSessionArtifact';
+/** One-shot Tab ghost-text completion (prefix/suffix → insertText). */
+export const RequestTabCompletionExtensionMethod = 'vscode/requestTabCompletion';
 export const StopBackgroundWorkExtensionMethod = 'vscode/stopBackgroundWork';
 export const AnswerShellAuthenticationExtensionMethod = 'vscode/answerShellAuthentication';
 export const MeasureWorktreeDiskUsageExtensionMethod = 'vscode/measureWorktreeDiskUsage';
@@ -175,6 +179,7 @@ export interface IAgentHostExtensionInitializeResultMeta extends Record<string, 
 	readonly [AgentHostSavedChatCapabilityMetaKey]?: true;
 	readonly [AgentHostSavedChatContinuationCapabilityMetaKey]?: true;
 	readonly [AgentHostArtifactRemovalCapabilityMetaKey]?: true;
+	readonly [AgentHostTabCompletionCapabilityMetaKey]?: true;
 	readonly [AgentHostSessionImportCapabilityMetaKey]?: true;
 	readonly [AgentHostSessionMoveCapabilityMetaKey]?: true;
 	readonly [AgentHostDevContainersCapabilityMetaKey]?: true;
@@ -219,6 +224,7 @@ export function getAgentHostExtensionInitializeResultMeta(artifactRemoval = true
 		[AgentHostCreateSessionImportCapabilityMetaKey]: true,
 		[AgentHostAutonomousAutomationsCapabilityMetaKey]: true,
 		[AgentHostArtifactRemovalCapabilityMetaKey]: artifactRemoval ? true : undefined,
+		[AgentHostTabCompletionCapabilityMetaKey]: true,
 		...(automationHistory ? {
 			[AgentHostAutomationHistoryCapabilityMetaKey]: true as const,
 			[AgentHostAutomationHistoryReceiptsCapabilityMetaKey]: true as const,
@@ -264,6 +270,18 @@ export type CollectAgentHostDebugLogsParams = ValidatorType<typeof collectAgentH
 export const removeSessionArtifactParamsValidator = vObj({
 	session: vString(),
 	artifactId: vString(),
+});
+
+export const requestTabCompletionParamsValidator = vObj({
+	resource: vString(),
+	languageId: vOptionalProp(vString()),
+	prefix: vString(),
+	suffix: vString(),
+	workspaceFolder: vOptionalProp(vString()),
+});
+
+export const requestTabCompletionResultValidator = vObj({
+	insertText: vOptionalProp(vString()),
 });
 
 /** Stops a chat's background work entry that the host marked stoppable in its `_meta`. */
@@ -414,6 +432,10 @@ export interface IAgentHostExtensionCommandMap {
 	[RemoveSessionArtifactExtensionMethod]: {
 		params: ValidatorType<typeof removeSessionArtifactParamsValidator>;
 		result: void;
+	};
+	[RequestTabCompletionExtensionMethod]: {
+		params: ValidatorType<typeof requestTabCompletionParamsValidator>;
+		result: ValidatorType<typeof requestTabCompletionResultValidator>;
 	};
 	[StopBackgroundWorkExtensionMethod]: {
 		params: ValidatorType<typeof stopBackgroundWorkParamsValidator>;
