@@ -23,3 +23,18 @@ export function nexusChatModeForChatModeChange(previousModeId: string | undefine
 	}
 	return undefined;
 }
+
+/**
+ * Cursor isolates Debug Mode context from other modes: the debug-loop system
+ * instructions and `.nexuside/debug-logs/` path must not share a transcript that
+ * already has turns from Agent/Plan/Ask (or the reverse). When the session already
+ * has requests, crossing the Debug boundary should start a new chat.
+ */
+export function needsDebugModeContextIsolation(fromModeId: string, toModeId: string, requestCount: number): boolean {
+	if (requestCount <= 0 || fromModeId === toModeId) {
+		return false;
+	}
+	const fromDebug = fromModeId === ChatMode.Debug.id;
+	const toDebug = toModeId === ChatMode.Debug.id;
+	return fromDebug !== toDebug;
+}

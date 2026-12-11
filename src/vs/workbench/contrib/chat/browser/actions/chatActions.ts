@@ -58,6 +58,7 @@ import { IChatInputNoticeHubService } from '../widget/input/chatInputNoticeHub.j
 import { ModifiedFileEntryState } from '../../common/editing/chatEditingService.js';
 import { IChatModel, IChatResponseModel } from '../../common/model/chatModel.js';
 import { ChatMode, IChatMode } from '../../common/chatModes.js';
+import { needsDebugModeContextIsolation } from '../../common/nexusDebugMode.js';
 import { agentReg } from '../../common/requestParser/chatRequestParser.js';
 import { ElicitationState, IChatService, IChatToolInvocation } from '../../common/chatService/chatService.js';
 import { ISCMHistoryItemChangeRangeVariableEntry, ISCMHistoryItemChangeVariableEntry } from '../../common/attachments/chatVariableEntries.js';
@@ -594,11 +595,11 @@ abstract class OpenChatGlobalAction extends Action2 {
 	}
 
 	private async handleSwitchToMode(switchToMode: IChatMode, chatWidget: IChatWidget, instaService: IInstantiationService, commandService: ICommandService): Promise<void> {
-		const currentMode = chatWidget.input.currentModeKind;
+		const currentMode = chatWidget.input.currentModeObs.get();
 
 		if (switchToMode) {
 			const model = chatWidget.viewModel?.model;
-			const chatModeCheck = model ? await instaService.invokeFunction(handleModeSwitch, currentMode, switchToMode.kind, model.getRequests().length, model) : { needToClearSession: false };
+			const chatModeCheck = model ? await instaService.invokeFunction(handleModeSwitch, currentMode.kind, switchToMode.kind, model.getRequests().length, model, currentMode.id, switchToMode.id) : { needToClearSession: false };
 			if (!chatModeCheck) {
 				return;
 			}
@@ -1896,6 +1897,9 @@ export async function handleCurrentEditingSession(model: IChatModel, phrase: str
 
 /**
  * Returns whether we can switch the agent, based on whether the user had to agree to clear the session, false to cancel.
+ *
+ * Optional `fromModeId` / `toModeId` enable Cursor-shaped Debug context isolation:
+ * Plan/Debug share {@link ChatModeKind.Agent}, so kind alone cannot detect crossing Debug.
  */
 export async function handleModeSwitch(
 	accessor: ServicesAccessor,
@@ -1903,8 +1907,13 @@ export async function handleModeSwitch(
 	toMode: ChatModeKind,
 	requestCount: number,
 	model: IChatModel | undefined,
+	fromModeId?: string,
+	toModeId?: string,
 ): Promise<false | { needToClearSession: boolean }> {
-	if (!model?.editingSession || fromMode === toMode) {
+	if (!model?.editingSession) {
+		return { needToClearSession: false };
+	}
+	if (fromMode === toMode && !(fromModeId && toModeId && fromModeId !== toModeId)) {
 		return { needToClearSession: false };
 	}
 
@@ -1935,6 +1944,19 @@ export async function handleModeSwitch(
 
 			return { needToClearSession: true };
 		}
+	}
+
+	if (fromModeId && toModeId && needsDebugModeContextIsolation(fromModeId, toModeId, requestCount)) {
+		const confirmation = await dialogService.confirm({
+			title: localize('debugMode.newSession', "Start new session?"),
+			message: localize('debugMode.newSessionMessage', "Debug Mode keeps its own context (debug-loop instructions and runtime logs). Switching modes starts a new chat so those do not mix. Continue?"),
+			primaryButton: localize('debugMode.newSession.confirm', "Yes"),
+			type: 'info'
+		});
+		if (!confirmation.confirmed) {
+			return false;
+		}
+		return { needToClearSession: true };
 	}
 
 	return { needToClearSession: false };
