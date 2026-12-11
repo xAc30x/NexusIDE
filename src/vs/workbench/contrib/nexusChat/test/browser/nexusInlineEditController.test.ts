@@ -11,7 +11,6 @@ import { OS } from '../../../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { Selection } from '../../../../../editor/common/core/selection.js';
 import { ITestCodeEditor, withAsyncTestCodeEditor } from '../../../../../editor/test/browser/testCodeEditor.js';
-import { IAIService } from '../../../../../platform/ai/common/ai.js';
 import { IAgentHostService } from '../../../../../platform/agentHost/common/agentService.js';
 import { IContext, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { ServiceCollection } from '../../../../../platform/instantiation/common/serviceCollection.js';
@@ -24,8 +23,6 @@ import { TestNotificationService } from '../../../../../platform/notification/te
 import { IWorkspaceTrustManagementService } from '../../../../../platform/workspace/common/workspaceTrust.js';
 import { TestWorkspaceTrustManagementService } from '../../../../test/common/workbenchTestServices.js';
 import { NEXUS_INLINE_EDIT_KEYBINDING, NEXUS_INLINE_EDIT_START, NexusInlineEditController } from '../../browser/nexusInlineEditController.js';
-import { INLINE_EDIT_PROVIDER_ID } from '../../common/nexusInlineEditRequest.js';
-import { nextStream, TestAIService } from '../common/testAIService.js';
 
 const FILE = ['function total(items) {', '\tlet sum = 0', '\tfor (const i of items) sum += i.price', '\treturn sum', '}'];
 const NEW_LINE = '\treturn items.reduce((sum, i) => sum + i.price, 0);';
@@ -38,6 +35,39 @@ class RecordingNotificationService extends TestNotificationService {
 	}
 }
 
+class TestInlineEditHost {
+	readonly prompts: string[] = [];
+	private resolvePending: ((result: { text?: string; error?: string }) => void) | undefined;
+	private cancelListener: { dispose(): void } | undefined;
+	cancelled = false;
+
+	requestInlineEdit = async (request: { prompt: string }, token: { isCancellationRequested: boolean; onCancellationRequested: (listener: () => void) => { dispose(): void } }) => {
+		this.prompts.push(request.prompt);
+		const result = await new Promise<{ text?: string; error?: string }>(resolve => {
+			this.resolvePending = resolve;
+			this.cancelListener = token.onCancellationRequested(() => {
+				this.cancelled = true;
+				resolve({ error: 'Cancelled.' });
+			});
+		});
+		this.cancelListener?.dispose();
+		this.cancelListener = undefined;
+		this.resolvePending = undefined;
+		if (token.isCancellationRequested) {
+			return { error: 'Cancelled.' };
+		}
+		return result;
+	};
+
+	answer(text: string): void {
+		this.resolvePending?.({ text });
+	}
+
+	fail(error: string): void {
+		this.resolvePending?.({ error });
+	}
+}
+
 suite('NexusInlineEditController', () => {
 
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -45,49 +75,40 @@ suite('NexusInlineEditController', () => {
 	interface IHarness {
 		readonly editor: ITestCodeEditor;
 		readonly controller: NexusInlineEditController;
-		readonly ai: TestAIService;
+		readonly host: TestInlineEditHost;
 		readonly notifications: RecordingNotificationService;
 		contextValue(key: string): unknown;
 	}
 
 	async function withController(trusted: boolean, run: (h: IHarness) => Promise<void>): Promise<void> {
 		const disposables = store.add(new DisposableStore());
-		const ai = disposables.add(new TestAIService());
-		ai.providers = [{ id: INLINE_EDIT_PROVIDER_ID, displayName: 'Claude', kind: 'cli', available: true }];
+		const host = new TestInlineEditHost();
 		const notifications = new RecordingNotificationService();
 		const services = new ServiceCollection(
-			[IAgentHostService, { requestInlineEdit: undefined } as IAgentHostService],
-			[IAIService, ai],
+			[IAgentHostService, host as unknown as IAgentHostService],
 			[INotificationService, notifications],
 			[IWorkspaceTrustManagementService, disposables.add(new TestWorkspaceTrustManagementService(trusted))],
 		);
 		await withAsyncTestCodeEditor(FILE, { serviceCollection: services }, async editor => {
 			const controller = editor.registerAndInstantiateContribution(NexusInlineEditController.ID, NexusInlineEditController);
 			const contextValue = (key: string) => editor.invokeWithinContext(accessor => accessor.get(IContextKeyService).getContextKeyValue(key));
-			await run({ editor, controller, ai, notifications, contextValue });
+			await run({ editor, controller, host, notifications, contextValue });
 		});
 		disposables.dispose();
 	}
 
-	/** Answers the stream with `reply` and ends it. */
-	function answer(ai: TestAIService, streamId: string, reply: string): void {
-		ai.hub.appendText(streamId, reply);
-		ai.hub.end(streamId, 'completed');
-	}
-
-	test('Ctrl+K, a request and Accept rewrite the selected lines as one undo step', () => withController(true, async ({ editor, controller, ai, contextValue }) => {
+	test('Ctrl+K, a request and Accept rewrite the selected lines as one undo step', () => withController(true, async ({ editor, controller, host, contextValue }) => {
 		editor.setSelection(new Selection(2, 3, 4, 5));
 		controller.start();
 		assert.strictEqual(contextValue('nexusInlineEditActive'), true);
 
-		const stream = nextStream(ai);
 		const submitted = controller.submit('  use reduce ');
-		answer(ai, await stream, '```js\n' + NEW_LINE + '\n```');
+		await Promise.resolve();
+		host.answer('```js\n' + NEW_LINE + '\n```');
 		await submitted;
 
-		assert.strictEqual(ai.requests[0].mode, 'edit');
-		assert.ok(ai.requests[0].prompt.includes('<selection>\n' + FILE.slice(1, 4).join('\n') + '\n</selection>'), ai.requests[0].prompt);
-		assert.ok(ai.requests[0].prompt.includes('<instruction>\nuse reduce\n</instruction>'));
+		assert.ok(host.prompts[0].includes('<selection>\n' + FILE.slice(1, 4).join('\n') + '\n</selection>'), host.prompts[0]);
+		assert.ok(host.prompts[0].includes('<instruction>\nuse reduce\n</instruction>'));
 		assert.strictEqual(contextValue('nexusInlineEditDiffVisible'), true);
 		assert.strictEqual(editor.getModel().getValue(), FILE.join('\n'), 'nothing changes before Accept');
 
@@ -99,12 +120,12 @@ suite('NexusInlineEditController', () => {
 		assert.strictEqual(editor.getModel().getValue(), FILE.join('\n'));
 	}));
 
-	test('Escape on the diff rejects it and leaves the file unchanged', () => withController(true, async ({ editor, controller, ai, contextValue }) => {
+	test('Escape on the diff rejects it and leaves the file unchanged', () => withController(true, async ({ editor, controller, host, contextValue }) => {
 		editor.setSelection(new Selection(4, 1, 4, 1));
 		controller.start();
-		const stream = nextStream(ai);
 		const submitted = controller.submit('return early');
-		answer(ai, await stream, '```\n\treturn 0\n```');
+		await Promise.resolve();
+		host.answer('```\n\treturn 0\n```');
 		await submitted;
 		assert.strictEqual(contextValue('nexusInlineEditDiffVisible'), true);
 		controller.close();
@@ -112,55 +133,53 @@ suite('NexusInlineEditController', () => {
 		assert.strictEqual(editor.getModel().getValue(), FILE.join('\n'));
 	}));
 
-	test('Escape while waiting cancels the request', () => withController(true, async ({ controller, ai, contextValue }) => {
+	test('Escape while waiting cancels the request', () => withController(true, async ({ controller, host, contextValue }) => {
 		controller.start();
-		const stream = nextStream(ai);
 		const submitted = controller.submit('anything');
-		await stream;
+		await Promise.resolve();
 		controller.close();
 		await submitted;
-		assert.deepStrictEqual(ai.cancelledThreads, [ai.requests[0].threadId]);
+		assert.strictEqual(host.cancelled, true);
 		assert.strictEqual(contextValue('nexusInlineEditActive'), false);
 	}));
 
-	test('a reply without code or without changes keeps the box open to try again', () => withController(true, async ({ editor, controller, ai, contextValue }) => {
+	test('a reply without code or without changes keeps the box open to try again', () => withController(true, async ({ editor, controller, host, contextValue }) => {
 		editor.setSelection(new Selection(2, 1, 2, 1));
 		controller.start();
-		let stream = nextStream(ai);
 		let submitted = controller.submit('do it');
-		answer(ai, await stream, 'Sorry, I cannot.');
+		await Promise.resolve();
+		host.answer('Sorry, I cannot.');
 		await submitted;
 		assert.strictEqual(contextValue('nexusInlineEditActive'), true);
 		assert.strictEqual(contextValue('nexusInlineEditDiffVisible'), false);
 
-		stream = nextStream(ai);
 		submitted = controller.submit('do it');
-		answer(ai, await stream, '```\n' + FILE[1] + '\n```');
+		await Promise.resolve();
+		host.answer('```\n' + FILE[1] + '\n```');
 		await submitted;
 		assert.strictEqual(contextValue('nexusInlineEditDiffVisible'), false);
-		assert.strictEqual(ai.requests.length, 2);
+		assert.strictEqual(host.prompts.length, 2);
 		controller.close();
 	}));
 
-	test('drops the answer when the selected lines changed while waiting', () => withController(true, async ({ editor, controller, ai, notifications, contextValue }) => {
+	test('drops the answer when the selected lines changed while waiting', () => withController(true, async ({ editor, controller, host, notifications, contextValue }) => {
 		editor.setSelection(new Selection(2, 1, 2, 1));
 		controller.start();
-		const stream = nextStream(ai);
 		const submitted = controller.submit('rename');
-		const streamId = await stream;
+		await Promise.resolve();
 		editor.getModel().applyEdits([{ range: new Selection(2, 2, 2, 2), text: 'x' }]);
-		answer(ai, streamId, '```\n\tlet total = 0\n```');
+		host.answer('```\n\tlet total = 0\n```');
 		await submitted;
 		assert.strictEqual(contextValue('nexusInlineEditActive'), false);
 		assert.strictEqual(editor.getModel().getLineContent(2), '\txlet sum = 0');
 		assert.strictEqual(notifications.messages.length, 1);
 	}));
 
-	test('does nothing in Restricted Mode or a read-only editor', () => withController(false, async ({ editor, controller, ai, notifications, contextValue }) => {
+	test('does nothing in Restricted Mode or a read-only editor', () => withController(false, async ({ editor, controller, host, notifications, contextValue }) => {
 		controller.start();
 		assert.strictEqual(contextValue('nexusInlineEditActive'), false);
 		assert.strictEqual(notifications.messages.length, 1);
-		assert.deepStrictEqual(ai.requests, []);
+		assert.deepStrictEqual(host.prompts, []);
 		assert.ok(editor);
 	}));
 

@@ -23,7 +23,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Cmd/Ctrl+K inline edit | Partial | Agent Host RPC + Anthropic/Copilot; Claude CLI fallback until host always available |
+| Cmd/Ctrl+K inline edit | Done | Agent Host one-shot RPC only (ADR 0003); no Claude CLI / IAIService fallback |
 | Multi-file Agent edits | Done | Agent Host tools + review |
 | Apply / Accept / Reject diffs | Done | Inline and agent review paths |
 
