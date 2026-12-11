@@ -15,6 +15,8 @@ import { ResolvedKeybindingItem } from '../../../../../platform/keybinding/commo
 import { USLayoutResolvedKeybinding } from '../../../../../platform/keybinding/common/usLayoutResolvedKeybinding.js';
 import { ChatContextKeys } from '../../../chat/common/actions/chatContextKeys.js';
 import {
+	NEXUS_ATTACH_SELECTION_COMMAND_ID,
+	NEXUS_ATTACH_SELECTION_KEYBINDING,
 	NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	NEXUS_OPEN_AGENT_COMMAND_ID,
 	NEXUS_OPEN_AGENT_KEYBINDING,
@@ -36,7 +38,7 @@ suite('NexusChatKeybindings', () => {
 		return USLayoutResolvedKeybinding.getDispatchStr(decoded.chords[0] as Parameters<typeof USLayoutResolvedKeybinding.getDispatchStr>[0])!;
 	}
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -50,6 +52,12 @@ suite('NexusChatKeybindings', () => {
 			primary: NEXUS_OPEN_AGENT_KEYBINDING,
 			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatInput.negate()),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_ATTACH_SELECTION_COMMAND_ID,
+			primary: NEXUS_ATTACH_SELECTION_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(ChatContextKeys.enabled, ContextKeyExpr.has('editorTextFocus')),
 		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -83,13 +91,23 @@ suite('NexusChatKeybindings', () => {
 				when: ContextKeyExpr.has('inChatInput'),
 			}));
 		}
+		if (extra.selectHighlights) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'editor.action.selectHighlights',
+				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorFocus'),
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
+			NEXUS_ATTACH_SELECTION_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
 			'workbench.action.chat.toggleSpeechToText',
+			'editor.action.selectHighlights',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -154,5 +172,23 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_OPEN_AGENT_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.chat.toggleSpeechToText');
+	});
+
+	test('Ctrl/Cmd+Shift+L attaches the selection to chat while the editor has text focus', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, editorTextFocus: true }),
+			[],
+			dispatch(NEXUS_ATTACH_SELECTION_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_ATTACH_SELECTION_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+L beats Select All Occurrences while the editor has text focus', () => {
+		const result = resolver({ selectHighlights: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, editorTextFocus: true, editorFocus: true }),
+			[],
+			dispatch(NEXUS_ATTACH_SELECTION_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_ATTACH_SELECTION_COMMAND_ID);
 	});
 });

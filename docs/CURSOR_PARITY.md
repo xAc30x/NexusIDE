@@ -20,6 +20,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Mode-specific context | Done | Debug keeps its own transcript; Plan shares Agent transcript for Cursor-style handoff |
 | Ctrl/Cmd+L open chat | Done | NexusIDE keybinding; beats Expand Line Selection and in-session New Chat |
 | Ctrl/Cmd+I open Agent | Done | NexusIDE keybinding (Composer); beats Inline Chat; yields chat-input dictation |
+| Ctrl/Cmd+Shift+L add selection | Done | NexusIDE keybinding; beats Select All Occurrences while editor text focused |
 
 ## Inline edit and Composer
 

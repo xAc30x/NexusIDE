@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
+import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { ChatContextKeys } from '../../chat/common/actions/chatContextKeys.js';
@@ -16,6 +17,9 @@ export const NEXUS_OPEN_CHAT_COMMAND_ID = 'workbench.action.chat.open';
  * Cursor's Ctrl/Cmd+I opens Composer / Agent; NexusIDE maps it here.
  */
 export const NEXUS_OPEN_AGENT_COMMAND_ID = 'workbench.action.chat.openAgent';
+
+/** Same id as upstream Add Selection to Chat. */
+export const NEXUS_ATTACH_SELECTION_COMMAND_ID = 'workbench.action.chat.attachSelection';
 
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
@@ -34,6 +38,13 @@ export const NEXUS_OPEN_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyL;
  */
 export const NEXUS_OPEN_AGENT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyI;
 
+/**
+ * Cursor uses Ctrl/Cmd+Shift+L to add the editor selection (or current line) to
+ * chat. Upstream binds that chord to Select All Occurrences at EditorContrib
+ * weight; win with a higher weight while the editor has text focus.
+ */
+export const NEXUS_ATTACH_SELECTION_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL;
+
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
 
@@ -51,4 +62,11 @@ KeybindingsRegistry.registerKeybindingRule({
 	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	primary: NEXUS_OPEN_AGENT_KEYBINDING,
 	when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatInput.negate()),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_ATTACH_SELECTION_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_ATTACH_SELECTION_KEYBINDING,
+	when: ContextKeyExpr.and(ChatContextKeys.enabled, EditorContextKeys.editorTextFocus),
 });
