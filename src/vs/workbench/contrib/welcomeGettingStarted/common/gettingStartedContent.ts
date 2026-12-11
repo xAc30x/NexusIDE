@@ -234,7 +234,9 @@ function createCopilotSetupStep(id: string, button: string, when: string, includ
 		id,
 		title: CopilotStepTitle,
 		description,
-		when: `${when} && !chatSetupHidden && !chatSetupDisabledInWorkspace`,
+		// Narrow gate: chat.welcomePage.copilotSetup.enabled (not Setup.hidden), so
+		// NexusIDE can hide this Copilot step without also hiding the Agents window.
+		when: `${when} && !chatSetupHidden && !chatSetupDisabledInWorkspace && config.chat.welcomePage.copilotSetup.enabled`,
 		media: {
 			type: 'svg', altText: 'Copilot multi file edits', path: 'multi-file-edits.svg'
 		},
