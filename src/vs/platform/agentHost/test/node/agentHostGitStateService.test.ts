@@ -914,21 +914,35 @@ suite('AgentHostGitStateService', () => {
 		});
 		const overlapping = addChats('overlapping');
 		const forced = addChats('forced');
-		// Reading Git takes a while, so the chats' refreshes overlap. Each refresh then pauses before it can repeat, so they stay pending until the service is disposed.
+		// Hold each Git probe open so concurrent refreshes coalesce. Do not await the
+		// refresh promises until dispose: each refresh then sleeps five seconds.
 		const realTimeout = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-		const read = new DeferredPromise<ISessionGitState | undefined>();
-		h.setGitResultPromise(read.p);
+		const waitUntil = async (predicate: () => boolean, timeoutMs = 5_000) => {
+			const deadline = Date.now() + timeoutMs;
+			while (!predicate()) {
+				if (Date.now() >= deadline) {
+					throw new Error('Timed out waiting for Git refresh progress');
+				}
+				await realTimeout(10);
+			}
+		};
+		const sharedRead = new DeferredPromise<ISessionGitState | undefined>();
+		h.setGitResultPromise(sharedRead.p);
 
 		const refreshes = overlapping.map(chat => h.service.refreshSessionGitState(chat, undefined));
-		await realTimeout(50);
-		await read.complete({ branchName: 'feature', baseBranchName: 'main' });
-		await realTimeout(50);
+		await waitUntil(() => h.gitCalls.length >= 1);
+		await sharedRead.complete({ branchName: 'feature', baseBranchName: 'main' });
+		await waitUntil(() => h.gitCalls.length >= 1);
 		const sharedReads = h.gitCalls.length;
-		h.setGitResultPromise(undefined);
-		h.setGitResult({ branchName: 'feature', baseBranchName: 'main' });
+
+		// Forced reads only share with other forced probes — keep that probe pending
+		// too. A sync result lets each forced refresh finish before the next starts.
+		const forcedRead = new DeferredPromise<ISessionGitState | undefined>();
+		h.setGitResultPromise(forcedRead.p);
 		refreshes.push(...forced.map(chat => h.service.refreshSessionGitState(chat, undefined, undefined, { force: true })));
-		await realTimeout(50);
+		await waitUntil(() => h.gitCalls.length > sharedReads);
 		const forcedReads = h.gitCalls.length - sharedReads;
+		await forcedRead.complete({ branchName: 'feature', baseBranchName: 'main' });
 
 		h.service.dispose();
 		await Promise.all(refreshes);
