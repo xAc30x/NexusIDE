@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { join } from '../../../base/common/path.js';
+
 /**
  * Cursor-shaped Debug Mode loop instructions injected on each outgoing turn
  * while the session is marked Debug. The log path is absolute so the agent can
@@ -31,7 +33,5 @@ export function createDebugModeHostInstructions(logFilePath: string): string {
  */
 export function debugModeLogFilePath(workingDirectoryFsPath: string, sessionId: string): string {
 	const safeId = sessionId.replace(/[^a-zA-Z0-9._-]+/g, '_');
-	const sep = workingDirectoryFsPath.includes('\\') && !workingDirectoryFsPath.includes('/') ? '\\' : '/';
-	const base = workingDirectoryFsPath.endsWith(sep) ? workingDirectoryFsPath.slice(0, -1) : workingDirectoryFsPath;
-	return `${base}${sep}.nexuside${sep}debug-logs${sep}${safeId}.ndjson`;
+	return join(workingDirectoryFsPath, '.nexuside', 'debug-logs', `${safeId}.ndjson`);
 }
