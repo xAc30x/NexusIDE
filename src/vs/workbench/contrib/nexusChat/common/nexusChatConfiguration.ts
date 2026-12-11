@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { AgentHostShellToolInitScriptEnabledSettingId } from '../../../../platform/agentHost/common/copilotCliConfig.js';
 import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { ChatConfiguration } from '../../chat/common/constants.js';
@@ -17,11 +18,15 @@ import { ChatConfiguration } from '../../chat/common/constants.js';
  * `chat.disableAIFeatures` is left at its upstream default:
  * it also turns off the Agent Host and the Agents window, which NexusIDE runs Claude on
  * (docs/adr/0003-one-engine-upstream-windows.md).
+ *
+ * Shell tool init scripts are on by default so Agent Host shell commands see the same
+ * profile PATH / Python env as the user's terminal (Cursor-shaped terminal tools).
  */
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS: Readonly<Record<string, unknown>> = {
 	[ChatConfiguration.TitleBarSignInEnabled]: false,
 	[ChatConfiguration.WelcomePageSignInEnabled]: false,
 	'workbench.welcomePage.experimentalOnboarding': false,
+	[AgentHostShellToolInitScriptEnabledSettingId]: true,
 };
 
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE = 'NexusIDE';
