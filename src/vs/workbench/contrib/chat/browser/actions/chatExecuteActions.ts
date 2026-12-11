@@ -336,7 +336,7 @@ class ToggleChatModeAction extends Action2 {
 			return;
 		}
 
-		const chatModeCheck = await instaService.invokeFunction(handleModeSwitch, widget.input.currentModeKind, switchToMode.kind, requestCount, widget.viewModel?.model);
+		const chatModeCheck = await instaService.invokeFunction(handleModeSwitch, widget.input.currentModeKind, switchToMode.kind, requestCount, widget.viewModel?.model, currentMode.id, switchToMode.id);
 		if (!chatModeCheck) {
 			return;
 		}
