@@ -139,15 +139,20 @@ suite('ChatModeService', () => {
 	test('should return builtin modes', async () => {
 		const modes = await chatModeService.getLocalModes();
 
-		assert.strictEqual(modes.builtin.length, 4);
+		assert.strictEqual(modes.builtin.length, 5);
 		assert.strictEqual(modes.custom.length, 0);
 
 		const planMode = modes.builtin.find(mode => mode.id === ChatMode.Plan.id);
 		assert.ok(planMode);
 		assert.strictEqual(planMode.kind, ChatModeKind.Agent);
 		assert.strictEqual(planMode.name.get(), 'plan');
+		const debugMode = modes.builtin.find(mode => mode.id === ChatMode.Debug.id);
+		assert.ok(debugMode);
+		assert.strictEqual(debugMode.kind, ChatModeKind.Agent);
+		assert.strictEqual(debugMode.name.get(), 'debug');
 		assert.strictEqual(modes.findModeByName('agent')?.id, ChatMode.Agent.id);
 		assert.strictEqual(modes.findModeByName('plan')?.id, ChatMode.Plan.id);
+		assert.strictEqual(modes.findModeByName('debug')?.id, ChatMode.Debug.id);
 
 		// Check that Ask mode is always present
 		const askMode = modes.builtin.find(mode => mode.id === ChatModeKind.Ask);
@@ -164,12 +169,14 @@ suite('ChatModeService', () => {
 		assert.ok(agents.builtin.find(agent => agent.id === ChatModeKind.Agent));
 
 		assert.ok(agents.builtin.find(agent => agent.id === ChatMode.Plan.id));
+		assert.ok(agents.builtin.find(agent => agent.id === ChatMode.Debug.id));
 
-		// Without tools agent - Agent and Plan should not be present
+		// Without tools agent - Agent, Plan and Debug should not be present
 		chatAgentService.setHasToolsAgent(false);
 		agents = await chatModeService.getLocalModes();
 		assert.strictEqual(agents.builtin.find(agent => agent.id === ChatModeKind.Agent), undefined);
 		assert.strictEqual(agents.builtin.find(agent => agent.id === ChatMode.Plan.id), undefined);
+		assert.strictEqual(agents.builtin.find(agent => agent.id === ChatMode.Debug.id), undefined);
 
 		// Ask and Edit modes should always be present
 		assert.ok(agents.builtin.find(agent => agent.id === ChatModeKind.Ask));
