@@ -38,6 +38,12 @@
         "path": "./themes/dark_modern.json"
       },
       {
+        "id": "Nexus Dark",
+        "label": "%nexusDarkThemeLabel%",
+        "uiTheme": "vs-dark",
+        "path": "./themes/nexus_dark.json"
+      },
+      {
         "id": "Light+",
         "label": "%lightPlusColorThemeLabel%",
         "uiTheme": "vs",
