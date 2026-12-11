@@ -26,11 +26,17 @@ suite('NexusChatConfiguration', () => {
 		assert.deepStrictEqual({
 			titleBarSignIn: describe(ChatConfiguration.TitleBarSignInEnabled),
 			welcomePageSignIn: describe(ChatConfiguration.WelcomePageSignInEnabled),
+			statusBarEntry: describe(ChatConfiguration.StatusBarEntryEnabled),
+			setupFromAccounts: describe(ChatConfiguration.SetupFromAccountsEnabled),
+			welcomePageCopilotSetup: describe(ChatConfiguration.WelcomePageCopilotSetupEnabled),
 			onboarding: describe('workbench.welcomePage.experimentalOnboarding'),
 			disableAIFeatures: describe(ChatAIDisabledSettingId),
 		}, {
 			titleBarSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			welcomePageSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			statusBarEntry: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			setupFromAccounts: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			welcomePageCopilotSetup: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			onboarding: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			disableAIFeatures: undefined,
 		});
