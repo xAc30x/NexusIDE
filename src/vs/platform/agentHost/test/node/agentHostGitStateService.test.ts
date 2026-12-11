@@ -916,18 +916,27 @@ suite('AgentHostGitStateService', () => {
 		const forced = addChats('forced');
 		// Reading Git takes a while, so the chats' refreshes overlap. Each refresh then pauses before it can repeat, so they stay pending until the service is disposed.
 		const realTimeout = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+		const waitUntil = async (predicate: () => boolean, timeoutMs = 5_000) => {
+			const deadline = Date.now() + timeoutMs;
+			while (!predicate()) {
+				if (Date.now() >= deadline) {
+					throw new Error('Timed out waiting for Git refresh progress');
+				}
+				await realTimeout(10);
+			}
+		};
 		const read = new DeferredPromise<ISessionGitState | undefined>();
 		h.setGitResultPromise(read.p);
 
 		const refreshes = overlapping.map(chat => h.service.refreshSessionGitState(chat, undefined));
-		await realTimeout(50);
+		await waitUntil(() => h.gitCalls.length >= 1);
 		await read.complete({ branchName: 'feature', baseBranchName: 'main' });
-		await realTimeout(50);
+		await waitUntil(() => h.gitCalls.length >= 1);
 		const sharedReads = h.gitCalls.length;
 		h.setGitResultPromise(undefined);
 		h.setGitResult({ branchName: 'feature', baseBranchName: 'main' });
 		refreshes.push(...forced.map(chat => h.service.refreshSessionGitState(chat, undefined, undefined, { force: true })));
-		await realTimeout(50);
+		await waitUntil(() => h.gitCalls.length > sharedReads);
 		const forcedReads = h.gitCalls.length - sharedReads;
 
 		h.service.dispose();
