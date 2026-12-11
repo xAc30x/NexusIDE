@@ -2719,6 +2719,10 @@ suite('PromptFilesLocator', () => {
 				[
 					'/Users/legomushroom/repos/vscode/.github/prompts',
 					'/Users/legomushroom/repos/prompts/.github/prompts',
+					'/Users/legomushroom/repos/vscode/.cursor/commands',
+					'/Users/legomushroom/repos/prompts/.cursor/commands',
+					'/Users/legomushroom/repos/vscode/.nexuside/commands',
+					'/Users/legomushroom/repos/prompts/.nexuside/commands',
 					'/Users/legomushroom/repos/vscode/gen/text/nested',
 					'/Users/legomushroom/repos/prompts/gen/text/nested',
 					'/Users/legomushroom/repos/vscode/general',
@@ -2745,6 +2749,8 @@ suite('PromptFilesLocator', () => {
 				await locator.getConfigBasedSourceFolders(PromptsType.prompt),
 				[
 					'/Users/legomushroom/repos/Game [URP] {v2}/.github/prompts',
+					'/Users/legomushroom/repos/Game [URP] {v2}/.cursor/commands',
+					'/Users/legomushroom/repos/Game [URP] {v2}/.nexuside/commands',
 					'/Users/legomushroom/repos/Game [URP] {v2}/general',
 				],
 				'Must find correct prompts.',
