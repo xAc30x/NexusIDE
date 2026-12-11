@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ChatMode } from '../../common/chatModes.js';
 import { nexusChatModeForChatModeChange } from '../../common/nexusDebugMode.js';
@@ -43,7 +44,7 @@ suite('nexusDebugMode', () => {
 
 	test('log path and instructions name the runtime log file', () => {
 		const path = debugModeLogFilePath('/tmp/project', 'ahp-session:/abc');
-		assert.strictEqual(path, '/tmp/project/.nexuside/debug-logs/ahp-session_abc.ndjson');
+		assert.strictEqual(path, join('/tmp/project', '.nexuside', 'debug-logs', 'ahp-session_abc.ndjson'));
 
 		const instructions = createDebugModeHostInstructions(path);
 		assert.ok(instructions.includes('<nexus_debug_mode>'));
