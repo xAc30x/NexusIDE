@@ -1,0 +1,107 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import { join } from '../../../../base/common/path.js';
+import { URI } from '../../../../base/common/uri.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
+import { NullLogService } from '../../../log/common/log.js';
+import { AgentHostCodebaseIndexGlobalIgnoreConfigKey, AgentHostWorkspaceTrustConfigKey } from '../../common/agentHostSchema.js';
+import { AgentHostTabCompletionService } from '../../node/tabCompletion/tabCompletionService.js';
+
+suite('AgentHostTabCompletionService', () => {
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('returns empty when the file is ignored or the folder is untrusted', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-'));
+		await fs.writeFile(join(root, '.nexusignore'), 'secret.ts\n', 'utf8');
+		const file = URI.file(join(root, 'secret.ts'));
+
+		const untrusted = createService({
+			trust: { enabled: true, trustedUris: [] },
+		});
+		const ignored = createService({
+			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
+		});
+
+		assert.deepStrictEqual(await untrusted.complete({
+			resource: file.toString(),
+			prefix: 'const x = ',
+			suffix: '',
+			workspaceFolder: root,
+		}), {});
+
+		assert.deepStrictEqual(await ignored.complete({
+			resource: file.toString(),
+			prefix: 'const x = ',
+			suffix: '',
+			workspaceFolder: root,
+		}), {});
+	});
+
+	test('uses Anthropic when ANTHROPIC_API_KEY is set', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-'));
+		const file = URI.file(join(root, 'main.ts'));
+		await fs.writeFile(file.fsPath, 'const x = ', 'utf8');
+
+		const calls: unknown[] = [];
+		const service = createService({
+			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
+			env: { ANTHROPIC_API_KEY: 'test-key' },
+			fetch: async (input, init) => {
+				calls.push({ url: String(input), body: init?.body });
+				return new Response(JSON.stringify({
+					content: [{ type: 'text', text: '1;' }],
+				}), { status: 200 });
+			},
+		});
+
+		assert.deepStrictEqual(await service.complete({
+			resource: file.toString(),
+			languageId: 'typescript',
+			prefix: 'const x = ',
+			suffix: '',
+			workspaceFolder: root,
+		}), { insertText: '1;' });
+		assert.strictEqual(calls.length, 1);
+	});
+});
+
+function createService(opts: {
+	trust: { enabled: boolean; trustedUris: string[] };
+	env?: NodeJS.ProcessEnv;
+	fetch?: typeof globalThis.fetch;
+}): AgentHostTabCompletionService {
+	const configurationService = {
+		getRootValue(_schema: unknown, key: string) {
+			if (key === AgentHostWorkspaceTrustConfigKey) {
+				return opts.trust;
+			}
+			if (key === AgentHostCodebaseIndexGlobalIgnoreConfigKey) {
+				return [];
+			}
+			return undefined;
+		},
+	};
+	const authenticationService = {
+		getAuthToken: () => undefined,
+	};
+	const copilotApiService = {
+		utilityChatCompletion: async () => {
+			throw new Error('unexpected utility call');
+		},
+	};
+	return new AgentHostTabCompletionService(
+		configurationService as never,
+		authenticationService as never,
+		copilotApiService as never,
+		new NullLogService(),
+		opts.fetch ?? (async () => new Response('{}', { status: 500 })),
+		opts.env ?? {},
+	);
+}
