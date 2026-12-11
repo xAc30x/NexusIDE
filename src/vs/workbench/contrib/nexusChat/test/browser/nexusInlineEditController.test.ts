@@ -12,6 +12,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { Selection } from '../../../../../editor/common/core/selection.js';
 import { ITestCodeEditor, withAsyncTestCodeEditor } from '../../../../../editor/test/browser/testCodeEditor.js';
 import { IAIService } from '../../../../../platform/ai/common/ai.js';
+import { IAgentHostService } from '../../../../../platform/agentHost/common/agentService.js';
 import { IContext, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { ServiceCollection } from '../../../../../platform/instantiation/common/serviceCollection.js';
 import { KeybindingResolver, ResultKind } from '../../../../../platform/keybinding/common/keybindingResolver.js';
@@ -55,6 +56,7 @@ suite('NexusInlineEditController', () => {
 		ai.providers = [{ id: INLINE_EDIT_PROVIDER_ID, displayName: 'Claude', kind: 'cli', available: true }];
 		const notifications = new RecordingNotificationService();
 		const services = new ServiceCollection(
+			[IAgentHostService, { requestInlineEdit: undefined } as IAgentHostService],
 			[IAIService, ai],
 			[INotificationService, notifications],
 			[IWorkspaceTrustManagementService, disposables.add(new TestWorkspaceTrustManagementService(trusted))],
