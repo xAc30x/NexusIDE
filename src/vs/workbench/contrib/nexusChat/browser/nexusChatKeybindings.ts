@@ -1,0 +1,72 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
+import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
+import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
+import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
+import { ChatContextKeys } from '../../chat/common/actions/chatContextKeys.js';
+
+/** Same id as upstream `CHAT_OPEN_ACTION_ID` — keep as a string to avoid pulling chatActions. */
+export const NEXUS_OPEN_CHAT_COMMAND_ID = 'workbench.action.chat.open';
+
+/**
+ * Same id as `getOpenChatActionIdForMode(ChatMode.Agent)` — Open Chat (Agent).
+ * Cursor's Ctrl/Cmd+I opens Composer / Agent; NexusIDE maps it here.
+ */
+export const NEXUS_OPEN_AGENT_COMMAND_ID = 'workbench.action.chat.openAgent';
+
+/** Same id as upstream Add Selection to Chat. */
+export const NEXUS_ATTACH_SELECTION_COMMAND_ID = 'workbench.action.chat.attachSelection';
+
+/**
+ * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
+ * including while an editor has text focus. Upstream Code-OSS binds that chord
+ * to Expand Line Selection (editor) and, inside a chat session, to New Chat.
+ *
+ * Register Open Chat on the same chord at a weight above both so NexusIDE
+ * matches Cursor without rewriting upstream action metadata.
+ */
+export const NEXUS_OPEN_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyL;
+
+/**
+ * Cursor uses Ctrl/Cmd+I for Composer / Agent. Upstream binds that chord to
+ * Inline Chat (editor) and to voice / dictation when focus is already in the
+ * chat input. Leave the chat-input chord alone; elsewhere Open Agent wins.
+ */
+export const NEXUS_OPEN_AGENT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyI;
+
+/**
+ * Cursor uses Ctrl/Cmd+Shift+L to add the editor selection (or current line) to
+ * chat. Upstream binds that chord to Select All Occurrences at EditorContrib
+ * weight; win with a higher weight while the editor has text focus.
+ */
+export const NEXUS_ATTACH_SELECTION_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL;
+
+/** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
+export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
+
+export const NEXUS_OPEN_CHAT_KEYBINDING_WEIGHT = NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT;
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_OPEN_CHAT_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_OPEN_CHAT_KEYBINDING,
+	when: ChatContextKeys.enabled,
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_OPEN_AGENT_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_OPEN_AGENT_KEYBINDING,
+	when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatInput.negate()),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_ATTACH_SELECTION_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_ATTACH_SELECTION_KEYBINDING,
+	when: ContextKeyExpr.and(ChatContextKeys.enabled, EditorContextKeys.editorTextFocus),
+});
