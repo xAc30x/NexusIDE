@@ -33,7 +33,7 @@ import { TestContextService, TestUserDataProfileService, TestWorkspaceTrustManag
 import { ChatRequestVariableSet, isPromptFileVariableEntry, isPromptTextVariableEntry, toFileVariableEntry } from '../../../common/attachments/chatVariableEntries.js';
 import { ComputeAutomaticInstructions, getFilePath, InstructionsCollectionEvent } from '../../../common/promptSyntax/computeAutomaticInstructions.js';
 import { PromptsConfig } from '../../../common/promptSyntax/config/config.js';
-import { AGENTS_SOURCE_FOLDER, CLAUDE_RULES_SOURCE_FOLDER, INSTRUCTION_FILE_EXTENSION, INSTRUCTIONS_DEFAULT_SOURCE_FOLDER, LEGACY_MODE_DEFAULT_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER, PROMPT_FILE_EXTENSION } from '../../../common/promptSyntax/config/promptFileLocations.js';
+import { AGENTS_SOURCE_FOLDER, CLAUDE_RULES_SOURCE_FOLDER, CURSOR_RULES_SOURCE_FOLDER, INSTRUCTION_FILE_EXTENSION, INSTRUCTIONS_DEFAULT_SOURCE_FOLDER, LEGACY_MODE_DEFAULT_SOURCE_FOLDER, NEXUS_RULES_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER, PROMPT_FILE_EXTENSION } from '../../../common/promptSyntax/config/promptFileLocations.js';
 import { INSTRUCTIONS_LANGUAGE_ID, PROMPT_LANGUAGE_ID } from '../../../common/promptSyntax/promptTypes.js';
 import { IAgentSkill, ICustomAgent, IPromptsService, PromptsStorage } from '../../../common/promptSyntax/service/promptsService.js';
 import { PromptsService } from '../../../common/promptSyntax/service/promptsServiceImpl.js';
@@ -86,7 +86,12 @@ suite('ComputeAutomaticInstructions', () => {
 		testConfigService.setUserConfiguration(PromptsConfig.INCLUDE_APPLYING_INSTRUCTIONS, true);
 		testConfigService.setUserConfiguration(PromptsConfig.INCLUDE_REFERENCED_INSTRUCTIONS, true);
 		testConfigService.setUserConfiguration(PromptsConfig.USE_CUSTOMIZATIONS_IN_PARENT_REPOS, false);
-		testConfigService.setUserConfiguration(PromptsConfig.INSTRUCTIONS_LOCATION_KEY, { [INSTRUCTIONS_DEFAULT_SOURCE_FOLDER]: true, [CLAUDE_RULES_SOURCE_FOLDER]: true });
+		testConfigService.setUserConfiguration(PromptsConfig.INSTRUCTIONS_LOCATION_KEY, {
+			[INSTRUCTIONS_DEFAULT_SOURCE_FOLDER]: true,
+			[CLAUDE_RULES_SOURCE_FOLDER]: true,
+			[CURSOR_RULES_SOURCE_FOLDER]: true,
+			[NEXUS_RULES_SOURCE_FOLDER]: true,
+		});
 		testConfigService.setUserConfiguration(PromptsConfig.PROMPT_LOCATIONS_KEY, { [PROMPT_DEFAULT_SOURCE_FOLDER]: true });
 		testConfigService.setUserConfiguration(PromptsConfig.MODE_LOCATION_KEY, { [LEGACY_MODE_DEFAULT_SOURCE_FOLDER]: true });
 		testConfigService.setUserConfiguration(PromptsConfig.SKILLS_LOCATION_KEY, { '.claude/skills': true });
@@ -586,6 +591,108 @@ suite('ComputeAutomaticInstructions', () => {
 
 			const instructionFiles = variables.asArray().filter(v => isPromptFileVariableEntry(v));
 			assert.strictEqual(instructionFiles.length, 1, 'Should match relative glob pattern');
+		});
+	});
+
+	suite('cursor rules', () => {
+		test('should auto-attach alwaysApply Cursor .mdc rules', async () => {
+			const rootFolderName = 'cursor-rules-always-test';
+			const rootFolder = `/${rootFolderName}`;
+			const rootFolderUri = URI.file(rootFolder);
+
+			workspaceContextService.setWorkspace(testWorkspace(rootFolderUri));
+
+			await mockFiles(fileService, [
+				{
+					path: `${rootFolder}/.cursor/rules/style.mdc`,
+					contents: [
+						'---',
+						'description: Style guide',
+						'alwaysApply: true',
+						'---',
+						'Prefer const.',
+					]
+				},
+				{
+					path: `${rootFolder}/.cursor/rules/optional.mdc`,
+					contents: [
+						'---',
+						'description: Only when asked',
+						'---',
+						'Optional tip.',
+					]
+				},
+				{
+					path: `${rootFolder}/src/file.ts`,
+					contents: ['code'],
+				},
+			]);
+
+			const contextComputer = instaService.createInstance(ComputeAutomaticInstructions, ChatModeKind.Agent, undefined, undefined, localSessionType);
+			const variables = new ChatRequestVariableSet();
+			variables.add(toFileVariableEntry(URI.joinPath(rootFolderUri, 'src/file.ts')));
+
+			await contextComputer.collect(variables, CancellationToken.None);
+
+			const paths = variables.asArray()
+				.filter(v => isPromptFileVariableEntry(v))
+				.map(v => isPromptFileVariableEntry(v) ? v.value.path : undefined);
+
+			assert.ok(paths.includes(`${rootFolder}/.cursor/rules/style.mdc`), 'Should include alwaysApply Cursor rule');
+			assert.ok(!paths.includes(`${rootFolder}/.cursor/rules/optional.mdc`), 'Description-only Cursor rules stay on-demand');
+		});
+
+		test('should match Cursor rules with globs', async () => {
+			const rootFolderName = 'cursor-rules-globs-test';
+			const rootFolder = `/${rootFolderName}`;
+			const rootFolderUri = URI.file(rootFolder);
+
+			workspaceContextService.setWorkspace(testWorkspace(rootFolderUri));
+
+			await mockFiles(fileService, [
+				{
+					path: `${rootFolder}/.cursor/rules/api.mdc`,
+					contents: [
+						'---',
+						'globs:',
+						'  - "src/api/**"',
+						'---',
+						'API rules',
+					]
+				},
+				{
+					path: `${rootFolder}/.nexuside/rules/ui.md`,
+					contents: [
+						'---',
+						'globs:',
+						'  - "src/ui/**"',
+						'---',
+						'UI rules',
+					]
+				},
+				{
+					path: `${rootFolder}/.cursorrules`,
+					contents: ['Legacy always-on Cursor rules'],
+				},
+				{
+					path: `${rootFolder}/src/api/handler.ts`,
+					contents: ['code'],
+				},
+			]);
+
+			const contextComputer = instaService.createInstance(ComputeAutomaticInstructions, ChatModeKind.Agent, undefined, undefined, localSessionType);
+			const variables = new ChatRequestVariableSet();
+			variables.add(toFileVariableEntry(URI.joinPath(rootFolderUri, 'src/api/handler.ts')));
+
+			await contextComputer.collect(variables, CancellationToken.None);
+
+			const paths = variables.asArray()
+				.filter(v => isPromptFileVariableEntry(v))
+				.map(v => isPromptFileVariableEntry(v) ? v.value.path : undefined);
+
+			assert.ok(paths.includes(`${rootFolder}/.cursor/rules/api.mdc`), 'Should match Cursor globs');
+			assert.ok(!paths.includes(`${rootFolder}/.nexuside/rules/ui.md`), 'Should not match unrelated Nexus globs');
+			assert.ok(paths.includes(`${rootFolder}/.cursorrules`), 'Should always attach root .cursorrules');
 		});
 	});
 

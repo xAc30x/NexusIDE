@@ -93,6 +93,19 @@ suite('promptFileLocations', function () {
 			assert.strictEqual(getPromptFileType(uri), PromptsType.instructions);
 		});
 
+		test('.mdc files in .cursor/rules should be recognized as instructions', () => {
+			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/rules/style.mdc')), PromptsType.instructions);
+			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/rules/nested/api.mdc')), PromptsType.instructions);
+		});
+
+		test('.md files in .nexuside/rules should be recognized as instructions', () => {
+			assert.strictEqual(getPromptFileType(URI.file('/workspace/.nexuside/rules/policy.md')), PromptsType.instructions);
+		});
+
+		test('.mdc outside Cursor/Nexus rules folders should return undefined', () => {
+			assert.strictEqual(getPromptFileType(URI.file('/workspace/docs/style.mdc')), undefined);
+		});
+
 		test('regular .md files should return undefined', () => {
 			const uri = URI.file('/workspace/README.md');
 			assert.strictEqual(getPromptFileType(uri), undefined);
@@ -178,6 +191,10 @@ suite('promptFileLocations', function () {
 		test('removes .md extension for copilot-instructions.md', () => {
 			const uri = URI.file('/workspace/.github/copilot-instructions.md');
 			assert.strictEqual(getCleanPromptName(uri), 'copilot-instructions');
+		});
+
+		test('removes .mdc extension for Cursor rules', () => {
+			assert.strictEqual(getCleanPromptName(URI.file('/workspace/.cursor/rules/style.mdc')), 'style');
 		});
 
 		test('keeps .md extension for regular files', () => {
