@@ -13,6 +13,8 @@ export interface ICodebaseIndexChunk {
 	readonly symbol?: string;
 	/** The text that is scored. It is not returned to agents, which get the file's current lines instead. */
 	readonly text: string;
+	/** Optional dense vector from the embeddings server (index v2). Absent when embeddings are off. */
+	readonly embedding?: readonly number[];
 }
 
 /** Tree-sitter grammar file (in `@vscode/tree-sitter-wasm/wasm`) for each indexed file extension. */
