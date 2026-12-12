@@ -24,6 +24,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Ctrl/Cmd+R new chat | Done | NexusIDE keybinding in chat session; beats Reload Window; Ctrl/Cmd+N remains upstream |
 | Ctrl/Cmd+Alt+/ model toggle | Done | NexusIDE keybinding switches to next model while a chat session has focus |
 | Ctrl/Cmd+Shift+Backspace cancel / reject | Done | Cancels active generation; rejects undecided edits when idle |
+| Ctrl/Cmd+Enter accept all | Done | Keeps all undecided edits while a chat session has focus; leaves Ctrl/Cmd+Enter free for send when idle |
 
 ## Inline edit and Composer
 
