@@ -167,15 +167,33 @@ export interface IResolvedPromptSourceFolder {
 }
 
 /**
+ * Cursor project agent skills (`.cursor/skills/<name>/SKILL.md`).
+ */
+export const CURSOR_SKILLS_SOURCE_FOLDER = '.cursor/skills';
+
+/**
+ * NexusIDE project agent skills (Cursor-compatible layout).
+ */
+export const NEXUS_SKILLS_SOURCE_FOLDER = '.nexuside/skills';
+
+/**
+ * Cursor user-home agent skills.
+ */
+export const CURSOR_USER_SKILLS_SOURCE_FOLDER = '~/.cursor/skills';
+
+/**
  * All default skill source folders (both workspace and user home).
  */
 export const DEFAULT_SKILL_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 	{ path: '.agents/skills', source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: '.github/skills', source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
 	{ path: '.claude/skills', source: PromptFileSource.ClaudeWorkspace, storage: PromptsStorage.local },
+	{ path: CURSOR_SKILLS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
+	{ path: NEXUS_SKILLS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: '~/.agents/skills', source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 	{ path: '~/.copilot/skills', source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
 	{ path: '~/.claude/skills', source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
+	{ path: CURSOR_USER_SKILLS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 ];
 
 /**
