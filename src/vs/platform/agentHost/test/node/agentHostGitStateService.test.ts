@@ -963,6 +963,8 @@ suite('AgentHostGitStateService', () => {
 
 		h.service.dispose();
 		await Promise.all(refreshes);
+		assert.deepStrictEqual({ sharedReads, forcedReads }, { sharedReads: 1, forcedReads: 1 });
+	});
 
 	test('keeps default-chat Git state when the Git probe fails', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
 		const h = createHarness();
