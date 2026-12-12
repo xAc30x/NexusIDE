@@ -280,6 +280,11 @@ export const NEW_CURSOR_AGENT_COMMAND_ID = 'workbench.command.new.cursorAgent';
 /** Cursor-shaped user custom agent (`~/.cursor/agents/*.md`). */
 export const NEW_CURSOR_USER_AGENT_COMMAND_ID = 'workbench.command.new.cursorUserAgent';
 
+/** Customizations → Agents create prefers Cursor project/user agent commands. */
+export function getCursorAgentCreateCommandId(isUser: boolean): string {
+	return isUser ? NEW_CURSOR_USER_AGENT_COMMAND_ID : NEW_CURSOR_AGENT_COMMAND_ID;
+}
+
 class NewPromptFileAction extends AbstractNewPromptFileAction {
 	constructor() {
 		super(NEW_PROMPT_COMMAND_ID, localize('commands.new.prompt.local.title', "New Prompt File..."), PromptsType.prompt);
