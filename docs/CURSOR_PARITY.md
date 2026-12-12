@@ -23,6 +23,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Ctrl/Cmd+Shift+L add selection | Done | NexusIDE keybinding; beats Select All Occurrences while editor text focused |
 | Ctrl/Cmd+R new chat | Done | NexusIDE keybinding in chat session; beats Reload Window; Ctrl/Cmd+N remains upstream |
 | Ctrl/Cmd+Alt+/ model toggle | Done | NexusIDE keybinding switches to next model while a chat session has focus |
+| Ctrl/Cmd+Shift+Backspace cancel | Done | NexusIDE keybinding cancels active generation; reject-all context TBD |
 
 ## Inline edit and Composer
 
