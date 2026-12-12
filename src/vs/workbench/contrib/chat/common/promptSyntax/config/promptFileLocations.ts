@@ -137,9 +137,19 @@ export const COPILOT_USER_AGENTS_SOURCE_FOLDER = '~/.copilot/agents';
 export const CURSOR_AGENTS_SOURCE_FOLDER = '.cursor/agents';
 
 /**
+ * Cursor user custom agents under the home directory.
+ */
+export const CURSOR_USER_AGENTS_SOURCE_FOLDER = '~/.cursor/agents';
+
+/**
  * NexusIDE project custom agents (Cursor-compatible layout).
  */
 export const NEXUS_AGENTS_SOURCE_FOLDER = '.nexuside/agents';
+
+/**
+ * NexusIDE user custom agents under the home directory.
+ */
+export const NEXUS_USER_AGENTS_SOURCE_FOLDER = '~/.nexuside/agents';
 
 /**
  * Claude rules folder.
@@ -226,6 +236,8 @@ export const DEFAULT_AGENT_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 	{ path: CURSOR_AGENTS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: NEXUS_AGENTS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: COPILOT_USER_AGENTS_SOURCE_FOLDER, source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
+	{ path: CURSOR_USER_AGENTS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
+	{ path: NEXUS_USER_AGENTS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 	{ path: '~/' + CLAUDE_AGENTS_SOURCE_FOLDER, source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
 ];
 
