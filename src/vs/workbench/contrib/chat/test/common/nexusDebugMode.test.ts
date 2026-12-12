@@ -7,7 +7,7 @@ import assert from 'assert';
 import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ChatMode } from '../../common/chatModes.js';
-import { nexusChatModeForChatModeChange } from '../../common/nexusDebugMode.js';
+import { needsDebugModeContextIsolation, nexusChatModeForChatModeChange } from '../../common/nexusDebugMode.js';
 import { createDebugModeHostInstructions, debugModeLogFilePath } from '../../../../../platform/agentHost/common/nexusDebugModeInstructions.js';
 import { readNexusChatMode, withNexusChatMode } from '../../../../../platform/agentHost/common/meta/nexusChatModeMeta.js';
 
@@ -51,5 +51,23 @@ suite('nexusDebugMode', () => {
 		assert.ok(instructions.includes(path));
 		assert.ok(instructions.includes('hypotheses'));
 		assert.ok(instructions.includes('reproduce'));
+	});
+
+	test('Debug Mode context isolation crosses the Debug boundary only when the session has turns', () => {
+		assert.deepStrictEqual({
+			emptyAgentToDebug: needsDebugModeContextIsolation(ChatMode.Agent.id, ChatMode.Debug.id, 0),
+			agentToDebug: needsDebugModeContextIsolation(ChatMode.Agent.id, ChatMode.Debug.id, 2),
+			debugToAgent: needsDebugModeContextIsolation(ChatMode.Debug.id, ChatMode.Agent.id, 1),
+			debugToAsk: needsDebugModeContextIsolation(ChatMode.Debug.id, ChatMode.Ask.id, 3),
+			planToAgent: needsDebugModeContextIsolation(ChatMode.Plan.id, ChatMode.Agent.id, 4),
+			sameDebug: needsDebugModeContextIsolation(ChatMode.Debug.id, ChatMode.Debug.id, 2),
+		}, {
+			emptyAgentToDebug: false,
+			agentToDebug: true,
+			debugToAgent: true,
+			debugToAsk: true,
+			planToAgent: false,
+			sameDebug: false,
+		});
 	});
 });
