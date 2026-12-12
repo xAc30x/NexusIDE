@@ -23,6 +23,32 @@ import { BUILTIN_STORAGE } from './aiCustomizationManagement.js';
 import { getFriendlyName, isChatExtensionItem } from './aiCustomizationItemSource.js';
 import { getChatSessionType } from '../../common/model/chatUri.js';
 
+/** Cursor Rules list badge + tooltip for Always / Auto Attached / Agent Requested / Manual. */
+export function getCursorRuleTypeBadge(pattern: string | undefined, description: string | undefined): { badge: string; badgeTooltip: string } {
+	if (pattern === '**') {
+		return {
+			badge: localize('alwaysApply', "Always Apply"),
+			badgeTooltip: localize('alwaysApplyTooltip', "This rule is automatically included in every interaction."),
+		};
+	}
+	if (pattern !== undefined) {
+		return {
+			badge: pattern,
+			badgeTooltip: localize('onContextTooltip', "Auto Attached: included when files matching '{0}' are in context.", pattern),
+		};
+	}
+	if (description?.trim()) {
+		return {
+			badge: localize('agentRequested', "Agent Requested"),
+			badgeTooltip: localize('agentRequestedTooltip', "The agent can choose this rule based on its description."),
+		};
+	}
+	return {
+		badge: localize('manualRule', "Manual"),
+		badgeTooltip: localize('manualRuleTooltip', "Include this rule only when you @-mention it or attach it."),
+	};
+}
+
 /**
  * Adapts the rich promptsService model to the same provider-shaped items
  * contributed by external customization providers.
@@ -272,14 +298,9 @@ export class PromptsServiceCustomizationItemProvider implements ICustomizationIt
 			}
 
 			const friendlyName = getFriendlyName(name);
+			const { badge, badgeTooltip } = getCursorRuleTypeBadge(pattern, description);
 
 			if (pattern !== undefined) {
-				const badge = pattern === '**'
-					? localize('alwaysApply', "Always Apply")
-					: pattern;
-				const badgeTooltip = pattern === '**'
-					? localize('alwaysApplyTooltip', "This rule is automatically included in every interaction.")
-					: localize('onContextTooltip', "This rule is automatically included when files matching '{0}' are in context.", pattern);
 				items.push({
 					uri,
 					type: promptType,
@@ -299,6 +320,8 @@ export class PromptsServiceCustomizationItemProvider implements ICustomizationIt
 					uri,
 					type: promptType,
 					name: friendlyName,
+					badge,
+					badgeTooltip,
 					description,
 					source: storage,
 					groupKey: 'on-demand-instructions',
