@@ -31,6 +31,7 @@ type PostToolUseFailureHookOutput = Exclude<Awaited<ReturnType<NonNullable<Sessi
 type UserPromptSubmittedHookInput = Parameters<NonNullable<SessionHooks['onUserPromptSubmitted']>>[0];
 type UserPromptTransformedHookInput = Parameters<NonNullable<SessionHooks['onUserPromptTransformed']>>[0];
 type SessionStartHookInput = Parameters<NonNullable<SessionHooks['onSessionStart']>>[0];
+type SessionStartHookOutput = Awaited<ReturnType<NonNullable<SessionHooks['onSessionStart']>>>;
 type SessionEndHookInput = Parameters<NonNullable<SessionHooks['onSessionEnd']>>[0];
 type ErrorOccurredHookInput = Parameters<NonNullable<SessionHooks['onErrorOccurred']>>[0];
 type PreMcpToolCallHookInput = Parameters<NonNullable<SessionHooks['onPreMcpToolCall']>>[0];
@@ -534,6 +535,31 @@ async function runHookCommands(commands: readonly IParsedHookCommand[] | undefin
 			}
 			// Hook failures are non-fatal
 		}
+	}
+	return undefined;
+}
+
+/**
+ * Cursor {@code sessionStart} stdout → Copilot {@code additionalContext}.
+ * Accepts Cursor {@code additional_context} or Copilot {@code additionalContext}.
+ */
+function cursorSessionStartAdditionalContext(stdout: string): string | undefined {
+	if (!stdout.trim()) {
+		return undefined;
+	}
+	try {
+		const parsed = JSON.parse(stdout) as {
+			additional_context?: unknown;
+			additionalContext?: unknown;
+		};
+		if (typeof parsed.additional_context === 'string' && parsed.additional_context.trim()) {
+			return parsed.additional_context;
+		}
+		if (typeof parsed.additionalContext === 'string' && parsed.additionalContext.trim()) {
+			return parsed.additionalContext;
+		}
+	} catch {
+		// Non-JSON sessionStart output is fine — observational.
 	}
 	return undefined;
 }
@@ -1046,21 +1072,31 @@ export function toSdkHooks(
 		};
 	}
 
-	// Session-start handler (Cursor workspaceOpen runs once first when present)
+	// Session-start handler (Cursor workspaceOpen runs once first when present).
+	// Cursor sessionStart may return additional_context / env; map context onto
+	// Copilot SessionStartHookOutput.additionalContext (env → later slice).
 	const startCommands = commandsByKey.get('onSessionStart');
 	if (startCommands?.length || workspaceOpenCommands.length) {
-		hooks.onSessionStart = async (input: SessionStartHookInput) => {
+		hooks.onSessionStart = async (input: SessionStartHookInput): Promise<SessionStartHookOutput> => {
 			if (workspaceOpenCommands.length) {
 				await runHookCommands(workspaceOpenCommands, input);
 			}
-			const stdin = JSON.stringify(input);
+			const contexts: string[] = [];
 			for (const cmd of startCommands ?? []) {
 				try {
-					await executeHookCommand(cmd, stdin);
+					const stdout = await executeHookCommand(cmd, JSON.stringify(input));
+					const context = cursorSessionStartAdditionalContext(stdout);
+					if (context) {
+						contexts.push(context);
+					}
 				} catch {
 					// Hook failures are non-fatal
 				}
 			}
+			if (!contexts.length) {
+				return undefined;
+			}
+			return { additionalContext: contexts.join('\n\n') };
 		};
 	}
 
