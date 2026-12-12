@@ -33,6 +33,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Ctrl/Cmd+Shift+Space Voice Mode | Done | Upstream Voice Mode when entitled; otherwise Dictate (speech-to-text) while a chat session has focus; leaves Trigger Parameter Hints outside chat |
 | Ctrl/Cmd+T new chat tab | Done | Main-window chat session opens New Chat Editor; Agents window keeps New Nested Session; leaves Go to Symbol outside chat |
 | Ctrl/Cmd+W close chat | Done | Chat editor closes the tab; panel chat input hides the secondary side bar; Agents window / Agents chat part keep upstream Close Chat |
+| Escape unfocus chat input | Done | Focuses the chat list while the input has focus; leaves Cancel Edit, suggest, hover, and Find alone |
 
 ## Inline edit and Composer
 
