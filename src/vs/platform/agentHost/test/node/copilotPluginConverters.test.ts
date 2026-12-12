@@ -1015,6 +1015,31 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('Cursor postToolUseFailure maps additional_context onto onPostToolUseFailure', async () => {
+			const { command, cleanup } = echoJsonCmd({ additional_context: 'Retry with --maxWorkers=2.' });
+			disposables.add(toDisposable(() => cleanup()));
+			const group = makeHookGroup('ErrorOccurred', command);
+			group.originalId = 'postToolUseFailure';
+			const hooks = toSdkHooks([group], {
+				onPreToolUse: async () => { },
+				onPostToolUse: async () => undefined,
+				onPostToolUseFailure: () => ({ additionalContext: 'host failure context' }),
+			});
+			const input = {
+				toolName: 'shell',
+				toolArgs: { command: 'npm test' },
+				toolCallId: 'tc-1',
+				error: 'Command timed out after 30s',
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			};
+
+			assert.deepStrictEqual(await hooks.onPostToolUseFailure!(input, { sessionId: 'test' }), {
+				additionalContext: 'host failure context\n\nRetry with --maxWorkers=2.',
+			});
+		});
+
 		test('onPostToolUse returns VS Code\'s own result change without plugin hooks', async () => {
 			const modifiedResult = { textResultForLlm: 'ok\npath: /images/image.png', resultType: 'success' as const };
 			const hooks = toSdkHooks([], { onPreToolUse: async () => { }, onPostToolUse: async () => ({ modifiedResult }) });
