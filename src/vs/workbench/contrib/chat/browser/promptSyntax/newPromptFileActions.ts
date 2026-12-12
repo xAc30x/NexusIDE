@@ -31,6 +31,7 @@ import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quic
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import { IPathService } from '../../../../services/path/common/pathService.js';
 import { CURSOR_RULES_SOURCE_FOLDER, CURSOR_USER_RULES_SOURCE_FOLDER, getCleanPromptName, getInstructionsFileExtensionForFolder, MDC_FILE_EXTENSION, NEXUS_RULES_SOURCE_FOLDER, NEXUS_USER_RULES_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
+import { type CursorRuleApplyMode, getCursorRuleApplyModeLabel } from '../../common/promptSyntax/cursorRuleApplyMode.js';
 import { PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 
@@ -49,6 +50,11 @@ export interface INewPromptOptions {
 	 * instead of the default for the prompt type.
 	 */
 	readonly fileExtension?: string;
+	/**
+	 * Cursor project/user rule apply mode for `.mdc` frontmatter when creating
+	 * under `.cursor/rules` (or NexusIDE rules). Picked by New Cursor Rule…
+	 */
+	readonly cursorRuleApplyMode?: CursorRuleApplyMode;
 }
 
 class AbstractNewPromptFileAction extends Action2 {
@@ -105,7 +111,12 @@ class AbstractNewPromptFileAction extends Action2 {
 		await fileService.createFolder(folderUri);
 
 		const promptUri = URI.joinPath(folderUri, fileName);
-		const contentSnippet = getDefaultContentSnippet(this.type, getCleanPromptName(promptUri), getTarget(this.type, promptUri));
+		const contentSnippet = getDefaultContentSnippet(
+			this.type,
+			getCleanPromptName(promptUri),
+			getTarget(this.type, promptUri),
+			options?.cursorRuleApplyMode,
+		);
 		// Write the template before open so non-text openers still get Cursor/Claude/default content.
 		await fileService.createFile(promptUri, VSBuffer.fromString(SnippetParser.asInsertText(contentSnippet)));
 
@@ -177,7 +188,56 @@ class AbstractNewPromptFileAction extends Action2 {
 	}
 }
 
-function getDefaultContentSnippet(promptType: PromptsType, name: string | undefined, target: Target): string {
+/** Cursor `.mdc` template for the selected Settings → Rules apply mode. */
+export function getCursorRuleContentSnippet(mode: CursorRuleApplyMode = 'always'): string {
+	const tip = `<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->`;
+	const body = `\${1:Provide project context and coding guidelines for the agent.}`;
+	switch (mode) {
+		case 'always':
+			return [
+				`---`,
+				`description: \${2:Describe what this rule covers}`,
+				`alwaysApply: true`,
+				`---`,
+				``,
+				tip,
+				``,
+				body,
+			].join('\n');
+		case 'auto':
+			return [
+				`---`,
+				`description: \${2:Describe what this rule covers}`,
+				`globs: \${3:**/*.ts}`,
+				`---`,
+				``,
+				tip,
+				``,
+				body,
+			].join('\n');
+		case 'agent':
+			return [
+				`---`,
+				`description: \${2:Describe when the agent should include this rule}`,
+				`---`,
+				``,
+				tip,
+				``,
+				body,
+			].join('\n');
+		case 'manual':
+			return [
+				`---`,
+				`---`,
+				``,
+				tip,
+				``,
+				body,
+			].join('\n');
+	}
+}
+
+function getDefaultContentSnippet(promptType: PromptsType, name: string | undefined, target: Target, cursorRuleApplyMode?: CursorRuleApplyMode): string {
 	switch (promptType) {
 		case PromptsType.prompt:
 			return [
@@ -204,17 +264,7 @@ function getDefaultContentSnippet(promptType: PromptsType, name: string | undefi
 					`\${2:Provide coding guidelines that AI should follow when generating code, answering questions, or reviewing changes.}`,
 				].join('\n');
 			} else if (target === Target.Cursor) {
-				return [
-					`---`,
-					`description: \${1:Describe what this rule covers}`,
-					`alwaysApply: \${2|true,false|}`,
-					`globs: \${3:**/*.ts}`,
-					`---`,
-					``,
-					`<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->`,
-					``,
-					`\${4:Provide project context and coding guidelines for the agent.}`,
-				].join('\n');
+				return getCursorRuleContentSnippet(cursorRuleApplyMode ?? 'always');
 			} else {
 				return [
 					`---`,
@@ -432,8 +482,25 @@ class NewUntitledPromptFileAction extends Action2 {
 	}
 }
 
+type CursorRuleModePick = IQuickPickItem & { mode: CursorRuleApplyMode };
+
+/** Cursor Settings → Rules type picker when creating a new `.mdc` rule. */
+async function askForCursorRuleApplyMode(quickInputService: IQuickInputService): Promise<CursorRuleApplyMode | undefined> {
+	const picks: CursorRuleModePick[] = [
+		{ mode: 'always', label: getCursorRuleApplyModeLabel('always'), description: localize('commands.new.cursorRule.alwaysDesc', "Include in every chat"), picked: true },
+		{ mode: 'auto', label: getCursorRuleApplyModeLabel('auto'), description: localize('commands.new.cursorRule.autoDesc', "Attach when matching globs are in context") },
+		{ mode: 'agent', label: getCursorRuleApplyModeLabel('agent'), description: localize('commands.new.cursorRule.agentDesc', "Agent may include based on description") },
+		{ mode: 'manual', label: getCursorRuleApplyModeLabel('manual'), description: localize('commands.new.cursorRule.manualDesc', "Only when @-mentioned or attached") },
+	];
+	const picked = await quickInputService.pick(picks, {
+		placeHolder: localize('commands.new.cursorRule.typePlaceholder', "Select how this Cursor rule applies"),
+		activeItem: picks[0],
+	});
+	return picked?.mode;
+}
+
 /**
- * Creates a Cursor project rule under `.cursor/rules` (`.mdc` + alwaysApply/globs).
+ * Creates a Cursor project rule under `.cursor/rules` (`.mdc` + apply-mode frontmatter).
  * Falls back to `.nexuside/rules` when the user picks that destination in multi-root workspaces.
  */
 class NewCursorRuleFileAction extends Action2 {
@@ -458,6 +525,11 @@ class NewCursorRuleFileAction extends Action2 {
 		const commandService = accessor.get(ICommandService);
 		const workspaceService = accessor.get(IWorkspaceContextService);
 		const quickInputService = accessor.get(IQuickInputService);
+
+		const cursorRuleApplyMode = options?.cursorRuleApplyMode ?? await askForCursorRuleApplyMode(quickInputService);
+		if (!cursorRuleApplyMode) {
+			return;
+		}
 
 		let targetFolder = options?.targetFolder;
 		if (!targetFolder) {
@@ -494,6 +566,7 @@ class NewCursorRuleFileAction extends Action2 {
 			targetFolder,
 			targetStorage: options?.targetStorage ?? PromptsStorage.local,
 			fileExtension: options?.fileExtension ?? MDC_FILE_EXTENSION,
+			cursorRuleApplyMode,
 		} satisfies INewPromptOptions);
 	}
 }
@@ -524,6 +597,11 @@ class NewCursorUserRuleFileAction extends Action2 {
 		const commandService = accessor.get(ICommandService);
 		const pathService = accessor.get(IPathService);
 		const quickInputService = accessor.get(IQuickInputService);
+
+		const cursorRuleApplyMode = options?.cursorRuleApplyMode ?? await askForCursorRuleApplyMode(quickInputService);
+		if (!cursorRuleApplyMode) {
+			return;
+		}
 
 		let targetFolder = options?.targetFolder;
 		if (!targetFolder) {
@@ -556,6 +634,7 @@ class NewCursorUserRuleFileAction extends Action2 {
 			targetFolder,
 			targetStorage: options?.targetStorage ?? PromptsStorage.user,
 			fileExtension: options?.fileExtension ?? MDC_FILE_EXTENSION,
+			cursorRuleApplyMode,
 		} satisfies INewPromptOptions);
 	}
 }
