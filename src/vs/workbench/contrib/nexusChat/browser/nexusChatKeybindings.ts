@@ -8,6 +8,7 @@ import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.j
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { ChatContextKeys } from '../../chat/common/actions/chatContextKeys.js';
+import { hasUndecidedChatEditingResourceContextKey } from '../../chat/common/editing/chatEditingService.js';
 
 /** Same id as upstream `CHAT_OPEN_ACTION_ID` — keep as a string to avoid pulling chatActions. */
 export const NEXUS_OPEN_CHAT_COMMAND_ID = 'workbench.action.chat.open';
@@ -29,6 +30,9 @@ export const NEXUS_SWITCH_MODEL_COMMAND_ID = 'workbench.action.chat.switchToNext
 
 /** Same id as upstream Cancel chat request (`CancelChatActionId`). */
 export const NEXUS_CANCEL_CHAT_COMMAND_ID = 'workbench.action.chat.cancel';
+
+/** Same id as upstream Undo All Edits (`chatEditing.discardAllFiles`). */
+export const NEXUS_REJECT_ALL_EDITS_COMMAND_ID = 'chatEditing.discardAllFiles';
 
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
@@ -70,11 +74,14 @@ export const NEXUS_NEW_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyR;
 export const NEXUS_SWITCH_MODEL_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.Slash;
 
 /**
- * Cursor documents Ctrl/Cmd+Shift+Backspace to cancel generation (and reject
- * pending edits in a later slice). Upstream Cancel uses Escape / Alt+Backspace;
- * bind Cancel on Cursor's chord while a request or transcript prep is active.
+ * Cursor documents Ctrl/Cmd+Shift+Backspace to cancel generation and to reject
+ * pending edits. Upstream Cancel uses Escape / Alt+Backspace; discard-all uses
+ * Ctrl/Cmd+Backspace with an empty input. Bind Cursor's chord for both contexts.
  */
 export const NEXUS_CANCEL_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Backspace;
+
+/** Same chord as {@link NEXUS_CANCEL_CHAT_KEYBINDING}; reject-all when edits are pending. */
+export const NEXUS_REJECT_ALL_EDITS_KEYBINDING = NEXUS_CANCEL_CHAT_KEYBINDING;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -128,5 +135,18 @@ KeybindingsRegistry.registerKeybindingRule({
 		ChatContextKeys.enabled,
 		ContextKeyExpr.or(ChatContextKeys.hasActiveRequest, ChatContextKeys.transcriptProgressActive),
 		ChatContextKeys.remoteJobCreating.negate(),
+	),
+});
+
+// Same chord as Cancel: when no request is running but undecided edits remain,
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_REJECT_ALL_EDITS_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_REJECT_ALL_EDITS_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		hasUndecidedChatEditingResourceContextKey,
+		ChatContextKeys.hasActiveRequest.negate(),
+		ChatContextKeys.transcriptProgressActive.negate(),
 	),
 });
