@@ -8,7 +8,7 @@ import { IChatWidgetService } from '../chat.js';
 import { IChatService } from '../../common/chatService/chatService.js';
 import { ChatModeKind } from '../../common/constants.js';
 import { PromptsType } from '../../common/promptSyntax/promptTypes.js';
-import { getPromptFileDefaultLocations } from '../../common/promptSyntax/config/promptFileLocations.js';
+import { getInstructionsCreateAgentHint, getInstructionsCreateFileName, getPromptFileDefaultLocations } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { IPromptsService, PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
@@ -234,10 +234,14 @@ Create a file named "${name}.agent.md" with YAML frontmatter (name, description,
 
 Create a directory named "${name}" with a SKILL.md file inside it. The file should have YAML frontmatter (name, description) and instructions. Ask the user what it does.`;
 
-		case PromptsType.instructions:
+		case PromptsType.instructions: {
+			const createHint = targetDir
+				? getInstructionsCreateAgentHint(targetDir, name)
+				: `Create a file named "${name}.instructions.md" with YAML frontmatter (description, optional applyTo) and actionable content.`;
 			return `You are a helpful assistant that guides users through creating a new instructions file.${writePolicy}
 
-Create a file named "${name}.instructions.md" with YAML frontmatter (description, optional applyTo) and actionable content. Ask the user what it should cover.`;
+${createHint} Ask the user what it should cover.`;
+		}
 
 		case PromptsType.prompt:
 			return `You are a helpful assistant that guides users through creating a new reusable prompt.${writePolicy}
@@ -272,8 +276,10 @@ function buildUserMessage(type: PromptsType, targetDir: URI | undefined, name: s
 			return `Help me create a new custom agent called "${name}".${pathHint}`;
 		case PromptsType.skill:
 			return `Help me create a new skill called "${name}".${pathHint}`;
-		case PromptsType.instructions:
-			return `Help me create new instructions called "${name}".${pathHint}`;
+		case PromptsType.instructions: {
+			const fileHint = targetDir ? ` File: \`${getInstructionsCreateFileName(targetDir, name)}\`.` : '';
+			return `Help me create new instructions called "${name}".${pathHint}${fileHint}`;
+		}
 		case PromptsType.prompt:
 			return `Help me create a new prompt called "${name}".${pathHint}`;
 		case PromptsType.hook:

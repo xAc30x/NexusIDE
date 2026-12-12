@@ -210,16 +210,18 @@ export const DEFAULT_SKILL_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 
 /**
  * Default instructions source folders.
+ * Cursor / NexusIDE rules folders come first so New Instructions defaults to
+ * Cursor-shaped `.mdc` create (NexusIDE Cursor-parity).
  */
 export const DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
-	{ path: INSTRUCTIONS_DEFAULT_SOURCE_FOLDER, source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
-	{ path: CLAUDE_RULES_SOURCE_FOLDER, source: PromptFileSource.ClaudeWorkspace, storage: PromptsStorage.local },
 	{ path: CURSOR_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: NEXUS_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
-	{ path: '~/.copilot/instructions', source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
-	{ path: '~/' + CLAUDE_RULES_SOURCE_FOLDER, source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
+	{ path: INSTRUCTIONS_DEFAULT_SOURCE_FOLDER, source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
+	{ path: CLAUDE_RULES_SOURCE_FOLDER, source: PromptFileSource.ClaudeWorkspace, storage: PromptsStorage.local },
 	{ path: CURSOR_USER_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 	{ path: NEXUS_USER_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
+	{ path: '~/.copilot/instructions', source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
+	{ path: '~/' + CLAUDE_RULES_SOURCE_FOLDER, source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
 ];
 
 /**
@@ -386,6 +388,42 @@ export function getInstructionsFileExtensionForFolder(folderUri: URI): string {
 		return '.md';
 	}
 	return INSTRUCTION_FILE_EXTENSION;
+}
+
+export type InstructionsCreateKind = 'cursor' | 'claude' | 'default';
+
+/** Which instructions/rules template shape to use for files created under {@link folderUri}. */
+export function getInstructionsCreateKind(folderUri: URI): InstructionsCreateKind {
+	const probe = URI.joinPath(folderUri, 'rule.mdc');
+	if (isInCursorRulesFolder(probe)) {
+		return 'cursor';
+	}
+	if (isInClaudeRulesFolder(probe)) {
+		return 'claude';
+	}
+	return 'default';
+}
+
+/**
+ * Filename (with extension) an agent should create for new instructions in {@link folderUri}.
+ */
+export function getInstructionsCreateFileName(folderUri: URI, name: string): string {
+	return `${name}${getInstructionsFileExtensionForFolder(folderUri)}`;
+}
+
+/**
+ * Short guidance for an agent creating instructions/rules under {@link folderUri}.
+ */
+export function getInstructionsCreateAgentHint(folderUri: URI, name: string): string {
+	const fileName = getInstructionsCreateFileName(folderUri, name);
+	switch (getInstructionsCreateKind(folderUri)) {
+		case 'cursor':
+			return `Create a file named "${fileName}" with YAML frontmatter (description, alwaysApply, optional globs) and actionable rule content.`;
+		case 'claude':
+			return `Create a file named "${fileName}" with YAML frontmatter (description, optional paths) and actionable content.`;
+		default:
+			return `Create a file named "${fileName}" with YAML frontmatter (description, optional applyTo) and actionable content.`;
+	}
 }
 
 export function getPromptFileDefaultLocations(type: PromptsType): readonly IPromptSourceFolder[] {
