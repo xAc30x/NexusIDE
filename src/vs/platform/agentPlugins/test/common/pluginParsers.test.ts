@@ -1009,6 +1009,24 @@ suite('pluginParsers', () => {
 			assert.strictEqual(groups[0].commands[0].failClosed, true);
 		});
 
+		test('preserves Cursor matcher on beforeShellExecution commands', () => {
+			const groups = parse({
+				hooks: {
+					beforeShellExecution: [{ command: 'echo gate', matcher: 'curl|wget|nc ' }],
+				},
+			});
+			assert.strictEqual(groups[0].commands[0].matcher, 'curl|wget|nc ');
+		});
+
+		test('propagates nested Claude matcher onto extracted commands', () => {
+			const groups = parse({
+				hooks: {
+					PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo run' }] }],
+				},
+			});
+			assert.strictEqual(groups[0].commands[0].matcher, 'Bash');
+		});
+
 		test('recognizes a userPromptTransformed-only hook file', () => {
 			const groups = parse({ hooks: { userPromptTransformed: [{ type: 'command', command: 'echo context' }] } });
 			assert.deepStrictEqual(groups.map(group => ({ type: group.type, originalId: group.originalId, commands: group.commands.map(command => command.command) })), [

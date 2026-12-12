@@ -47,6 +47,12 @@ export interface IParsedHookCommand {
 	 * failing open. @see https://cursor.com/docs/hooks
 	 */
 	readonly failClosed?: boolean;
+	/**
+	 * Cursor/Claude `matcher`: regex (or tool/type filter) selecting when this
+	 * command runs. For before/afterShellExecution, matched against the shell
+	 * command string. @see https://cursor.com/docs/hooks
+	 */
+	readonly matcher?: string;
 	/** URI of the file this hook was defined in. */
 	readonly sourceUri?: URI;
 }
@@ -67,6 +73,7 @@ export namespace IParsedHookCommand {
 			&& objectEquals(a.env, b.env)
 			&& a.timeout === b.timeout
 			&& a.failClosed === b.failClosed
+			&& a.matcher === b.matcher
 			&& isURLEquals(a.sourceUri, b.sourceUri);
 	}
 }
@@ -863,6 +870,7 @@ function normalizeHookCommand(raw: Record<string, unknown>): IParsedHookCommand 
 		...(typeof raw.env === 'object' && raw.env !== null && { env: raw.env as Record<string, string> }),
 		...(timeout !== undefined && { timeout }),
 		...(raw.failClosed === true && { failClosed: true }),
+		...(typeof raw.matcher === 'string' && raw.matcher.length > 0 && { matcher: raw.matcher }),
 	};
 }
 
@@ -904,6 +912,9 @@ function extractHookCommands(item: unknown, workspaceRoot: URI | undefined, user
 
 	const itemObj = item as Record<string, unknown>;
 	const commands: IParsedHookCommand[] = [];
+	const groupMatcher = typeof itemObj.matcher === 'string' && itemObj.matcher.length > 0
+		? itemObj.matcher
+		: undefined;
 
 	// Nested hooks with matcher (Claude style): { matcher: "...", hooks: [...] }
 	const nestedHooks = itemObj.hooks;
@@ -914,7 +925,9 @@ function extractHookCommands(item: unknown, workspaceRoot: URI | undefined, user
 			}
 			const resolved = resolveHookCommand(nested as Record<string, unknown>, workspaceRoot, userHome);
 			if (resolved) {
-				commands.push(resolved);
+				commands.push(groupMatcher && !resolved.matcher
+					? { ...resolved, matcher: groupMatcher }
+					: resolved);
 			}
 		}
 	} else {
