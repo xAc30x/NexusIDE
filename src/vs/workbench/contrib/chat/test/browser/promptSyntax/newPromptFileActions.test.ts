@@ -32,7 +32,11 @@ suite('New Cursor Command', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 	const workspaceRoot = URI.file('/workspace');
 	const commandFileUri = URI.joinPath(workspaceRoot, '.cursor/commands/review.md');
-	const expectedContent = 'Write the slash-command prompt the agent should follow when /review is used.';
+	const expectedContent = [
+		'<!-- Tip: Use /create-command in chat to generate content with agent assistance -->',
+		'',
+		'Write the slash-command prompt the agent should follow when /review is used.',
+	].join('\n');
 
 	test('getPromptFileExtensionForFolder uses .md for Cursor commands', () => {
 		assert.strictEqual(getPromptFileExtensionForFolder(URI.file('/workspace/.cursor/commands'), PromptsType.prompt), '.md');
