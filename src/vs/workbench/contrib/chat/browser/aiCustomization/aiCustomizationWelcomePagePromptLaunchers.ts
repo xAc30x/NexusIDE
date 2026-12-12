@@ -73,7 +73,7 @@ export class PromptLaunchersAICustomizationWelcomePage extends Disposable implem
 			id: AICustomizationManagementSection.Skills,
 			label: localize('skills', "Skills"),
 			icon: skillIcon,
-			description: localize('skillsDesc', "Add reusable knowledge and workflows for specialized tasks. Agents load relevant skills when needed."),
+			description: localize('skillsDesc', "Folders of instructions, scripts, and resources under `.cursor/skills` (and `~/.cursor/skills`) loaded when relevant."),
 			promptType: PromptsType.skill,
 		},
 		{
