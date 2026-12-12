@@ -16,7 +16,18 @@ import { extractServerToolName } from './claudeServerToolMcpServer.js';
 import { buildAskUserSessionInputQuestions, buildExitPlanModeConfirmationState, flattenAskUserAnswers, parseAskUserQuestionInput } from './claudeInteractiveTools.js';
 import { CLAUDE_PLAN_DECLINED_MESSAGE, CLAUDE_QUESTION_CANCELLED_MESSAGE, CLAUDE_USER_DECLINED_MESSAGE } from './claudeToolDenial.js';
 import { claudeConfigTarget } from './claudeSessionPermissionMode.js';
+import { AGENT_FILE_IGNORE_DENY_MESSAGE, isAgentFileToolPathIgnored } from '../agentFileIgnore.js';
 import { getClaudeConfirmationTitle, getClaudeInvocationMessage, getClaudePermissionKind, getClaudeToolDisplayName, getClaudeToolInputString, getClaudeToolPath, INTERACTIVE_CLAUDE_TOOLS, buildClaudeToolMeta } from './claudeToolDisplay.js';
+
+/** Claude tools that read or write file contents (not Bash/MCP; Cursor ignores those). */
+const CLAUDE_FILE_CONTENT_TOOLS = new Set([
+	'Read',
+	'Write',
+	'Edit',
+	'MultiEdit',
+	'NotebookRead',
+	'NotebookEdit',
+]);
 
 /**
  * Dependencies for {@link handleCanUseTool}. Kept narrow: a session
@@ -149,6 +160,16 @@ async function dispatchCanUseTool(
 	const target = getClaudeToolPath(toolName, input);
 	const permissionPath = permissionKind === AgentPermissionKind.Url ? undefined : options.blockedPath ?? target;
 	const permissionUrl = permissionKind === AgentPermissionKind.Url ? target : undefined;
+
+	// Cursor parity: hard-deny file tools on `.cursorignore` / `.nexusignore`
+	// paths. Shell and MCP stay unrestricted.
+	if (CLAUDE_FILE_CONTENT_TOOLS.has(toolName) && permissionPath) {
+		const cwd = session.workingDirectory?.fsPath;
+		if (cwd && await isAgentFileToolPathIgnored(cwd, permissionPath)) {
+			return { behavior: 'deny', message: AGENT_FILE_IGNORE_DENY_MESSAGE };
+		}
+	}
+
 	const serverDisplay = serverToolName ? serverToolHost?.getConfirmationDisplay(serverToolName, input) ?? getServerToolDisplay(serverToolName, input) : undefined;
 	const toolInputString = serverDisplay?.hideConfirmationInput ? undefined : getClaudeToolInputString(toolName, input);
 	const meta = buildClaudeToolMeta(toolName);

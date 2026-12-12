@@ -42,6 +42,7 @@ import {
 	type URI as ProtocolURI,
 } from '../common/state/sessionState.js';
 import { getEffectiveWorkingDirectories, IAgentConfigurationService, type IAgentChatConfigurationTarget } from './agentConfigurationService.js';
+import { isAgentFileToolPathIgnored } from './agentFileIgnore.js';
 import { AgentHostStateManager } from './agentHostStateManager.js';
 import { CommandAutoApprover, type CommandApprovalResult, type IShouldAutoApproveOptions } from './commandAutoApprover.js';
 import { resolveAgentHostSession } from '../common/agentHostSubscriptionService.js';
@@ -408,6 +409,16 @@ export class SessionPermissionManager extends Disposable {
 	 * so approvals that never touch the file system are not delayed by an extra tick.
 	 */
 	isDeniedByPermissions(e: IToolApprovalEvent, sessionKey: ProtocolURI): boolean | Promise<boolean> {
+		// Cursor parity: `.cursorignore` / `.nexusignore` hard-deny file tools
+		// before permission rules. Shell and MCP stay unrestricted.
+		if ((e.permissionKind === AgentPermissionKind.Read || e.permissionKind === AgentPermissionKind.Write) && e.permissionPath) {
+			return this._isDeniedByAgentFileIgnore(e.permissionPath, sessionKey).then(async denied =>
+				denied || this._isDeniedByPermissionRules(e, sessionKey));
+		}
+		return this._isDeniedByPermissionRules(e, sessionKey);
+	}
+
+	private _isDeniedByPermissionRules(e: IToolApprovalEvent, sessionKey: ProtocolURI): boolean | Promise<boolean> {
 		const rules = this._getPermissionRules(sessionKey).deny;
 		if (rules.length === 0) {
 			return false;
@@ -430,6 +441,15 @@ export class SessionPermissionManager extends Disposable {
 			return this._isPathDeniedByPermissions(request, rules, context);
 		}
 		return false;
+	}
+
+	private async _isDeniedByAgentFileIgnore(permissionPath: string, sessionKey: ProtocolURI): Promise<boolean> {
+		const workDirs = getEffectiveWorkingDirectories(this._stateManager, sessionKey);
+		const primary = workDirs?.[0];
+		if (!primary) {
+			return false;
+		}
+		return isAgentFileToolPathIgnored(URI.parse(primary).fsPath, permissionPath);
 	}
 
 	private async _isPathDeniedByPermissions(request: IPermissionRequest, rules: readonly string[], context: IPermissionRuleContext): Promise<boolean> {
