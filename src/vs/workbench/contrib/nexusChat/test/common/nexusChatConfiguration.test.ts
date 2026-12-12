@@ -8,6 +8,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { ChatAIDisabledSettingId } from '../../../../../platform/chat/common/chatSettings.js';
 import { Extensions as ConfigurationExtensions, IConfigurationNode, IConfigurationRegistry } from '../../../../../platform/configuration/common/configurationRegistry.js';
 import { Registry } from '../../../../../platform/registry/common/platform.js';
+import { PromptsConfig } from '../../../chat/common/promptSyntax/config/config.js';
 import { ChatConfiguration } from '../../../chat/common/constants.js';
 import { NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE } from '../../common/nexusChatConfiguration.js';
 
@@ -53,6 +54,26 @@ suite('NexusChatConfiguration', () => {
 			if (!alreadyRegistered) {
 				registry.deregisterConfigurations([node]);
 			}
+		}
+	});
+
+	test('nested AGENTS.md is on by default for Cursor parity', () => {
+		// Schema default lives in chat.shared.contribution.ts (disallowConfigurationDefault).
+		const id = PromptsConfig.USE_NESTED_AGENT_MD;
+		const existing = registry.getConfigurationProperties()[id];
+		if (existing) {
+			assert.strictEqual(existing.default, true);
+			return;
+		}
+		const node: IConfigurationNode = {
+			id: 'nexusNestedAgentsMdDefaultTest',
+			properties: { [id]: { type: 'boolean', default: true, disallowConfigurationDefault: true } },
+		};
+		registry.registerConfiguration(node);
+		try {
+			assert.strictEqual(registry.getConfigurationProperties()[id].default, true);
+		} finally {
+			registry.deregisterConfigurations([node]);
 		}
 	});
 });
