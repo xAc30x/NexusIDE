@@ -1457,6 +1457,23 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('Hook processes receive CURSOR_PROJECT_DIR from workingDirectory', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-project-dir-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-project-dir-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, [process.env.CURSOR_PROJECT_DIR || '', process.env.CLAUDE_PROJECT_DIR || ''].join('\\n'));\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), '/ws/my-project\n/ws/my-project');
+		});
+
 		test('SessionStart env is available to subsequent hooks', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
