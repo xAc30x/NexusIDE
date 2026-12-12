@@ -16,6 +16,7 @@ import { parseFrontMatter, type MarkdownNode, type YamlNode } from '../../../../
 import { IFileService } from '../../../files/common/files.js';
 import { toCopilotMcpServerConfiguration } from '../../../mcp/common/mcpCopilotConfiguration.js';
 import { McpServerType, type IMcpServerConfiguration } from '../../../mcp/common/mcpPlatformTypes.js';
+import product from '../../../product/common/product.js';
 import { resolveAgentDisableModelInvocation, type IMcpServerDefinition, type INamedPluginResource, type IParsedHookCommand, type IParsedHookGroup, type IParsedPlugin } from '../../../agentPlugins/common/pluginParsers.js';
 import type { ChildCustomization } from '../../common/state/protocol/state.js';
 import { CLIENT_TOOL_SEARCH_REFERENCE_NAME, RUNTIME_TOOL_SEARCH_TOOL_NAME } from '../../common/toolSearchConstants.js';
@@ -408,6 +409,17 @@ function cursorProjectDirEnvFromStdin(stdin?: string): Record<string, string> | 
 }
 
 /**
+ * Cursor always injects {@code CURSOR_VERSION} for hook processes.
+ * NexusIDE uses the product version string (Cursor-compatible env name).
+ */
+function cursorVersionEnv(): Record<string, string> | undefined {
+	if (typeof product.version === 'string' && product.version.trim()) {
+		return { CURSOR_VERSION: product.version };
+	}
+	return undefined;
+}
+
+/**
  * Executes a hook command as a shell process and returns exit code + streams.
  * Rejects only on spawn/OS errors (not on non-zero exit).
  */
@@ -431,8 +443,8 @@ function executeHookCommandResult(
 
 		const child = spawn(shell, shellArgs, {
 			cwd,
-			// Cursor project dir → sessionStart env → per-command env (last wins).
-			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...sessionEnv, ...hook.env },
+			// Cursor project dir → sessionStart env → CURSOR_VERSION → per-command env (last wins).
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...sessionEnv, ...cursorVersionEnv(), ...hook.env },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout,
 		});

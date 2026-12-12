@@ -1727,6 +1727,29 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(readFileSync(logPath, 'utf8'), '/ws/my-project\n/ws/my-project');
 		});
 
+		test('Hook processes receive CURSOR_VERSION from product version', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-version-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-version-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_VERSION || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+				source: 'startup',
+			}, { sessionId: 'test' });
+			const version = readFileSync(logPath, 'utf8');
+			assert.ok(version.trim().length > 0, 'CURSOR_VERSION should be non-empty');
+			assert.match(version, /^\d+\.\d+/);
+		});
+
 		test('SessionEnd receives Cursor session_id reason duration_ms stdin', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
