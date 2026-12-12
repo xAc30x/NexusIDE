@@ -162,7 +162,7 @@ suite('aiCustomizationWelcomePagePromptLaunchers', () => {
 			nestedButtons: card?.querySelectorAll('button').length,
 			selectedSections,
 		}, {
-			cardLabels: ['Plugins', 'MCP Servers', 'Skills', 'Instructions', 'Agents', 'Hooks', 'Tools'],
+			cardLabels: ['Plugins', 'MCP Servers', 'Skills', 'Rules', 'Agents', 'Hooks', 'Tools'],
 			tagName: 'BUTTON',
 			nestedButtons: 0,
 			selectedSections: [AICustomizationManagementSection.Agents],
