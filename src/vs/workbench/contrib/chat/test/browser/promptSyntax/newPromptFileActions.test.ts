@@ -17,7 +17,9 @@ import { IOpenerService } from '../../../../../../platform/opener/common/opener.
 import { IQuickInputService } from '../../../../../../platform/quickinput/common/quickInput.js';
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
 import { ICommandService } from '../../../../../../platform/commands/common/commands.js';
-import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
+import { IWorkspaceContextService, toWorkspaceFolder } from '../../../../../../platform/workspace/common/workspace.js';
+import { Workspace } from '../../../../../../platform/workspace/test/common/testWorkspace.js';
+import { TestContextService } from '../../../../../test/common/workbenchTestServices.js';
 import { IPathService } from '../../../../../services/path/common/pathService.js';
 import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
 import { INewPromptOptions, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
@@ -43,7 +45,7 @@ suite('New Cursor User Skill', () => {
 		instantiationService.stub(IFileService, fileService);
 		instantiationService.stub(IQuickInputService, {
 			input: async () => ' review-diff ',
-			pick: async (items: readonly { folder: URI }[]) => items[0],
+			pick: async (items: any) => items[0],
 		});
 		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
 		instantiationService.stub(IPathService, new TestPathService(userHome));
@@ -102,9 +104,7 @@ suite('New Cursor Skill', () => {
 				await instantiationService.invokeFunction(command.handler, args);
 			},
 		} as any);
-		instantiationService.stub(IWorkspaceContextService, {
-			getWorkspace: () => ({ id: 'test', folders: [{ uri: workspaceRoot, name: 'workspace', index: 0 }] }),
-		} as any);
+		instantiationService.stub(IWorkspaceContextService, new TestContextService(new Workspace('test', [toWorkspaceFolder(workspaceRoot)])));
 		store.add(registerNewPromptFileActions());
 		return { instantiationService, fileService };
 	}
