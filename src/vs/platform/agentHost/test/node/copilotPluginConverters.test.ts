@@ -1422,6 +1422,40 @@ suite('copilotPluginConverters', () => {
 			await hooks.onSessionStart!(input, { sessionId: 'test' });
 			assert.strictEqual(readFileSync(logPath, 'utf8'), 'open\nstart\n');
 		});
+
+		test('SessionStart maps Cursor additional_context onto Copilot additionalContext', async () => {
+			const { command, cleanup } = echoJsonCmd({ additional_context: 'Project uses pnpm workspaces.' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', command)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
+
+			assert.deepStrictEqual(await hooks.onSessionStart!(input, { sessionId: 'test' }), {
+				additionalContext: 'Project uses pnpm workspaces.',
+			});
+		});
+
+		test('SessionStart joins additional_context from multiple commands', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const firstPath = `${dir}/vscode-test-session-start-ctx-a-${stamp}.js`;
+			const secondPath = `${dir}/vscode-test-session-start-ctx-b-${stamp}.js`;
+			writeFileSync(firstPath, `process.stdout.write(${JSON.stringify(JSON.stringify({ additional_context: 'First context.' }))});\n`);
+			writeFileSync(secondPath, `process.stdout.write(${JSON.stringify(JSON.stringify({ additionalContext: 'Second context.' }))});\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [firstPath, secondPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('SessionStart', `node ${firstPath}`),
+				makeHookGroup('SessionStart', `node ${secondPath}`),
+			]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
+
+			assert.deepStrictEqual(await hooks.onSessionStart!(input, { sessionId: 'test' }), {
+				additionalContext: 'First context.\n\nSecond context.',
+			});
+		});
 	});
 
 	// ---- parsedPluginsEqual ---------------------------------------------
