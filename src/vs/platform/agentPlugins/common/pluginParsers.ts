@@ -814,6 +814,8 @@ const HOOK_TYPE_MAP: Record<string, string> = {
 	'afterFileEdit': 'AfterFileEdit',
 	// Cursor afterAgentResponse — closest Copilot SessionHooks is onAgentStop.
 	'afterAgentResponse': 'AfterAgentResponse',
+	// Cursor workspaceOpen — Agent Host fires once at session start with a workspace.
+	'workspaceOpen': 'WorkspaceOpen',
 };
 
 /**
