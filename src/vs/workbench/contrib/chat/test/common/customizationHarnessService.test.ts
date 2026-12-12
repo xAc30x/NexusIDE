@@ -12,7 +12,9 @@ import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { AGENT_BUILTIN_CUSTOMIZATION_SCHEME } from '../../../../../platform/agentHost/common/agentHostCustomizationUri.js';
 import { toAgentHostUri } from '../../../../../platform/agentHost/common/agentHostUri.js';
+import { AICustomizationManagementSection } from '../../common/aiCustomizationWorkspaceService.js';
 import { CustomizationHarnessServiceBase, createVSCodeHarnessDescriptor, ICustomizationItemProvider, IHarnessDescriptor, ICustomizationItem } from '../../common/customizationHarnessService.js';
+import { AGENT_MD_FILENAME, CLAUDE_MD_FILENAME } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType, Target } from '../../common/promptSyntax/promptTypes.js';
 import { ICustomAgent, IPromptsService, PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { SessionType } from '../../common/chatSessionsService.js';
@@ -30,6 +32,14 @@ suite('CustomizationHarnessService', () => {
 		store.add(service);
 		return service;
 	}
+
+	suite('createVSCodeHarnessDescriptor', () => {
+		test('Rules section offers AGENTS.md and CLAUDE.md root shortcuts', () => {
+			const descriptor = createVSCodeHarnessDescriptor();
+			const shortcuts = descriptor.sectionOverrides?.get(AICustomizationManagementSection.Instructions)?.rootFileShortcuts;
+			assert.deepStrictEqual(shortcuts, [AGENT_MD_FILENAME, CLAUDE_MD_FILENAME]);
+		});
+	});
 
 	const testSessionType1 = 'test-session-type1';
 	//const testSessionType2 = 'test-session-type2';
