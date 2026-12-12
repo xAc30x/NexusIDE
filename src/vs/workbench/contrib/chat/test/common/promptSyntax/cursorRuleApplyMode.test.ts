@@ -64,13 +64,21 @@ suite('cursorRuleApplyMode', () => {
 			'Help review.',
 			'',
 		].join('\n');
-		const agent = applyCursorRuleModeToContent(input, 'agent');
+		const agent = applyCursorRuleModeToContent(input, 'agent', { description: 'When reviewing PRs' });
 		assert.ok(!agent.includes('alwaysApply:'));
 		assert.ok(!agent.includes('globs:'));
-		assert.ok(agent.includes('description: Review help'));
+		assert.match(agent, /^description:\s*"?When reviewing PRs"?$/m);
+		assert.strictEqual(getCursorRuleApplyMode(undefined, 'When reviewing PRs'), 'agent');
 
 		const manual = applyCursorRuleModeToContent(input, 'manual');
 		assert.ok(!manual.includes('alwaysApply:'));
 		assert.ok(!manual.includes('globs:'));
+		assert.ok(!manual.includes('description:'));
+		assert.strictEqual(getCursorRuleApplyMode(undefined, undefined), 'manual');
+	});
+
+	test('applyCursorRuleModeToContent defaults Agent Requested description when omitted', () => {
+		const out = applyCursorRuleModeToContent('Body only\n', 'agent');
+		assert.match(out, /^description:\s*"?Agent-requested rule"?$/m);
 	});
 });

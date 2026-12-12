@@ -40,23 +40,28 @@ const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
 
 /**
  * Rewrites Cursor rule frontmatter for the selected apply mode.
- * Preserves unrelated keys (including `description` unless clearing agent-only coupling is needed).
- * `auto` uses `globs` (default all-files glob when none provided and none already present).
+ * `auto` uses `globs`; `agent` uses `description` (Cursor Agent Requested);
+ * `manual` clears description so it is not classified as Agent Requested.
  */
 export function applyCursorRuleModeToContent(
 	content: string,
 	mode: CursorRuleApplyMode,
-	options?: { readonly globs?: string },
+	options?: { readonly globs?: string; readonly description?: string },
 ): string {
 	const match = FRONTMATTER_RE.exec(content);
 	if (!match) {
 		const body = content.replace(/^\uFEFF/, '');
-		const fm = buildFrontmatterBlock({}, mode, options?.globs);
+		const fm = buildFrontmatterBlock({}, mode, options?.globs, options?.description);
 		return `---\n${fm}---\n${body.startsWith('\n') ? body.slice(1) : body}`;
 	}
 
 	const existing = parseSimpleYamlMap(match[1]);
-	const fm = buildFrontmatterBlock(existing, mode, options?.globs ?? existing['globs']);
+	const fm = buildFrontmatterBlock(
+		existing,
+		mode,
+		options?.globs ?? existing['globs'],
+		options?.description ?? existing['description'],
+	);
 	return content.slice(0, match.index) + `---\n${fm}---` + content.slice(match.index + match[0].length);
 }
 
@@ -64,6 +69,7 @@ function buildFrontmatterBlock(
 	existing: Record<string, string>,
 	mode: CursorRuleApplyMode,
 	globsValue: string | undefined,
+	descriptionValue: string | undefined,
 ): string {
 	const next: Record<string, string> = { ...existing };
 	delete next['alwaysApply'];
@@ -79,9 +85,14 @@ function buildFrontmatterBlock(
 			next['globs'] = needsYamlQuotes(globs) ? JSON.stringify(globs) : globs;
 			break;
 		}
-		case 'agent':
+		case 'agent': {
+			const description = (descriptionValue?.trim() || 'Agent-requested rule');
+			next['description'] = needsYamlQuotes(description) ? JSON.stringify(description) : description;
+			break;
+		}
 		case 'manual':
-			// neither alwaysApply nor globs — agent uses description; manual is mention-only
+			// Mention-only: clear description so getCursorRuleApplyMode stays Manual.
+			delete next['description'];
 			break;
 	}
 
