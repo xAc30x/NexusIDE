@@ -21,7 +21,8 @@ import { ILogService, NullLogService } from '../../../../../../platform/log/comm
 import { INotificationService } from '../../../../../../platform/notification/common/notification.js';
 import { TestNotificationService } from '../../../../../../platform/notification/test/common/testNotificationService.js';
 import { IUserDataSyncEnablementService } from '../../../../../../platform/userDataSync/common/userDataSync.js';
-import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
+import { IWorkspaceContextService, toWorkspaceFolder, Workspace } from '../../../../../../platform/workspace/common/workspace.js';
+import { TestContextService } from '../../../../../test/common/workbenchTestServices.js';
 import { INewPromptOptions, NEW_CURSOR_RULE_COMMAND_ID, NEW_INSTRUCTIONS_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
 import { getTarget } from '../../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 import { PromptsType, Target } from '../../../common/promptSyntax/promptTypes.js';
@@ -47,7 +48,7 @@ suite('New Cursor Rule command', () => {
 		instantiationService.stub(IQuickInputService, { input: async () => ' style ' });
 		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
 		instantiationService.stub(ILogService, new NullLogService());
-		instantiationService.stub(INotificationService, { prompt: () => undefined });
+		instantiationService.stub(INotificationService, new TestNotificationService());
 		instantiationService.stub(ICommandService, {
 			executeCommand: async (id, args) => {
 				const command = CommandsRegistry.getCommand(id)!;
@@ -58,9 +59,7 @@ suite('New Cursor Rule command', () => {
 			isResourceEnablementConfigured: () => true,
 			isEnabled: () => false,
 		});
-		instantiationService.stub(IWorkspaceContextService, {
-			getWorkspace: () => ({ folders: [{ uri: workspaceRoot, name: 'workspace', index: 0 }] }),
-		});
+		instantiationService.stub(IWorkspaceContextService, new TestContextService(new Workspace('test', [toWorkspaceFolder(workspaceRoot)])));
 		store.add(registerNewPromptFileActions());
 		return { instantiationService, fileService };
 	}
