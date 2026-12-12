@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_PROMPT_SOURCE_FOLDERS, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_PROMPT_SOURCE_FOLDERS, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
@@ -98,6 +98,8 @@ suite('promptFileLocations', function () {
 		test('.md files in .cursor/agents/ are Cursor custom agents', () => {
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/agents/reviewer.md')), PromptsType.agent);
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.nexuside/agents/shipper.md')), PromptsType.agent);
+			assert.strictEqual(getPromptFileType(URI.file('/Users/legomushroom/.cursor/agents/reviewer.md')), PromptsType.agent);
+			assert.strictEqual(getPromptFileType(URI.file('/Users/legomushroom/.nexuside/agents/shipper.md')), PromptsType.agent);
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/agents/README.md')), undefined);
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/agents/nested/reviewer.md')), undefined);
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/other/reviewer.md')), undefined);
@@ -296,6 +298,8 @@ suite('promptFileLocations', function () {
 				CURSOR_AGENTS_SOURCE_FOLDER,
 				NEXUS_AGENTS_SOURCE_FOLDER,
 				COPILOT_USER_AGENTS_SOURCE_FOLDER,
+				CURSOR_USER_AGENTS_SOURCE_FOLDER,
+				NEXUS_USER_AGENTS_SOURCE_FOLDER,
 				'~/' + CLAUDE_AGENTS_SOURCE_FOLDER,
 			]);
 		});
