@@ -7680,6 +7680,7 @@ suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
 			...makeOptions('toolu_inner'),
 			agentID: 'agent-hex-1',
 		});
+		await tick();
 		ctx.agent.respondToPermissionRequest('toolu_inner', true);
 		await promise;
 

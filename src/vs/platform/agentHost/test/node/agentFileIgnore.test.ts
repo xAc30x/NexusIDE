@@ -8,10 +8,15 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
-import { AGENT_FILE_IGNORE_DENY_MESSAGE, isAgentFileToolPathIgnored, isIgnoredByAgentIgnoreTexts } from '../../node/agentFileIgnore.js';
+import { AGENT_FILE_IGNORE_DENY_MESSAGE, agentFileIgnoreRelativePath, isAgentFileToolPathIgnored, isIgnoredByAgentIgnoreTexts } from '../../node/agentFileIgnore.js';
 
 suite('agentFileIgnore', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('agentFileIgnoreRelativePath is undefined outside the workspace', () => {
+		assert.strictEqual(agentFileIgnoreRelativePath('/work', '/tmp/inner.txt'), undefined);
+		assert.strictEqual(agentFileIgnoreRelativePath('/work', '/work/src/a.ts'), 'src/a.ts');
+	});
 
 	test('matches .cursorignore patterns like Cursor agent file tools', () => {
 		assert.strictEqual(isIgnoredByAgentIgnoreTexts('secrets/token.env', ['secrets/\n']), true);
