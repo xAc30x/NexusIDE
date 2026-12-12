@@ -94,6 +94,36 @@ suite('AgentHostTabCompletionService', () => {
 		}), {});
 		assert.strictEqual(fetchCalls, 0);
 	});
+
+	test('reportTabFileEdit runs afterTabFileEdit commands', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-'));
+		const file = URI.file(join(root, 'main.ts'));
+		const runs: unknown[] = [];
+		const service = createService({
+			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
+			collectAfterTabFileEditCommands: async () => ['format-tab'],
+			runAfterTabFileEdit: async (commands, input) => {
+				runs.push({ commands, input });
+			},
+		});
+
+		const edits = [{
+			old_string: '',
+			new_string: '1;',
+			range: { start_line_number: 1, start_column: 11, end_line_number: 1, end_column: 11 },
+			old_line: 'const x = ',
+			new_line: 'const x = 1;',
+		}];
+		await service.reportTabFileEdit({
+			resource: file.toString(),
+			workspaceFolder: root,
+			edits,
+		});
+		assert.deepStrictEqual(runs, [{
+			commands: ['format-tab'],
+			input: { file_path: file.fsPath, edits },
+		}]);
+	});
 });
 
 function createService(opts: {
@@ -102,6 +132,8 @@ function createService(opts: {
 	fetch?: typeof globalThis.fetch;
 	collectBeforeTabFileReadCommands?: () => Promise<readonly string[]>;
 	allowBeforeTabFileRead?: () => Promise<boolean>;
+	collectAfterTabFileEditCommands?: () => Promise<readonly string[]>;
+	runAfterTabFileEdit?: (commands: readonly string[], input: unknown) => Promise<void>;
 }): AgentHostTabCompletionService {
 	const configurationService = {
 		getRootValue(_schema: unknown, key: string) {
@@ -131,5 +163,7 @@ function createService(opts: {
 		opts.env ?? {},
 		opts.collectBeforeTabFileReadCommands ?? (async () => []),
 		opts.allowBeforeTabFileRead ?? (async () => true),
+		opts.collectAfterTabFileEditCommands ?? (async () => []),
+		opts.runAfterTabFileEdit ?? (async () => { }),
 	);
 }

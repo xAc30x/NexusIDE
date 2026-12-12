@@ -1064,6 +1064,23 @@ export interface IAgentService {
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<ISessionArtifact | undefined>;
 	/** One-shot Tab ghost-text completion (prefix/suffix → insertText). */
 	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
+	/** Notify the host that Tab accepted an insert (Cursor afterTabFileEdit). */
+	reportTabFileEdit?(request: {
+		readonly resource: string;
+		readonly workspaceFolder?: string;
+		readonly edits: readonly {
+			readonly old_string: string;
+			readonly new_string: string;
+			readonly range: {
+				readonly start_line_number: number;
+				readonly start_column: number;
+				readonly end_line_number: number;
+				readonly end_column: number;
+			};
+			readonly old_line: string;
+			readonly new_line: string;
+		}[];
+	}): Promise<void>;
 	/** Stops a chat's background work entry. Resolves false when it had already finished or is not tracked. */
 	stopBackgroundWork?(chat: URI, id: string): Promise<boolean>;
 	/** Answers a chat's pending shell authentication prompt; `undefined` cancels it. Resolves false when it had already ended. */
@@ -1518,6 +1535,23 @@ export interface IAgentConnection {
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<void>;
 	/** Requires the VS Code Tab completion capability advertised by initialize. */
 	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
+	/** Requires the VS Code Tab completion capability; fires Cursor afterTabFileEdit on the host. */
+	reportTabFileEdit?(request: {
+		readonly resource: string;
+		readonly workspaceFolder?: string;
+		readonly edits: readonly {
+			readonly old_string: string;
+			readonly new_string: string;
+			readonly range: {
+				readonly start_line_number: number;
+				readonly start_column: number;
+				readonly end_line_number: number;
+				readonly end_column: number;
+			};
+			readonly old_line: string;
+			readonly new_line: string;
+		}[];
+	}): Promise<void>;
 	/** Only for background work whose `_meta` the host marked stoppable. Resolves false when it had already finished. */
 	stopBackgroundWork?(chat: URI, id: string): Promise<boolean>;
 	/** Only for shell authentication prompts. `undefined` cancels the prompt. Resolves false when it had already ended. */

@@ -9,14 +9,20 @@ import { homedir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { isWindows } from '../../../../base/common/platform.js';
 
+type CursorTabHookName = 'beforeTabFileRead' | 'afterTabFileEdit';
+
 /**
- * Cursor `beforeTabFileRead` commands for Tab ghost-text. Project
- * `.cursor`/`.nexuside` hooks.json plus `~/.cursor/hooks.json`. Kept out of
- * Copilot SessionHooks — Tab is an IDE path, not an agent turn.
+ * Cursor Tab hooks from project `.cursor`/`.nexuside` hooks.json plus
+ * `~/.cursor/hooks.json`. Kept out of Copilot SessionHooks — Tab is an IDE
+ * path, not an agent turn.
  *
  * @see https://cursor.com/docs/hooks
  */
-export async function collectBeforeTabFileReadCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly string[]> {
+export async function collectCursorTabHookCommands(
+	hookName: CursorTabHookName,
+	workspaceFolder: string | undefined,
+	userHome: string = homedir(),
+): Promise<readonly string[]> {
 	const files: string[] = [];
 	if (workspaceFolder) {
 		files.push(join(workspaceFolder, '.cursor', 'hooks.json'));
@@ -31,12 +37,21 @@ export async function collectBeforeTabFileReadCommands(workspaceFolder: string |
 			continue;
 		}
 		seen.add(file);
-		commands.push(...await readBeforeTabFileReadCommands(file));
+		commands.push(...await readHookCommands(file, hookName));
 	}
 	return commands;
 }
 
-async function readBeforeTabFileReadCommands(filePath: string): Promise<readonly string[]> {
+/** @deprecated Prefer {@link collectCursorTabHookCommands}. */
+export async function collectBeforeTabFileReadCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly string[]> {
+	return collectCursorTabHookCommands('beforeTabFileRead', workspaceFolder, userHome);
+}
+
+export async function collectAfterTabFileEditCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly string[]> {
+	return collectCursorTabHookCommands('afterTabFileEdit', workspaceFolder, userHome);
+}
+
+async function readHookCommands(filePath: string, hookName: CursorTabHookName): Promise<readonly string[]> {
 	let raw: unknown;
 	try {
 		raw = JSON.parse(await fs.readFile(filePath, 'utf8'));
@@ -50,7 +65,7 @@ async function readBeforeTabFileReadCommands(filePath: string): Promise<readonly
 	if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) {
 		return [];
 	}
-	const entries = (hooks as { beforeTabFileRead?: unknown }).beforeTabFileRead;
+	const entries = (hooks as Record<string, unknown>)[hookName];
 	if (!Array.isArray(entries)) {
 		return [];
 	}
@@ -70,6 +85,22 @@ async function readBeforeTabFileReadCommands(filePath: string): Promise<readonly
 export interface IBeforeTabFileReadInput {
 	readonly file_path: string;
 	readonly content: string;
+}
+
+export interface IAfterTabFileEditInput {
+	readonly file_path: string;
+	readonly edits: readonly {
+		readonly old_string: string;
+		readonly new_string: string;
+		readonly range: {
+			readonly start_line_number: number;
+			readonly start_column: number;
+			readonly end_line_number: number;
+			readonly end_column: number;
+		};
+		readonly old_line: string;
+		readonly new_line: string;
+	}[];
 }
 
 /**
@@ -101,6 +132,27 @@ export async function allowBeforeTabFileRead(
 		}
 	}
 	return true;
+}
+
+/**
+ * Runs Cursor afterTabFileEdit commands (audit/format). Fail-open; no output schema.
+ */
+export async function runAfterTabFileEdit(
+	commands: readonly string[],
+	input: IAfterTabFileEditInput,
+	runCommand: (command: string, stdin: string) => Promise<string> = runShellCommand,
+): Promise<void> {
+	if (!commands.length) {
+		return;
+	}
+	const stdin = JSON.stringify(input);
+	for (const command of commands) {
+		try {
+			await runCommand(command, stdin);
+		} catch {
+			// Fail-open: after hooks are non-blocking.
+		}
+	}
 }
 
 function runShellCommand(command: string, stdin: string): Promise<string> {

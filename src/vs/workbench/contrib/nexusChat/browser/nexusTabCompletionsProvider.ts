@@ -7,14 +7,25 @@ import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { Position } from '../../../../editor/common/core/position.js';
 import { Range } from '../../../../editor/common/core/range.js';
-import { InlineCompletionContext, InlineCompletions, InlineCompletionsProvider } from '../../../../editor/common/languages.js';
+import {
+	InlineCompletion,
+	InlineCompletionContext,
+	InlineCompletionEndOfLifeReason,
+	InlineCompletionEndOfLifeReasonKind,
+	InlineCompletions,
+	InlineCompletionsDisposeReason,
+	InlineCompletionsProvider,
+	LifetimeSummary,
+} from '../../../../editor/common/languages.js';
 import { ITextModel } from '../../../../editor/common/model.js';
 import { ILanguageFeaturesService } from '../../../../editor/common/services/languageFeatures.js';
 import { localize } from '../../../../nls.js';
 import { IAgentHostService } from '../../../../platform/agentHost/common/agentService.js';
 import {
+	buildTabAcceptedEdit,
 	clipTabContext,
 	clipTabSuffix,
+	ITabAcceptedEdit,
 	NEXUS_TAB_COMPLETIONS_SETTING_ID,
 	nexusTabCompletionGateReason,
 } from '../../../../platform/agentHost/common/tabCompletion.js';
@@ -40,7 +51,15 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 
 const NEXUS_TAB_GROUP_ID = 'nexus-tab';
 
-export class NexusTabCompletionsProvider implements InlineCompletionsProvider<InlineCompletions> {
+interface INexusTabInlineCompletion extends InlineCompletion {
+	readonly insertText: string;
+	readonly range: Range;
+	readonly nexusAfterTabEdit?: ITabAcceptedEdit;
+	readonly nexusWorkspaceFolder?: string;
+	readonly nexusResource?: string;
+}
+
+export class NexusTabCompletionsProvider implements InlineCompletionsProvider<InlineCompletions<INexusTabInlineCompletion>> {
 
 	readonly groupId = NEXUS_TAB_GROUP_ID;
 
@@ -56,7 +75,7 @@ export class NexusTabCompletionsProvider implements InlineCompletionsProvider<In
 		position: Position,
 		_context: InlineCompletionContext,
 		token: CancellationToken,
-	): Promise<InlineCompletions | undefined> {
+	): Promise<InlineCompletions<INexusTabInlineCompletion> | undefined> {
 		const gate = nexusTabCompletionGateReason({
 			enabled: this._configurationService.getValue<boolean>(NEXUS_TAB_COMPLETIONS_SETTING_ID) !== false,
 			workspaceTrusted: this._workspaceTrustService.isWorkspaceTrusted(),
@@ -88,15 +107,49 @@ export class NexusTabCompletionsProvider implements InlineCompletionsProvider<In
 			return undefined;
 		}
 
+		const range = Range.fromPositions(position, position);
+		const oldLine = model.getLineContent(position.lineNumber);
+		const edit = buildTabAcceptedEdit({
+			insertText: result.insertText,
+			startLineNumber: range.startLineNumber,
+			startColumn: range.startColumn,
+			endLineNumber: range.endLineNumber,
+			endColumn: range.endColumn,
+			replacedText: '',
+			oldLine,
+		});
+
 		return {
 			items: [{
 				insertText: result.insertText,
-				range: Range.fromPositions(position, position),
+				range,
+				nexusAfterTabEdit: edit,
+				nexusWorkspaceFolder: folder?.uri.scheme === 'file' ? folder.uri.fsPath : undefined,
+				nexusResource: model.uri.toString(),
 			}],
 		};
 	}
 
-	disposeInlineCompletions(): void { }
+	handleEndOfLifetime(
+		_completions: InlineCompletions<INexusTabInlineCompletion>,
+		item: INexusTabInlineCompletion,
+		reason: InlineCompletionEndOfLifeReason<INexusTabInlineCompletion>,
+		_lifetimeSummary: LifetimeSummary,
+	): void {
+		if (reason.kind !== InlineCompletionEndOfLifeReasonKind.Accepted) {
+			return;
+		}
+		if (!item.nexusAfterTabEdit || !item.nexusResource || !this._agentHostService.reportTabFileEdit) {
+			return;
+		}
+		void this._agentHostService.reportTabFileEdit({
+			resource: item.nexusResource,
+			workspaceFolder: item.nexusWorkspaceFolder,
+			edits: [item.nexusAfterTabEdit],
+		});
+	}
+
+	disposeInlineCompletions(_completions: InlineCompletions<INexusTabInlineCompletion>, _reason: InlineCompletionsDisposeReason): void { }
 
 	toString(): string {
 		return 'NexusTabCompletionsProvider';
