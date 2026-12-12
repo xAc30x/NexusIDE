@@ -1096,6 +1096,29 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(await hooks.onPreMcpToolCall!(input, { sessionId: 'test' }), expected);
 		});
 
+		test('AfterMCPExecution runs on PostToolUse only for tracked MCP tool calls', async () => {
+			const expected = { additionalContext: 'mcp audited' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('AfterMCPExecution', command)]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.ok(hooks.onPreMcpToolCall);
+			await hooks.onPreMcpToolCall!({
+				timestamp: new Date(0), workingDirectory: '/', sessionId: 'test',
+				toolCallId: 'mcp-1', serverName: 'demo', toolName: 'search', arguments: {},
+			}, { sessionId: 'test' });
+
+			assert.deepStrictEqual(
+				await hooks.onPostToolUse!({ toolName: 'search', toolCallId: 'mcp-1', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
+			);
+			assert.strictEqual(
+				await hooks.onPostToolUse!({ toolName: 'bash', toolCallId: 'shell-1', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
+
 		test('BeforeReadFile runs only for view tools', async () => {
 			const expected = { permissionDecision: 'ask' as const, permissionDecisionReason: 'secrets' };
 			const { command, cleanup } = echoJsonCmd(expected);

@@ -98,7 +98,6 @@ suite('cursorCompatHookScan', () => {
 	test('missing files and non-executable Cursor-only events yield no groups', async () => {
 		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
 			hooks: {
-				afterMCPExecution: [{ command: 'echo mcp-after' }],
 				afterAgentThought: [{ command: 'echo thought' }],
 				beforeTabFileRead: [{ command: 'echo tab-read' }],
 			},
@@ -107,5 +106,17 @@ suite('cursorCompatHookScan', () => {
 		const groups = await scanCursorCompatHooks(workspace, userHome, fileService);
 
 		assert.deepStrictEqual(groups, []);
+	});
+
+	test('parses afterMCPExecution for Copilot PostToolUse tracking', async () => {
+		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
+			hooks: { afterMCPExecution: [{ command: 'echo mcp-after' }] },
+		}));
+
+		const groups = await scanCursorCompatHooks(workspace, userHome, fileService);
+
+		assert.deepStrictEqual(groups.map(g => ({ type: g.type, command: g.commands[0]?.command })), [
+			{ type: 'AfterMCPExecution', command: 'echo mcp-after' },
+		]);
 	});
 });
