@@ -1113,6 +1113,41 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(await hooks.onPreToolUse!(otherInput, { sessionId: 'test' }), undefined);
 		});
 
+		test('BeforeShellExecution maps Cursor permission deny onto PreToolUse', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'blocked by policy' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'rm -rf /' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by policy',
+			});
+		});
+
+		test('BeforeShellExecution failClosed denies when the hook crashes', async () => {
+			const hooks = toSdkHooks([{
+				type: 'BeforeShellExecution',
+				commands: [{ command: 'node -e "process.exit(1)"', failClosed: true }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'BeforeShellExecution',
+				customization: stubHookCustomization('BeforeShellExecution'),
+			}]);
+			const shellInput = { toolName: 'local_shell', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.length > 0);
+		});
+
+		test('BeforeShellExecution without failClosed stays open when the hook crashes', async () => {
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', 'node -e "process.exit(1)"')]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.strictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), undefined);
+		});
+
 		test('AfterShellExecution runs only for shell tools', async () => {
 			const expected = { additionalContext: 'audited' };
 			const { command, cleanup } = echoJsonCmd(expected);

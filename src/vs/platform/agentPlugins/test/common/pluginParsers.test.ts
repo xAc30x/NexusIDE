@@ -517,6 +517,12 @@ suite('pluginParsers', () => {
 
 			assert.strictEqual(IParsedHookCommand.isEquals(left, right), false);
 		});
+
+		test('returns false when failClosed differs', () => {
+			const left: IParsedHookCommand = { command: 'echo hi', failClosed: true };
+			const right: IParsedHookCommand = { command: 'echo hi' };
+			assert.strictEqual(IParsedHookCommand.isEquals(left, right), false);
+		});
 	});
 
 	suite('toParsedAgent / toParsedSkill', () => {
@@ -989,6 +995,18 @@ suite('pluginParsers', () => {
 				{ type: 'AfterAgentResponse', originalId: 'afterAgentResponse', commands: ['echo response'] },
 				{ type: 'WorkspaceOpen', originalId: 'workspaceOpen', commands: ['echo open'] },
 			]);
+		});
+
+		test('preserves Cursor failClosed on beforeShellExecution commands', () => {
+			const groups = parse({
+				hooks: {
+					beforeShellExecution: [{ command: 'echo gate', failClosed: true }],
+				},
+			});
+			assert.strictEqual(groups.length, 1);
+			assert.strictEqual(groups[0].type, 'BeforeShellExecution');
+			assert.strictEqual(groups[0].commands[0].command, 'echo gate');
+			assert.strictEqual(groups[0].commands[0].failClosed, true);
 		});
 
 		test('recognizes a userPromptTransformed-only hook file', () => {
