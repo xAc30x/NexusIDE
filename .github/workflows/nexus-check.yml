@@ -14,7 +14,7 @@
 name: NexusIDE check
 
 on:
-  # Every pull request (including stacked feature bases), not only PRs into main.
+  # Every pull request (including stacked Cursor-parity feature bases), not only PRs into main.
   pull_request:
   push:
     branches: [main]
