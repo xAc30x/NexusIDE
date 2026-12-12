@@ -56,6 +56,7 @@ import { ICopilotAccountService } from './copilotAccountService.js';
 import type { CopilotAccountContext } from '../../common/copilotAccountContext.js';
 import { reconcileCopilotConnectors, type ICopilotConnectorServers } from './copilotConnectors.js';
 import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toSdkClientToolName, toSdkCustomAgents, toSdkHooks, toSdkInstructionDirectories, toSdkMcpServers, toSdkMcpServersFromConfigMap, toSdkSkillDirectories, type ISdkCustomAgentResource } from './copilotPluginConverters.js';
+import { scanCursorCompatHooks } from './customizations/scan/cursorCompatHookScan.js';
 import { buildCopilotBuiltinAgents, COPILOT_BUILTIN_AGENT_NAMES } from './copilotBuiltinAgents.js';
 import { createCopilotSkillProvider } from './copilotBuiltinSkills.js';
 import { CopilotSessionWrapper, type ICopilotByokSessionConfig } from './copilotSessionWrapper.js';
@@ -1659,8 +1660,17 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 				this._logService.warn(`[Copilot:${plan.sessionId}] Skipping unavailable plugin directory: ${directory.fsPath}`);
 				return undefined;
 			}));
+		// Cursor/NexusIDE hooks.json → SessionHooks handlers (overlapping events only).
+		// Project files need repository trust; ~/.cursor/hooks.json follows user-hook rules.
+		const cursorCompatHooksPromise = !hooksEnabled || plan.workspace?.kind === 'virtual'
+			? Promise.resolve([])
+			: scanCursorCompatHooks(
+				repositoryHooksEnabled ? plan.workingDirectory : undefined,
+				URI.file(homedir()),
+				this._fileService,
+			);
 		// These are independent, so resolve them concurrently rather than paying each in turn.
-		const [externalByok, shellTools, pluginCustomAgents, computerUseTools, pluginDirectories] = await Promise.all([byokPromise, shellToolsPromise, customAgentsPromise, computerUseToolsPromise, pluginDirectoriesPromise]);
+		const [externalByok, shellTools, pluginCustomAgents, computerUseTools, pluginDirectories, cursorCompatHooks] = await Promise.all([byokPromise, shellToolsPromise, customAgentsPromise, computerUseToolsPromise, pluginDirectoriesPromise, cursorCompatHooksPromise]);
 		if (externalByok.models?.length) {
 			// The provider base URL carries the proxy's host:port, which correlates a
 			// session with its `ByokLmProxyService` bind when reading logs.
@@ -1919,7 +1929,8 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 				// The runtime loads `.github/hooks` whenever this is on and leaves the trust check to the host.
 				enableRepositoryHooks: repositoryHooksEnabled,
 				// VS Code's own callbacks stay registered when hooks are off.
-				handlers: toSdkHooks(hooksEnabled ? pluginsWithoutDirs.flatMap(p => p.hooks) : [], {
+				// Cursor/NexusIDE `.cursor/hooks.json` overlapping events run as handlers (not hookDirectories).
+				handlers: toSdkHooks(hooksEnabled ? [...pluginsWithoutDirs.flatMap(p => p.hooks), ...cursorCompatHooks] : [], {
 					onPreToolUse: input => runtime.handlePreToolUse(input),
 					onPostToolUse: input => runtime.handlePostToolUse(input),
 					onPostToolUseFailure: input => runtime.handlePostToolUseFailure(input),

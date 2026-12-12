@@ -955,6 +955,26 @@ suite('pluginParsers', () => {
 			]);
 		});
 
+		test('maps Cursor overlapping aliases (stop, beforeSubmitPrompt, postToolUseFailure)', () => {
+			const groups = parse({
+				hooks: {
+					stop: [{ command: 'echo stop' }],
+					beforeSubmitPrompt: [{ command: 'echo prompt' }],
+					postToolUseFailure: [{ command: 'echo fail' }],
+					beforeShellExecution: [{ command: 'echo shell' }],
+				},
+			});
+			assert.deepStrictEqual(groups.map(g => ({
+				type: g.type,
+				originalId: g.originalId,
+				commands: g.commands.map(c => c.command),
+			})), [
+				{ type: 'Stop', originalId: 'stop', commands: ['echo stop'] },
+				{ type: 'UserPromptSubmit', originalId: 'beforeSubmitPrompt', commands: ['echo prompt'] },
+				{ type: 'ErrorOccurred', originalId: 'postToolUseFailure', commands: ['echo fail'] },
+			]);
+		});
+
 		test('recognizes a userPromptTransformed-only hook file', () => {
 			const groups = parse({ hooks: { userPromptTransformed: [{ type: 'command', command: 'echo context' }] } });
 			assert.deepStrictEqual(groups.map(group => ({ type: group.type, originalId: group.originalId, commands: group.commands.map(command => command.command) })), [
