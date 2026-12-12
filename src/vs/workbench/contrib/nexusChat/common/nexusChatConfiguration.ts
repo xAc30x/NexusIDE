@@ -23,12 +23,14 @@ export const NEXUS_CHAT_CONFIGURATION_DEFAULTS: Readonly<Record<string, unknown>
 	[ChatConfiguration.WelcomePageSignInEnabled]: false,
 	'workbench.welcomePage.experimentalOnboarding': false,
 	// Cursor-shaped chrome: Nexus Dark theme, AI chat on the secondary side bar,
-	// and a denser activity bar / icon-only secondary title (Cursor-like density).
+	// denser activity bar / icon-only secondary title, and no title-bar layout
+	// control (Cursor hides those VS Code toggles by default).
 	'workbench.colorTheme': 'Nexus Dark',
 	'workbench.preferredDarkColorTheme': 'Nexus Dark',
 	'workbench.secondarySideBar.defaultVisibility': 'visible',
 	'workbench.activityBar.compact': true,
 	'workbench.secondarySideBar.showLabels': false,
+	'workbench.layoutControl.enabled': false,
 };
 
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE = 'NexusIDE';
