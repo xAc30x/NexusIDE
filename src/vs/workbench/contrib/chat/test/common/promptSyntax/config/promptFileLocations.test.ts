@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { CURSOR_COMMANDS_SOURCE_FOLDER, DEFAULT_PROMPT_SOURCE_FOLDERS, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_COMMANDS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_USER_COMMANDS_SOURCE_FOLDER, DEFAULT_PROMPT_SOURCE_FOLDERS, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_USER_COMMANDS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
@@ -91,6 +91,8 @@ suite('promptFileLocations', function () {
 		test('.md files in .cursor/commands/ are Cursor slash-command prompts', () => {
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/commands/review.md')), PromptsType.prompt);
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.nexuside/commands/ship.md')), PromptsType.prompt);
+			assert.strictEqual(getPromptFileType(URI.file('/Users/legomushroom/.cursor/commands/review.md')), PromptsType.prompt);
+			assert.strictEqual(getPromptFileType(URI.file('/Users/legomushroom/.nexuside/commands/ship.md')), PromptsType.prompt);
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/commands/README.md')), undefined);
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/other/review.md')), undefined);
 		});
@@ -271,6 +273,8 @@ suite('promptFileLocations', function () {
 				PROMPT_DEFAULT_SOURCE_FOLDER,
 				CURSOR_COMMANDS_SOURCE_FOLDER,
 				NEXUS_COMMANDS_SOURCE_FOLDER,
+				CURSOR_USER_COMMANDS_SOURCE_FOLDER,
+				NEXUS_USER_COMMANDS_SOURCE_FOLDER,
 			]);
 		});
 	});
