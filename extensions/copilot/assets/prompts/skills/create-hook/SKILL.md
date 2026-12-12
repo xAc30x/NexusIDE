@@ -6,7 +6,7 @@ disable-model-invocation: true
 ---
 Related skill: `agent-customization`. Load and follow **hooks.md** for template and principles.
 
-Guide the user to create a hook in `.github/hooks/`.
+Guide the user to create a hook configuration.
 
 ## Extract from Conversation
 First, review the conversation history. If the user has been expressing concerns about agent behavior (e.g., "don't run this command", "always check before doing X", "inject this context"), generalize that into a hook. Extract:
@@ -16,16 +16,24 @@ First, review the conversation history. If the user has been expressing concerns
 
 ## Clarify if Needed
 If no clear policy need emerges from the conversation, clarify:
-- What event should trigger this hook? (e.g. PreToolUse, SessionStart, Stop)
+- What event should trigger this hook? (Cursor names like `beforeShellExecution`, `beforeSubmitPrompt`, `stop`, or VS Code/Copilot names)
 - Should it block, warn, or inject context?
 - Does it need a companion script?
+- Cursor project hooks (`.cursor/hooks.json`) or VS Code hooks (`.github/hooks/`)?
+
+## Path and format (prefer Cursor)
+- Prefer workspace hooks at `.cursor/hooks.json` (and companion scripts under `.cursor/hooks/`).
+- User-scoped Cursor hooks go under `~/.cursor/hooks.json` when requested.
+- NexusIDE also discovers `.nexuside/hooks.json`.
+- Use `.github/hooks/*.json` only when the user explicitly asks for VS Code / Copilot CLI hook files.
+- Cursor entries are `{ "command": "..." }` (type optional). Prefer Cursor event names from the hooks reference.
 
 ## Path Conventions
 - Hook commands and companion scripts run with `cwd` defaulting to the workspace root (when a workspace folder is available); otherwise `cwd` falls back to the user home directory. Relative paths resolve from `cwd`. Absolute paths are fine when intentional — just be deliberate about which you use.
 - Do not use environment variables for pathing. The only exception is plugin-provided environment variables in hooks shipped as part of an agent plugin; never use environment variables for pathing outside of a plugin context.
 
 ## Iterate
-1. Draft the hook JSON (and any scripts) and save them.
+1. Draft or merge into the hooks JSON (and any scripts) and save them.
 2. Identify the most ambiguous or weak parts and ask about those.
 3. Once finalized, summarize what the hook enforces, suggest ways to test it, and propose related customizations to create next.
 
