@@ -44,6 +44,8 @@ import {
 	NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING,
 	NEXUS_MODE_MENU_COMMAND_ID,
 	NEXUS_MODE_MENU_KEYBINDING,
+	NEXUS_CHAT_SETTINGS_COMMAND_ID,
+	NEXUS_CHAT_SETTINGS_KEYBINDING,
 } from '../../browser/nexusChatKeybindings.js';
 suite('NexusChatKeybindings', () => {
 
@@ -66,7 +68,7 @@ suite('NexusChatKeybindings', () => {
 		SessionHasMultipleOpenChatsContext,
 	);
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean; toggleQueryDetails?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -172,6 +174,12 @@ suite('NexusChatKeybindings', () => {
 			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
 		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_CHAT_SETTINGS_COMMAND_ID,
+			primary: NEXUS_CHAT_SETTINGS_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ChatContextKeys.enabled,
+		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
 				id: 'expandLineSelection',
@@ -259,6 +267,14 @@ suite('NexusChatKeybindings', () => {
 				when: ContextKeyExpr.has('editorTextFocus'),
 			}));
 		}
+		if (extra.toggleQueryDetails) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.search.toggleQueryDetails',
+				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyJ,
+				weight: KeybindingWeight.WorkbenchContrib,
+				when: ContextKeyExpr.has('searchViewletFocus'),
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
@@ -272,6 +288,7 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_NEXT_CHAT_COMMAND_ID,
 			NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
 			NEXUS_MODE_MENU_COMMAND_ID,
+			NEXUS_CHAT_SETTINGS_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
@@ -283,6 +300,7 @@ suite('NexusChatKeybindings', () => {
 			'actions.findWithSelection',
 			'editor.action.quickFix',
 			'editor.action.commentLine',
+			'workbench.action.search.toggleQueryDetails',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -695,5 +713,32 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_MODEL_LOOP_KEYBINDING),
 		);
 		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_SWITCH_MODEL_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+J opens Chat Settings when AI chat is enabled', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true }),
+			[],
+			dispatch(NEXUS_CHAT_SETTINGS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CHAT_SETTINGS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+J beats search Toggle Query Details when AI chat is enabled', () => {
+		const result = resolver({ toggleQueryDetails: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, searchViewletFocus: true }),
+			[],
+			dispatch(NEXUS_CHAT_SETTINGS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CHAT_SETTINGS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+J does not open Chat Settings when AI chat is disabled', () => {
+		const result = resolver({ toggleQueryDetails: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: false, searchViewletFocus: true }),
+			[],
+			dispatch(NEXUS_CHAT_SETTINGS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.search.toggleQueryDetails');
 	});
 });
