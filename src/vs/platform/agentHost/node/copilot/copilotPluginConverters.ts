@@ -1203,9 +1203,12 @@ export function toSdkHooks(
 				}
 			}
 			if (beforeReadFileCommands.length && isFileReadTool(input.toolName)) {
-				const readGate = cursorReadFilePermissionResult(await runSessionHookCommands(beforeReadFileCommands, input));
-				if (readGate !== undefined) {
-					return readGate;
+				const matched = filterHooksByToolMatcher(beforeReadFileCommands, input.toolName) ?? [];
+				if (matched.length) {
+					const readGate = cursorReadFilePermissionResult(await runSessionHookCommands(matched, input));
+					if (readGate !== undefined) {
+						return readGate;
+					}
 				}
 			}
 			if (subagentStartCommands.length && isSubagentStartTool(input.toolName)) {
@@ -1238,8 +1241,11 @@ export function toSdkHooks(
 					pluginInput,
 				)
 				: undefined;
-			const fileEditResult = afterFileEditCommands.length && isFileEditTool(input.toolName)
-				? await runSessionHookCommands(afterFileEditCommands, pluginInput)
+			const matchedFileEdits = afterFileEditCommands.length && isFileEditTool(input.toolName)
+				? (filterHooksByToolMatcher(afterFileEditCommands, input.toolName) ?? [])
+				: [];
+			const fileEditResult = matchedFileEdits.length
+				? await runSessionHookCommands(matchedFileEdits, pluginInput)
 				: undefined;
 			const mcpResult = afterMcpCommands.length && takePendingMcpToolCall(input)
 				? await runSessionHookCommands(afterMcpCommands, pluginInput)

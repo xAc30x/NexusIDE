@@ -1341,6 +1341,47 @@ suite('copilotPluginConverters', () => {
 			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.length > 0);
 		});
 
+		test('BeforeReadFile matcher skips when tool type does not match Read', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'TabRead only' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeReadFile',
+				commands: [{ command, matcher: 'TabRead' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeReadFile',
+				customization: stubHookCustomization('BeforeReadFile'),
+			}]);
+			const viewInput = {
+				toolName: 'view',
+				toolArgs: { path: '/.env' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			};
+
+			assert.strictEqual(await hooks.onPreToolUse!(viewInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('BeforeReadFile matcher runs for Read tool type', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'Read gated' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeReadFile',
+				commands: [{ command, matcher: 'Read' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeReadFile',
+				customization: stubHookCustomization('BeforeReadFile'),
+			}]);
+
+			assert.deepStrictEqual(
+				await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/.env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				{
+					permissionDecision: 'deny',
+					permissionDecisionReason: 'Read gated',
+				},
+			);
+		});
+
 		test('AfterFileEdit runs only for edit tools', async () => {
 			const expected = { additionalContext: 'formatted' };
 			const { command, cleanup } = echoJsonCmd(expected);
@@ -1355,6 +1396,43 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(
 				await hooks.onPostToolUse!({ toolName: 'view', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
 				undefined,
+			);
+		});
+
+		test('AfterFileEdit matcher skips when tool type does not match Write', async () => {
+			const { command, cleanup } = echoJsonCmd({ additionalContext: 'should not run' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'AfterFileEdit',
+				commands: [{ command, matcher: 'TabWrite' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'afterFileEdit',
+				customization: stubHookCustomization('AfterFileEdit'),
+			}]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.strictEqual(
+				await hooks.onPostToolUse!({ toolName: 'edit', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
+
+		test('AfterFileEdit matcher runs for Write tool type', async () => {
+			const expected = { additionalContext: 'write matched' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'AfterFileEdit',
+				commands: [{ command, matcher: 'Write' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'afterFileEdit',
+				customization: stubHookCustomization('AfterFileEdit'),
+			}]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.deepStrictEqual(
+				await hooks.onPostToolUse!({ toolName: 'edit', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
 			);
 		});
 
