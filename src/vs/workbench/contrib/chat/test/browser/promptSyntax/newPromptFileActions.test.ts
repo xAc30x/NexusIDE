@@ -19,8 +19,11 @@ import { IEditorService } from '../../../../../services/editor/common/editorServ
 import { ICommandService } from '../../../../../../platform/commands/common/commands.js';
 import { ILogService, NullLogService } from '../../../../../../platform/log/common/log.js';
 import { INotificationService } from '../../../../../../platform/notification/common/notification.js';
+import { TestNotificationService } from '../../../../../../platform/notification/test/common/testNotificationService.js';
 import { IUserDataSyncEnablementService } from '../../../../../../platform/userDataSync/common/userDataSync.js';
-import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
+import { IWorkspaceContextService, toWorkspaceFolder } from '../../../../../../platform/workspace/common/workspace.js';
+import { Workspace } from '../../../../../../platform/workspace/test/common/testWorkspace.js';
+import { TestContextService } from '../../../../../test/common/workbenchTestServices.js';
 import { IPathService } from '../../../../../services/path/common/pathService.js';
 import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
 import { getAgentFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
@@ -47,11 +50,11 @@ suite('New Cursor User Agent', () => {
 		instantiationService.stub(IFileService, fileService);
 		instantiationService.stub(IQuickInputService, {
 			input: async () => ' reviewer ',
-			pick: async (items: readonly { folder: URI }[]) => items[0],
+			pick: async (items: any) => items[0],
 		});
 		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
 		instantiationService.stub(ILogService, new NullLogService());
-		instantiationService.stub(INotificationService, { prompt: () => undefined } as any);
+		instantiationService.stub(INotificationService, new TestNotificationService());
 		instantiationService.stub(IPathService, new TestPathService(userHome));
 		instantiationService.stub(ICommandService, {
 			executeCommand: async (id: string, args?: unknown) => {
@@ -114,7 +117,7 @@ suite('New Cursor Agent', () => {
 		instantiationService.stub(IQuickInputService, { input: async () => ' reviewer ' });
 		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
 		instantiationService.stub(ILogService, new NullLogService());
-		instantiationService.stub(INotificationService, { prompt: () => undefined } as any);
+		instantiationService.stub(INotificationService, new TestNotificationService());
 		instantiationService.stub(ICommandService, {
 			executeCommand: async (id: string, args?: unknown) => {
 				const command = CommandsRegistry.getCommand(id)!;
@@ -125,9 +128,7 @@ suite('New Cursor Agent', () => {
 			isResourceEnablementConfigured: () => true,
 			isEnabled: () => false,
 		} as any);
-		instantiationService.stub(IWorkspaceContextService, {
-			getWorkspace: () => ({ id: 'test', folders: [{ uri: workspaceRoot, name: 'workspace', index: 0 }] }),
-		} as any);
+		instantiationService.stub(IWorkspaceContextService, new TestContextService(new Workspace('test', [toWorkspaceFolder(workspaceRoot)])));
 		store.add(registerNewPromptFileActions());
 		return { instantiationService, fileService };
 	}
