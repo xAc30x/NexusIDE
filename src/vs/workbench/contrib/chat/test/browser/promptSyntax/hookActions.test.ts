@@ -69,8 +69,8 @@ suite('New Cursor Hook command', () => {
 		const { instantiationService, fileService } = setup();
 		let openedUri: URI | undefined;
 		instantiationService.stub(IEditorService, {
-			openEditor: async input => {
-				openedUri = (input as { resource: URI }).resource;
+			openEditor: async (input: { resource: URI }) => {
+				openedUri = input.resource;
 				return undefined;
 			},
 		} as any);
@@ -90,8 +90,8 @@ suite('New Cursor Hook command', () => {
 
 		let openedUri: URI | undefined;
 		instantiationService.stub(IEditorService, {
-			openEditor: async input => {
-				openedUri = (input as { resource: URI }).resource;
+			openEditor: async (input: { resource: URI }) => {
+				openedUri = input.resource;
 				return undefined;
 			},
 		} as any);
@@ -116,7 +116,7 @@ suite('New Cursor User Hook command', () => {
 		instantiationService.stub(IFileService, fileService);
 		instantiationService.stub(IPathService, new TestPathService(userHome));
 		instantiationService.stub(IQuickInputService, {
-			pick: async (items: readonly { file: URI }[]) => items[0],
+			pick: async (items: any) => items[0],
 		});
 		instantiationService.stub(INotificationService, { error: () => undefined } as any);
 		instantiationService.stub(IWorkspaceContextService, {
@@ -130,8 +130,8 @@ suite('New Cursor User Hook command', () => {
 		const { instantiationService, fileService } = setup();
 		let openedUri: URI | undefined;
 		instantiationService.stub(IEditorService, {
-			openEditor: async input => {
-				openedUri = (input as { resource: URI }).resource;
+			openEditor: async (input: { resource: URI }) => {
+				openedUri = input.resource;
 				return undefined;
 			},
 		} as any);
@@ -151,8 +151,8 @@ suite('New Cursor User Hook command', () => {
 
 		let openedUri: URI | undefined;
 		instantiationService.stub(IEditorService, {
-			openEditor: async input => {
-				openedUri = (input as { resource: URI }).resource;
+			openEditor: async (input: { resource: URI }) => {
+				openedUri = input.resource;
 				return undefined;
 			},
 		} as any);
