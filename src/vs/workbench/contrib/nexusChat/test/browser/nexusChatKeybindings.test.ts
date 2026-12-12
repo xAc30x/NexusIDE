@@ -18,6 +18,8 @@ import {
 	NEXUS_ATTACH_SELECTION_COMMAND_ID,
 	NEXUS_ATTACH_SELECTION_KEYBINDING,
 	NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	NEXUS_NEW_CHAT_COMMAND_ID,
+	NEXUS_NEW_CHAT_KEYBINDING,
 	NEXUS_OPEN_AGENT_COMMAND_ID,
 	NEXUS_OPEN_AGENT_KEYBINDING,
 	NEXUS_OPEN_CHAT_COMMAND_ID,
@@ -38,7 +40,7 @@ suite('NexusChatKeybindings', () => {
 		return USLayoutResolvedKeybinding.getDispatchStr(decoded.chords[0] as Parameters<typeof USLayoutResolvedKeybinding.getDispatchStr>[0])!;
 	}
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -58,6 +60,16 @@ suite('NexusChatKeybindings', () => {
 			primary: NEXUS_ATTACH_SELECTION_KEYBINDING,
 			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 			when: ContextKeyExpr.and(ChatContextKeys.enabled, ContextKeyExpr.has('editorTextFocus')),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_NEW_CHAT_COMMAND_ID,
+			primary: NEXUS_NEW_CHAT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatSession,
+				ChatContextKeys.inChatEditor.negate(),
+			),
 		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -99,15 +111,24 @@ suite('NexusChatKeybindings', () => {
 				when: ContextKeyExpr.has('editorFocus'),
 			}));
 		}
+		if (extra.reloadWindow) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.reloadWindow',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyR,
+				weight: KeybindingWeight.WorkbenchContrib,
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
 			NEXUS_ATTACH_SELECTION_COMMAND_ID,
+			NEXUS_NEW_CHAT_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
 			'workbench.action.chat.toggleSpeechToText',
 			'editor.action.selectHighlights',
+			'workbench.action.reloadWindow',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -190,5 +211,32 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_ATTACH_SELECTION_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_ATTACH_SELECTION_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+R starts a new chat inside a chat session', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: true, inChatEditor: false }),
+			[],
+			dispatch(NEXUS_NEW_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_NEW_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+R beats Reload Window inside a chat session', () => {
+		const result = resolver({ reloadWindow: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: true, inChatEditor: false }),
+			[],
+			dispatch(NEXUS_NEW_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_NEW_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+R does not start a new chat outside a chat session', () => {
+		const result = resolver({ reloadWindow: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: false }),
+			[],
+			dispatch(NEXUS_NEW_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.reloadWindow');
 	});
 });
