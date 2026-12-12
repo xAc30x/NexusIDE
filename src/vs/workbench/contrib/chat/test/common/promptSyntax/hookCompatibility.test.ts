@@ -300,4 +300,33 @@ suite('HookCompatibility', () => {
 			});
 		});
 	});
+
+	suite('Cursor hooks.json', () => {
+		const workspaceRoot = URI.file('/workspace');
+		const userHome = '/home/user';
+
+		test('parses Cursor command entries without an explicit type field', () => {
+			const result = parseHooksFromFile(
+				URI.file('/workspace/.cursor/hooks.json'),
+				{
+					version: 1,
+					hooks: {
+						sessionStart: [{ command: '.cursor/hooks/init.sh' }],
+						stop: [{ command: '.cursor/hooks/cleanup.sh' }],
+						beforeSubmitPrompt: [{ command: '.cursor/hooks/guard-prompt.sh' }],
+						beforeShellExecution: [{ command: '.cursor/hooks/approve-network.sh' }],
+					}
+				},
+				workspaceRoot,
+				userHome,
+			);
+
+			assert.strictEqual(result.format, HookSourceFormat.Copilot);
+			assert.strictEqual(result.hooks.get(HookType.SessionStart)?.hooks[0].command, '.cursor/hooks/init.sh');
+			assert.strictEqual(result.hooks.get(HookType.Stop)?.hooks[0].command, '.cursor/hooks/cleanup.sh');
+			assert.strictEqual(result.hooks.get(HookType.UserPromptSubmit)?.hooks[0].command, '.cursor/hooks/guard-prompt.sh');
+			assert.strictEqual(result.hooks.has(HookType.PreToolUse), false);
+			assert.strictEqual(result.hooks.size, 3);
+		});
+	});
 });
