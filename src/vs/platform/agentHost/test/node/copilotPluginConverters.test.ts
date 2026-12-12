@@ -1465,6 +1465,75 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('SubagentStart matcher skips non-matching subagent_type', async () => {
+			const { command, cleanup } = echoJsonCmd({
+				permission: 'deny',
+				user_message: 'explore|shell only',
+			});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'SubagentStart',
+				commands: [{ command, matcher: 'explore|shell' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'subagentStart',
+				customization: stubHookCustomization('SubagentStart'),
+			}]);
+			const explore = {
+				toolName: 'task',
+				toolArgs: { description: 'scan', subagent_type: 'explore' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			};
+			const general = {
+				toolName: 'task',
+				toolArgs: { description: 'write', subagent_type: 'generalPurpose' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			};
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(explore, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'explore|shell only',
+			});
+			assert.strictEqual(await hooks.onPreToolUse!(general, { sessionId: 'test' }), undefined);
+		});
+
+		test('SubagentStop matcher skips non-matching subagent_type', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'retry explore' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'SubagentStop',
+				commands: [{ command, matcher: 'explore' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'subagentStop',
+				customization: stubHookCustomization('SubagentStop'),
+			}]);
+			const exploreStop = {
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+				agentType: 'explore',
+				stopReason: 'end_turn' as const,
+				response: 'done',
+			};
+			const shellStop = {
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+				agentType: 'shell',
+				stopReason: 'end_turn' as const,
+				response: 'done',
+			};
+
+			assert.deepStrictEqual(await hooks.onSubagentStop!(exploreStop, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'retry explore',
+			});
+			assert.strictEqual(await hooks.onSubagentStop!(shellStop, { sessionId: 'test' }), undefined);
+		});
+
 		test('WorkspaceOpen runs once at session start before SessionStart commands', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
