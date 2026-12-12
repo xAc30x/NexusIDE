@@ -387,7 +387,11 @@ interface IHookCommandResult {
  * Executes a hook command as a shell process and returns exit code + streams.
  * Rejects only on spawn/OS errors (not on non-zero exit).
  */
-function executeHookCommandResult(hook: IParsedHookCommand, stdin?: string): Promise<IHookCommandResult> {
+function executeHookCommandResult(
+	hook: IParsedHookCommand,
+	stdin?: string,
+	sessionEnv?: Readonly<Record<string, string>>,
+): Promise<IHookCommandResult> {
 	const command = resolveEffectiveCommand(hook, OS);
 	if (!command) {
 		return Promise.resolve({ code: 0, stdout: '', stderr: '' });
@@ -403,7 +407,8 @@ function executeHookCommandResult(hook: IParsedHookCommand, stdin?: string): Pro
 
 		const child = spawn(shell, shellArgs, {
 			cwd,
-			env: { ...process.env, ...hook.env },
+			// Cursor sessionStart `env` applies to later hooks; per-command env wins.
+			env: { ...process.env, ...sessionEnv, ...hook.env },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout,
 		});
@@ -436,8 +441,12 @@ function executeHookCommandResult(hook: IParsedHookCommand, stdin?: string): Pro
  * Executes a hook command as a shell process. Returns the stdout on success,
  * or throws on non-zero exit code or timeout.
  */
-async function executeHookCommand(hook: IParsedHookCommand, stdin?: string): Promise<string> {
-	const result = await executeHookCommandResult(hook, stdin);
+async function executeHookCommand(
+	hook: IParsedHookCommand,
+	stdin?: string,
+	sessionEnv?: Readonly<Record<string, string>>,
+): Promise<string> {
+	const result = await executeHookCommandResult(hook, stdin, sessionEnv);
 	if (result.code === 0) {
 		return result.stdout;
 	}
@@ -452,12 +461,13 @@ async function executeHookCommand(hook: IParsedHookCommand, stdin?: string): Pro
 async function runBeforeSubmitPromptCommands(
 	commands: readonly IParsedHookCommand[],
 	input: UserPromptSubmittedHookInput,
+	sessionEnv?: Readonly<Record<string, string>>,
 ): Promise<{ readonly decision: 'block'; readonly reason?: string } | undefined> {
 	// Cursor stdin shape; keep SDK fields for native Copilot hooks.
 	const stdin = JSON.stringify({ ...input, attachments: [] });
 	for (const cmd of commands) {
 		try {
-			const result = await executeHookCommandResult(cmd, stdin);
+			const result = await executeHookCommandResult(cmd, stdin, sessionEnv);
 			if (result.code === 2) {
 				const reason = result.stdout.trim() || result.stderr.trim();
 				return { decision: 'block', ...(reason ? { reason } : {}) };
@@ -493,14 +503,18 @@ async function runBeforeSubmitPromptCommands(
  * Command failures are swallowed — hooks are non-fatal — unless
  * {@link IParsedHookCommand.failClosed} is set (Cursor gate hooks).
  */
-async function runHookCommands(commands: readonly IParsedHookCommand[] | undefined, input: unknown): Promise<object | undefined> {
+async function runHookCommands(
+	commands: readonly IParsedHookCommand[] | undefined,
+	input: unknown,
+	sessionEnv?: Readonly<Record<string, string>>,
+): Promise<object | undefined> {
 	if (!commands) {
 		return undefined;
 	}
 	const stdin = JSON.stringify(input);
 	for (const cmd of commands) {
 		try {
-			const output = await executeHookCommand(cmd, stdin);
+			const output = await executeHookCommand(cmd, stdin, sessionEnv);
 			if (output.trim()) {
 				try {
 					const parsed = JSON.parse(output);
@@ -562,6 +576,31 @@ function cursorSessionStartAdditionalContext(stdout: string): string | undefined
 		// Non-JSON sessionStart output is fine — observational.
 	}
 	return undefined;
+}
+
+/**
+ * Cursor {@code sessionStart} stdout {@code env} → string map for later hooks.
+ * Only string values are kept (Cursor documents string→string env).
+ */
+function cursorSessionStartEnv(stdout: string): Record<string, string> | undefined {
+	if (!stdout.trim()) {
+		return undefined;
+	}
+	try {
+		const parsed = JSON.parse(stdout) as { env?: unknown };
+		if (!parsed.env || typeof parsed.env !== 'object' || Array.isArray(parsed.env)) {
+			return undefined;
+		}
+		const env: Record<string, string> = {};
+		for (const [key, value] of Object.entries(parsed.env as Record<string, unknown>)) {
+			if (typeof value === 'string') {
+				env[key] = value;
+			}
+		}
+		return Object.keys(env).length ? env : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -859,6 +898,20 @@ export function toSdkHooks(
 	}
 
 	const hooks: SessionHooks = {};
+	// Cursor sessionStart `env` — merged into every later hook process for this SessionHooks instance.
+	const sessionEnv: Record<string, string> = {};
+	const runSessionHookCommands = (
+		commands: readonly IParsedHookCommand[] | undefined,
+		input: unknown,
+	) => runHookCommands(commands, input, sessionEnv);
+	const executeSessionHookCommand = (
+		hook: IParsedHookCommand,
+		stdin?: string,
+	) => executeHookCommand(hook, stdin, sessionEnv);
+	const runSessionBeforeSubmitPromptCommands = (
+		commands: readonly IParsedHookCommand[],
+		input: UserPromptSubmittedHookInput,
+	) => runBeforeSubmitPromptCommands(commands, input, sessionEnv);
 
 	// Cursor afterMCPExecution: remember MCP calls from onPreMcpToolCall, then fire on PostToolUse.
 	const pendingMcpToolCallIds = new Set<string>();
@@ -927,7 +980,7 @@ export function toSdkHooks(
 		return record;
 	};
 	const evaluateBeforeMcpGate = async (input: PreMcpToolCallHookInput): Promise<McpGateRecord> => {
-		const output = await runHookCommands(beforeMcpCommands, input);
+		const output = await runSessionHookCommands(beforeMcpCommands, input);
 		const denied = cursorGatePermissionResult(output);
 		const record: McpGateRecord = {
 			...(denied ? { denied } : {}),
@@ -946,7 +999,7 @@ export function toSdkHooks(
 				return internalResult;
 			}
 			if (beforeShellCommands.length && isShellExecutionTool(input.toolName)) {
-				const denied = cursorGatePermissionResult(await runHookCommands(beforeShellCommands, input));
+				const denied = cursorGatePermissionResult(await runSessionHookCommands(beforeShellCommands, input));
 				if (denied !== undefined) {
 					return denied;
 				}
@@ -960,20 +1013,20 @@ export function toSdkHooks(
 				}
 			}
 			if (beforeReadFileCommands.length && isFileReadTool(input.toolName)) {
-				const readGate = cursorReadFilePermissionResult(await runHookCommands(beforeReadFileCommands, input));
+				const readGate = cursorReadFilePermissionResult(await runSessionHookCommands(beforeReadFileCommands, input));
 				if (readGate !== undefined) {
 					return readGate;
 				}
 			}
 			if (subagentStartCommands.length && isSubagentStartTool(input.toolName)) {
 				const denied = subagentStartPermissionResult(
-					await runHookCommands(subagentStartCommands, cursorSubagentStartInput(input)),
+					await runSessionHookCommands(subagentStartCommands, cursorSubagentStartInput(input)),
 				);
 				if (denied !== undefined) {
 					return denied;
 				}
 			}
-			return runHookCommands(preToolCommands, input);
+			return runSessionHookCommands(preToolCommands, input);
 		};
 	}
 
@@ -984,15 +1037,15 @@ export function toSdkHooks(
 			const host = await editTrackingHooks?.onPostToolUse(input) || undefined;
 			const pluginInput = host?.modifiedResult ? { ...input, toolResult: { ...input.toolResult, ...host.modifiedResult } } : input;
 			const shellResult = afterShellCommands.length && isShellExecutionTool(input.toolName)
-				? await runHookCommands(afterShellCommands, pluginInput)
+				? await runSessionHookCommands(afterShellCommands, pluginInput)
 				: undefined;
 			const fileEditResult = afterFileEditCommands.length && isFileEditTool(input.toolName)
-				? await runHookCommands(afterFileEditCommands, pluginInput)
+				? await runSessionHookCommands(afterFileEditCommands, pluginInput)
 				: undefined;
 			const mcpResult = afterMcpCommands.length && takePendingMcpToolCall(input)
-				? await runHookCommands(afterMcpCommands, pluginInput)
+				? await runSessionHookCommands(afterMcpCommands, pluginInput)
 				: undefined;
-			const postResult = await runHookCommands(postToolCommands, pluginInput);
+			const postResult = await runSessionHookCommands(postToolCommands, pluginInput);
 			return combinePostToolUseOutputs(
 				host,
 				combinePostToolUseOutputs(
@@ -1042,7 +1095,7 @@ export function toSdkHooks(
 	const promptCommands = commandsByKey.get('onUserPromptSubmitted');
 	if (promptCommands?.length || editTrackingHooks?.onUserPromptSubmitted) {
 		hooks.onUserPromptSubmitted = async (input: UserPromptSubmittedHookInput) => {
-			const blocked = await runBeforeSubmitPromptCommands(promptCommands ?? [], input);
+			const blocked = await runSessionBeforeSubmitPromptCommands(promptCommands ?? [], input);
 			if (blocked) {
 				return blocked;
 			}
@@ -1058,7 +1111,7 @@ export function toSdkHooks(
 			let modifiedTransformedPrompt: string | undefined;
 
 			for (const command of transformedPromptCommands) {
-				const output: { modifiedTransformedPrompt?: unknown } | undefined = await runHookCommands([command], {
+				const output: { modifiedTransformedPrompt?: unknown } | undefined = await runSessionHookCommands([command], {
 					...input,
 					transformedPrompt: modifiedTransformedPrompt ?? input.transformedPrompt,
 				});
@@ -1074,20 +1127,24 @@ export function toSdkHooks(
 
 	// Session-start handler (Cursor workspaceOpen runs once first when present).
 	// Cursor sessionStart may return additional_context / env; map context onto
-	// Copilot SessionStartHookOutput.additionalContext (env → later slice).
+	// Copilot SessionStartHookOutput.additionalContext and merge env for later hooks.
 	const startCommands = commandsByKey.get('onSessionStart');
 	if (startCommands?.length || workspaceOpenCommands.length) {
 		hooks.onSessionStart = async (input: SessionStartHookInput): Promise<SessionStartHookOutput> => {
 			if (workspaceOpenCommands.length) {
-				await runHookCommands(workspaceOpenCommands, input);
+				await runSessionHookCommands(workspaceOpenCommands, input);
 			}
 			const contexts: string[] = [];
 			for (const cmd of startCommands ?? []) {
 				try {
-					const stdout = await executeHookCommand(cmd, JSON.stringify(input));
+					const stdout = await executeSessionHookCommand(cmd, JSON.stringify(input));
 					const context = cursorSessionStartAdditionalContext(stdout);
 					if (context) {
 						contexts.push(context);
+					}
+					const env = cursorSessionStartEnv(stdout);
+					if (env) {
+						Object.assign(sessionEnv, env);
 					}
 				} catch {
 					// Hook failures are non-fatal
@@ -1107,7 +1164,7 @@ export function toSdkHooks(
 			const stdin = JSON.stringify(input);
 			for (const cmd of endCommands) {
 				try {
-					await executeHookCommand(cmd, stdin);
+					await executeSessionHookCommand(cmd, stdin);
 				} catch {
 					// Hook failures are non-fatal
 				}
@@ -1122,7 +1179,7 @@ export function toSdkHooks(
 			const stdin = JSON.stringify(input);
 			for (const cmd of errorCommands) {
 				try {
-					await executeHookCommand(cmd, stdin);
+					await executeSessionHookCommand(cmd, stdin);
 				} catch {
 					// Hook failures are non-fatal
 				}
@@ -1135,7 +1192,7 @@ export function toSdkHooks(
 		hooks.onAgentStop = async (input: AgentStopHookInput): Promise<AgentStopHookOutput> => {
 			let blocked: AgentStopHookOutput | undefined;
 			if (afterAgentResponseCommands.length) {
-				const output = await runHookCommands(afterAgentResponseCommands, input) as { decision?: unknown; reason?: unknown } | undefined;
+				const output = await runSessionHookCommands(afterAgentResponseCommands, input) as { decision?: unknown; reason?: unknown } | undefined;
 				if (output && output.decision === 'block' && typeof output.reason === 'string') {
 					blocked = { decision: 'block', reason: output.reason };
 				}
@@ -1147,7 +1204,7 @@ export function toSdkHooks(
 					// SDK exposes re-entry via stopHookActive; Cursor loop_count is approximate here.
 					loop_count: input.stopHookActive ? 1 : 0,
 				};
-				const output = await runHookCommands(stopCommands, cursorStopInput) as {
+				const output = await runSessionHookCommands(stopCommands, cursorStopInput) as {
 					followup_message?: unknown;
 					decision?: unknown;
 					reason?: unknown;
@@ -1173,7 +1230,7 @@ export function toSdkHooks(
 				summary: input.response,
 				loop_count: 0,
 			};
-			const output = await runHookCommands(subagentStopCommands, cursorInput) as {
+			const output = await runSessionHookCommands(subagentStopCommands, cursorInput) as {
 				followup_message?: unknown;
 				decision?: unknown;
 				reason?: unknown;
