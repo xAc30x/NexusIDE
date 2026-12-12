@@ -323,6 +323,8 @@ suite('HookCompatibility', () => {
 						afterFileEdit: [{ command: '.cursor/hooks/format.sh' }],
 						afterAgentResponse: [{ command: '.cursor/hooks/log-response.sh' }],
 						afterAgentThought: [{ command: '.cursor/hooks/log-thought.sh' }],
+						beforeTabFileRead: [{ command: '.cursor/hooks/guard-tab-read.sh' }],
+						afterTabFileEdit: [{ command: '.cursor/hooks/audit-tab-edit.sh' }],
 					}
 				},
 				workspaceRoot,
@@ -342,8 +344,10 @@ suite('HookCompatibility', () => {
 			assert.strictEqual(result.hooks.get(HookType.AfterFileEdit)?.hooks[0].command, '.cursor/hooks/format.sh');
 			assert.strictEqual(result.hooks.get(HookType.AfterAgentResponse)?.hooks[0].command, '.cursor/hooks/log-response.sh');
 			assert.strictEqual(result.hooks.get(HookType.AfterAgentThought)?.hooks[0].command, '.cursor/hooks/log-thought.sh');
+			assert.strictEqual(result.hooks.get(HookType.BeforeTabFileRead)?.hooks[0].command, '.cursor/hooks/guard-tab-read.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterTabFileEdit)?.hooks[0].command, '.cursor/hooks/audit-tab-edit.sh');
 			assert.strictEqual(result.hooks.has(HookType.PreToolUse), false);
-			assert.strictEqual(result.hooks.size, 12);
+			assert.strictEqual(result.hooks.size, 14);
 		});
 	});
 });

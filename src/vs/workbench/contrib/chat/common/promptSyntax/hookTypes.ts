@@ -37,6 +37,10 @@ export enum HookType {
 	AfterAgentResponse = 'AfterAgentResponse',
 	/** Cursor afterAgentThought — after a thinking/reasoning block completes. */
 	AfterAgentThought = 'AfterAgentThought',
+	/** Cursor beforeTabFileRead — before Tab inline completion reads a file. */
+	BeforeTabFileRead = 'BeforeTabFileRead',
+	/** Cursor afterTabFileEdit — after Tab applies an inline edit. */
+	AfterTabFileEdit = 'AfterTabFileEdit',
 }
 
 /**
@@ -182,6 +186,14 @@ export const HOOK_METADATA: { [key in HookType]: IHookTypeMeta } = {
 	[HookType.AfterAgentThought]: {
 		label: nls.localize('hookType.afterAgentThought.label', "After Agent Thought"),
 		description: nls.localize('hookType.afterAgentThought.description', "Executed after the agent finishes a thinking or reasoning block.")
+	},
+	[HookType.BeforeTabFileRead]: {
+		label: nls.localize('hookType.beforeTabFileRead.label', "Before Tab File Read"),
+		description: nls.localize('hookType.beforeTabFileRead.description', "Executed before Tab inline completion reads a file.")
+	},
+	[HookType.AfterTabFileEdit]: {
+		label: nls.localize('hookType.afterTabFileEdit.label', "After Tab File Edit"),
+		description: nls.localize('hookType.afterTabFileEdit.description', "Executed after Tab applies an inline file edit.")
 	}
 };
 
