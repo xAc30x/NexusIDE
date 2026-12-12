@@ -2467,6 +2467,25 @@ export class AgentService extends Disposable implements IAgentService {
 		return this._tabCompletions.complete(request, token);
 	}
 
+	reportTabFileEdit(request: {
+		readonly resource: string;
+		readonly workspaceFolder?: string;
+		readonly edits: readonly {
+			readonly old_string: string;
+			readonly new_string: string;
+			readonly range: {
+				readonly start_line_number: number;
+				readonly start_column: number;
+				readonly end_line_number: number;
+				readonly end_column: number;
+			};
+			readonly old_line: string;
+			readonly new_line: string;
+		}[];
+	}): Promise<void> {
+		return this._tabCompletions.reportTabFileEdit(request);
+	}
+
 	readSavedChat(session: URI, chat?: URI): Promise<IAgentHostSavedChat> {
 		return this._savedChats.readSavedChat(session, chat);
 	}

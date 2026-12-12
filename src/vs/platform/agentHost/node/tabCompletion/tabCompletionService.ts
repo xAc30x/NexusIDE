@@ -20,7 +20,13 @@ import { IAgentConfigurationService } from '../agentConfigurationService.js';
 import { IAgentHostAuthenticationService } from '../agentHostAuthenticationService.js';
 import { InstantGrepIgnore } from '../instantGrep/instantGrepIgnore.js';
 import { ICopilotApiService } from '../shared/copilotApiService.js';
-import { allowBeforeTabFileRead, collectBeforeTabFileReadCommands } from './tabCompletionCursorHooks.js';
+import {
+	allowBeforeTabFileRead,
+	collectAfterTabFileEditCommands,
+	collectBeforeTabFileReadCommands,
+	runAfterTabFileEdit,
+	type IAfterTabFileEditInput,
+} from './tabCompletionCursorHooks.js';
 
 export const IAgentHostTabCompletionService = createDecorator<IAgentHostTabCompletionService>('agentHostTabCompletionService');
 
@@ -46,6 +52,14 @@ export interface IAgentHostTabCompletionResult {
 export interface IAgentHostTabCompletionService {
 	readonly _serviceBrand: undefined;
 	complete(request: IAgentHostTabCompletionRequest, token?: CancellationToken): Promise<IAgentHostTabCompletionResult>;
+	/** Fires Cursor `afterTabFileEdit` after the workbench accepts a Tab insert. */
+	reportTabFileEdit(request: IAgentHostTabFileEditRequest): Promise<void>;
+}
+
+export interface IAgentHostTabFileEditRequest {
+	readonly resource: string;
+	readonly workspaceFolder?: string;
+	readonly edits: IAfterTabFileEditInput['edits'];
 }
 
 export class AgentHostTabCompletionService implements IAgentHostTabCompletionService {
@@ -61,6 +75,8 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 		private readonly _env: NodeJS.ProcessEnv = process.env,
 		private readonly _collectBeforeTabFileReadCommands: typeof collectBeforeTabFileReadCommands = collectBeforeTabFileReadCommands,
 		private readonly _allowBeforeTabFileRead: typeof allowBeforeTabFileRead = allowBeforeTabFileRead,
+		private readonly _collectAfterTabFileEditCommands: typeof collectAfterTabFileEditCommands = collectAfterTabFileEditCommands,
+		private readonly _runAfterTabFileEdit: typeof runAfterTabFileEdit = runAfterTabFileEdit,
 	) { }
 
 	async complete(request: IAgentHostTabCompletionRequest, token: CancellationToken = CancellationToken.None): Promise<IAgentHostTabCompletionResult> {
@@ -139,6 +155,16 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 		}
 
 		return {};
+	}
+
+	async reportTabFileEdit(request: IAgentHostTabFileEditRequest): Promise<void> {
+		const resource = safeParseUri(request.resource);
+		if (!resource) {
+			return;
+		}
+		const filePath = resource.scheme === 'file' ? resource.fsPath : resource.toString();
+		const commands = await this._collectAfterTabFileEditCommands(request.workspaceFolder);
+		await this._runAfterTabFileEdit(commands, { file_path: filePath, edits: request.edits });
 	}
 
 	private async _completeWithAnthropic(apiKey: string, system: string, user: string, token: CancellationToken): Promise<string> {
