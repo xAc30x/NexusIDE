@@ -32,9 +32,9 @@ export function resolveCopilotCliHookType(name: string): HookType | undefined {
 }
 
 /**
- * Cursor `.cursor/hooks.json` event names that overlap Copilot CLI lifecycle hooks but
- * use different identifiers. Kept out of {@link HOOKS_BY_TARGET} so reverse lookup still
- * exports Copilot CLI names (`agentStop`, `userPromptSubmitted`).
+ * Cursor `.cursor/hooks.json` event names. Lifecycle aliases that overlap Copilot CLI
+ * stay out of {@link HOOKS_BY_TARGET} so reverse lookup still exports Copilot CLI names
+ * (`agentStop`, `userPromptSubmitted`). Shell events are Cursor-only HookTypes.
  *
  * @see https://cursor.com/docs/hooks
  */
@@ -47,6 +47,10 @@ export function resolveCursorHookType(name: string): HookType | undefined {
 		case 'postToolUseFailure':
 			// Cursor names tool failures separately; Copilot CLI uses errorOccurred.
 			return HookType.ErrorOccurred;
+		case 'beforeShellExecution':
+			return HookType.BeforeShellExecution;
+		case 'afterShellExecution':
+			return HookType.AfterShellExecution;
 		default:
 			return undefined;
 	}
