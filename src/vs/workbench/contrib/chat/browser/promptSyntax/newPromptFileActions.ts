@@ -221,6 +221,8 @@ function getDefaultContentSnippet(promptType: PromptsType, name: string | undefi
 					`description: \${2:Describe what this custom agent does and when to use it.}`,
 					`---`,
 					``,
+					`<!-- Tip: Use /create-agent in chat to generate content with agent assistance -->`,
+					``,
 					`\${3:Define the agent's behavior and instructions.}`,
 				].join('\n');
 			}
