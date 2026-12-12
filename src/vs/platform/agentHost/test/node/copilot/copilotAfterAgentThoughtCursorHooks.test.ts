@@ -1,0 +1,56 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import { join } from '../../../../../base/common/path.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import {
+	collectAfterAgentThoughtCommands,
+	runAfterAgentThoughtHooks,
+} from '../../../node/copilot/copilotAfterAgentThoughtCursorHooks.js';
+
+suite('copilotAfterAgentThoughtCursorHooks', () => {
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('collects afterAgentThought from project and user hooks.json', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-hooks-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-home-'));
+		await fs.mkdir(join(root, '.cursor'), { recursive: true });
+		await fs.mkdir(join(home, '.cursor'), { recursive: true });
+		await fs.writeFile(join(root, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { afterAgentThought: [{ command: '.cursor/hooks/log-thought.sh' }] },
+		}), 'utf8');
+		await fs.writeFile(join(home, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { afterAgentThought: [{ command: '~/.cursor/hooks/user-thought.sh' }] },
+		}), 'utf8');
+
+		assert.deepStrictEqual(
+			await collectAfterAgentThoughtCommands(root, home),
+			['.cursor/hooks/log-thought.sh', '~/.cursor/hooks/user-thought.sh'],
+		);
+	});
+
+	test('runAfterAgentThoughtHooks fails open and passes Cursor stdin', async () => {
+		const seen: string[] = [];
+		await runAfterAgentThoughtHooks(
+			['a', 'b'],
+			{ text: 'think', duration_ms: 42 },
+			async (cmd, stdin) => {
+				seen.push(`${cmd}:${stdin}`);
+				if (cmd === 'b') {
+					throw new Error('boom');
+				}
+				return '';
+			},
+		);
+		assert.deepStrictEqual(seen, [
+			'a:{"text":"think","duration_ms":42}',
+			'b:{"text":"think","duration_ms":42}',
+		]);
+	});
+});
