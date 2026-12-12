@@ -50,7 +50,7 @@ A working development build. It runs from source, Claude answers prompts in both
 ## 8. Biggest blocker
 
 - Some Copilot prompts have no setting narrower than `Setup.hidden`, which also turns off the Agents window. Each needs its own NexusIDE condition.
-- Not yet checked: whether a packaged build includes the Claude SDK (`agentSdks`). Without it, Claude is not registered and the windows fall back to Copilot. This affects the public download.
+- Packaged builds stamp Claude/Codex via `product.agentSdks` when `AGENT_SDK_RESULTS_FILE` is produced (`build/agent-sdk/produce.ts` → `packageTask`). Unit coverage: `build/agent-sdk/test/readAgentSdkResults.test.ts`. A full public download still needs a publish pipeline run that sets `VSCODE_PUBLISH=true`.
 
 ## 9. Deployment target
 
