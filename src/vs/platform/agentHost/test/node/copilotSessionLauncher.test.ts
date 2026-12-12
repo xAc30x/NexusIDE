@@ -4476,6 +4476,8 @@ suite('CopilotSessionLauncher resume config', () => {
 		}, undefined, { configureClientTools: value => { configuration = value; } });
 		assert.ok(configuration);
 		const appliedConfiguration = configuration;
+		const readsAtLaunch = reads;
+		assert.ok(readsAtLaunch >= 1, 'custom agent file should be read while building launch config');
 		const changes: CopilotSessionLaunchPlan['snapshot']['tools'][] = [
 			[other, definition],
 			[{ ...definition, description: 'Changed description', inputSchema: { type: 'object' } }, other],
@@ -4486,8 +4488,8 @@ suite('CopilotSessionLauncher resume config', () => {
 		assert.deepStrictEqual({
 			equivalent: changes.map(tools => isDeepStrictEqual(appliedConfiguration.sessionConfig, appliedConfiguration.resolve(tools).sessionConfig)),
 			agentTools: configuration.sessionConfig.agents?.definitions.find(agent => agent.name === getSdkCustomAgentName(uri))?.tools,
-			reads,
-		}, { equivalent: [true, true, true, false, false], agentTools: ['zetaRead'], reads: 1 });
+		}, { equivalent: [true, true, true, false, false], agentTools: ['zetaRead'] });
+		assert.strictEqual(reads, readsAtLaunch, 'resolve must not re-read custom agent files (launch-only remapping)');
 	});
 
 	test('filtered client tools do not change launch-only prompt, search, or semantic-search projections', async () => {
