@@ -3165,11 +3165,11 @@ export class CopilotAgent extends Disposable implements IAgent {
 	 * - none do → hide the picker and leave the current selection as-is (any
 	 *   folder is a valid primary when there are no hooks to run).
 	 *
-	 * The scan is intentionally scoped to `.github/hooks/*.json` only — it does
-	 * NOT cover the `settings.json`-based hook sources discovery also recognizes
-	 * (`.github/copilot/settings.json`, `.claude/settings.json`) — and never
-	 * exposes what it finds as customizations, so what a session exposes is
-	 * unchanged.
+	 * The scan covers `.github/hooks/*.json` plus Cursor/NexusIDE `hooks.json`
+	 * files for folder-picker presence. It does NOT pass `.cursor/` as a Copilot
+	 * hookDirectory (that tree holds non-hook JSON), and does not cover
+	 * `settings.json`-based Claude/Copilot settings hooks — and never exposes
+	 * what it finds as customizations, so what a session exposes is unchanged.
 	 */
 	async computeFolderPickerDecision(workingDirectories: readonly URI[], token: CancellationToken = CancellationToken.None): Promise<ISessionFolderPickerDecision | undefined> {
 		return computeFolderPickerDecisionForRoots(workingDirectories, (directory, t) => workspaceDirectoryHasHooks(this._fileService, directory, t), token);
