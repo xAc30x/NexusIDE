@@ -14,8 +14,8 @@
 name: NexusIDE check
 
 on:
+  # Every pull request (including stacked feature bases), not only PRs into main.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
