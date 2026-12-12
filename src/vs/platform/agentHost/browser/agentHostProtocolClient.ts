@@ -2432,7 +2432,11 @@ export class AgentHostProtocolClient extends Disposable implements IAgentConnect
 		if (!supportsAgentHostTabCompletion(this._initializeResult.get())) {
 			return;
 		}
-		await this._sendExtensionRequest(ReportTabFileEditExtensionMethod, request);
+		// Validator params require a mutable edits array; callers may pass readonly.
+		await this._sendExtensionRequest(ReportTabFileEditExtensionMethod, {
+			...request,
+			edits: request.edits.map(edit => ({ ...edit, range: { ...edit.range } })),
+		});
 	}
 
 	async stopBackgroundWork(chat: URI, id: string): Promise<boolean> {
