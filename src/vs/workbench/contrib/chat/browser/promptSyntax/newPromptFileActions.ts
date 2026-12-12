@@ -55,6 +55,10 @@ export interface INewPromptOptions {
 	 * under `.cursor/rules` (or NexusIDE rules). Picked by New Cursor Rule…
 	 */
 	readonly cursorRuleApplyMode?: CursorRuleApplyMode;
+	/** Auto Attached `globs` when creating a Cursor rule (comma-separated). */
+	readonly cursorRuleGlobs?: string;
+	/** Agent Requested `description` when creating a Cursor rule. */
+	readonly cursorRuleDescription?: string;
 }
 
 class AbstractNewPromptFileAction extends Action2 {
@@ -116,6 +120,8 @@ class AbstractNewPromptFileAction extends Action2 {
 			getCleanPromptName(promptUri),
 			getTarget(this.type, promptUri),
 			options?.cursorRuleApplyMode,
+			options?.cursorRuleGlobs,
+			options?.cursorRuleDescription,
 		);
 		// Write the template before open so non-text openers still get Cursor/Claude/default content.
 		await fileService.createFile(promptUri, VSBuffer.fromString(SnippetParser.asInsertText(contentSnippet)));
@@ -188,10 +194,18 @@ class AbstractNewPromptFileAction extends Action2 {
 	}
 }
 
+export interface ICursorRuleContentSnippetOptions {
+	readonly globs?: string;
+	readonly description?: string;
+}
+
 /** Cursor `.mdc` template for the selected Settings → Rules apply mode. */
-export function getCursorRuleContentSnippet(mode: CursorRuleApplyMode = 'always'): string {
+export function getCursorRuleContentSnippet(mode: CursorRuleApplyMode = 'always', options?: ICursorRuleContentSnippetOptions): string {
 	const tip = `<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->`;
 	const body = `\${1:Provide project context and coding guidelines for the agent.}`;
+	const descriptionPlaceholder = options?.description?.trim()
+		? options.description.trim()
+		: undefined;
 	switch (mode) {
 		case 'always':
 			return [
@@ -204,27 +218,35 @@ export function getCursorRuleContentSnippet(mode: CursorRuleApplyMode = 'always'
 				``,
 				body,
 			].join('\n');
-		case 'auto':
+		case 'auto': {
+			const globsValue = options?.globs?.trim() || '**/*';
 			return [
 				`---`,
 				`description: \${2:Describe what this rule covers}`,
-				`globs: \${3:**/*.ts}`,
+				`globs: ${globsValue}`,
 				`---`,
 				``,
 				tip,
 				``,
 				body,
 			].join('\n');
-		case 'agent':
+		}
+		case 'agent': {
+			const descriptionValue = descriptionPlaceholder
+				?? 'Describe when the agent should include this rule';
+			const descriptionLine = descriptionPlaceholder
+				? `description: ${descriptionValue}`
+				: `description: \${2:${descriptionValue}}`;
 			return [
 				`---`,
-				`description: \${2:Describe when the agent should include this rule}`,
+				descriptionLine,
 				`---`,
 				``,
 				tip,
 				``,
 				body,
 			].join('\n');
+		}
 		case 'manual':
 			return [
 				`---`,
@@ -237,7 +259,14 @@ export function getCursorRuleContentSnippet(mode: CursorRuleApplyMode = 'always'
 	}
 }
 
-function getDefaultContentSnippet(promptType: PromptsType, name: string | undefined, target: Target, cursorRuleApplyMode?: CursorRuleApplyMode): string {
+function getDefaultContentSnippet(
+	promptType: PromptsType,
+	name: string | undefined,
+	target: Target,
+	cursorRuleApplyMode?: CursorRuleApplyMode,
+	cursorRuleGlobs?: string,
+	cursorRuleDescription?: string,
+): string {
 	switch (promptType) {
 		case PromptsType.prompt:
 			return [
@@ -264,7 +293,10 @@ function getDefaultContentSnippet(promptType: PromptsType, name: string | undefi
 					`\${2:Provide coding guidelines that AI should follow when generating code, answering questions, or reviewing changes.}`,
 				].join('\n');
 			} else if (target === Target.Cursor) {
-				return getCursorRuleContentSnippet(cursorRuleApplyMode ?? 'always');
+				return getCursorRuleContentSnippet(cursorRuleApplyMode ?? 'always', {
+					globs: cursorRuleGlobs,
+					description: cursorRuleDescription,
+				});
 			} else {
 				return [
 					`---`,
@@ -484,6 +516,12 @@ class NewUntitledPromptFileAction extends Action2 {
 
 type CursorRuleModePick = IQuickPickItem & { mode: CursorRuleApplyMode };
 
+type CursorRuleCreateDetails = {
+	readonly mode: CursorRuleApplyMode;
+	readonly globs?: string;
+	readonly description?: string;
+};
+
 /** Cursor Settings → Rules type picker when creating a new `.mdc` rule. */
 async function askForCursorRuleApplyMode(quickInputService: IQuickInputService): Promise<CursorRuleApplyMode | undefined> {
 	const picks: CursorRuleModePick[] = [
@@ -497,6 +535,49 @@ async function askForCursorRuleApplyMode(quickInputService: IQuickInputService):
 		activeItem: picks[0],
 	});
 	return picked?.mode;
+}
+
+/**
+ * After apply mode, collect Auto globs / Agent description (Cursor Settings → Rules create).
+ * Returns undefined if the user cancels an input step.
+ */
+async function askForCursorRuleCreateDetails(
+	quickInputService: IQuickInputService,
+	mode: CursorRuleApplyMode,
+	options?: INewPromptOptions,
+): Promise<CursorRuleCreateDetails | undefined> {
+	if (mode === 'auto') {
+		if (options?.cursorRuleGlobs !== undefined) {
+			return { mode, globs: options.cursorRuleGlobs.trim() || '**/*' };
+		}
+		const globs = await quickInputService.input({
+			prompt: localize('commands.new.cursorRule.globsPrompt', "Globs for Auto Attached (comma-separated)"),
+			value: '**/*',
+			placeHolder: '**/*.ts, src/**',
+		});
+		if (globs === undefined) {
+			return undefined;
+		}
+		return { mode, globs: globs.trim() || '**/*' };
+	}
+	if (mode === 'agent') {
+		if (options?.cursorRuleDescription !== undefined) {
+			return { mode, description: options.cursorRuleDescription.trim() || localize('commands.new.cursorRule.descriptionDefault', "Agent-requested rule") };
+		}
+		const description = await quickInputService.input({
+			prompt: localize('commands.new.cursorRule.descriptionPrompt', "Description for Agent Requested (when the agent should include this rule)"),
+			value: '',
+			placeHolder: localize('commands.new.cursorRule.descriptionPlaceholder', "e.g. Apply when reviewing pull requests"),
+		});
+		if (description === undefined) {
+			return undefined;
+		}
+		return {
+			mode,
+			description: description.trim() || localize('commands.new.cursorRule.descriptionDefault', "Agent-requested rule"),
+		};
+	}
+	return { mode };
 }
 
 /**
@@ -528,6 +609,10 @@ class NewCursorRuleFileAction extends Action2 {
 
 		const cursorRuleApplyMode = options?.cursorRuleApplyMode ?? await askForCursorRuleApplyMode(quickInputService);
 		if (!cursorRuleApplyMode) {
+			return;
+		}
+		const details = await askForCursorRuleCreateDetails(quickInputService, cursorRuleApplyMode, options);
+		if (!details) {
 			return;
 		}
 
@@ -566,7 +651,9 @@ class NewCursorRuleFileAction extends Action2 {
 			targetFolder,
 			targetStorage: options?.targetStorage ?? PromptsStorage.local,
 			fileExtension: options?.fileExtension ?? MDC_FILE_EXTENSION,
-			cursorRuleApplyMode,
+			cursorRuleApplyMode: details.mode,
+			cursorRuleGlobs: details.globs,
+			cursorRuleDescription: details.description,
 		} satisfies INewPromptOptions);
 	}
 }
@@ -602,6 +689,10 @@ class NewCursorUserRuleFileAction extends Action2 {
 		if (!cursorRuleApplyMode) {
 			return;
 		}
+		const details = await askForCursorRuleCreateDetails(quickInputService, cursorRuleApplyMode, options);
+		if (!details) {
+			return;
+		}
 
 		let targetFolder = options?.targetFolder;
 		if (!targetFolder) {
@@ -634,7 +725,9 @@ class NewCursorUserRuleFileAction extends Action2 {
 			targetFolder,
 			targetStorage: options?.targetStorage ?? PromptsStorage.user,
 			fileExtension: options?.fileExtension ?? MDC_FILE_EXTENSION,
-			cursorRuleApplyMode,
+			cursorRuleApplyMode: details.mode,
+			cursorRuleGlobs: details.globs,
+			cursorRuleDescription: details.description,
 		} satisfies INewPromptOptions);
 	}
 }
