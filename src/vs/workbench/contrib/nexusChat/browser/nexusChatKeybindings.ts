@@ -58,6 +58,9 @@ export const NEXUS_CHAT_SETTINGS_COMMAND_ID = 'workbench.action.chat.openFeature
 /** Same id as upstream Dictate (Speech to Text) toggle. */
 export const NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID = 'workbench.action.chat.toggleSpeechToText';
 
+/** Same id as upstream New Chat Editor (`ACTION_ID_OPEN_CHAT`) — Cursor "New chat tab". */
+export const NEXUS_NEW_CHAT_TAB_COMMAND_ID = 'workbench.action.openChat';
+
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
  * including while an editor has text focus. Upstream Code-OSS binds that chord
@@ -160,6 +163,14 @@ export const NEXUS_CHAT_SETTINGS_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | Ke
  * still matches Cursor's shortcut; leave Trigger Parameter Hints outside chat.
  */
 export const NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Space;
+
+/**
+ * Cursor documents Ctrl/Cmd+T as New chat tab. Upstream Agents window already binds
+ * that chord to New Nested Session; Go to Symbol in Workspace owns it elsewhere.
+ * Bind New Chat Editor while a main-window chat session has focus so the Cursor
+ * chord opens a chat editor tab without stealing the Agents-window or symbol jump.
+ */
+export const NEXUS_NEW_CHAT_TAB_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyT;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -305,5 +316,16 @@ KeybindingsRegistry.registerKeybindingRule({
 		ChatContextKeys.enabled,
 		ChatContextKeys.inChatSession,
 		AGENTS_VOICE_ENABLED.negate(),
+	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_NEW_CHAT_TAB_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_NEW_CHAT_TAB_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatSession,
+		IsSessionsWindowContext.toNegated(),
 	),
 });
