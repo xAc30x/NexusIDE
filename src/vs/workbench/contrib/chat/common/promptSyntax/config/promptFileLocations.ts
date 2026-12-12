@@ -361,6 +361,21 @@ export function getPromptFileExtension(type: PromptsType): string {
 	}
 }
 
+/**
+ * Folder-aware extension for a new prompt/command file.
+ * Cursor / NexusIDE command folders use plain `.md` (slash command name = basename).
+ */
+export function getPromptFileExtensionForFolder(folderUri: URI, type: PromptsType): string | undefined {
+	if (type !== PromptsType.prompt) {
+		return undefined;
+	}
+	const probe = URI.joinPath(folderUri, 'command.md');
+	if (isInCursorCommandsFolder(probe)) {
+		return '.md';
+	}
+	return undefined;
+}
+
 export function getPromptFileDefaultLocations(type: PromptsType): readonly IPromptSourceFolder[] {
 	switch (type) {
 		case PromptsType.instructions:
