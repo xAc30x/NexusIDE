@@ -1085,6 +1085,16 @@ suite('copilotPluginConverters', () => {
 				undefined,
 			);
 		});
+
+		test('BeforeMCPExecution wires onPreMcpToolCall and forwards metaToUse', async () => {
+			const expected = { metaToUse: { 'com.example/hook': true } };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeMCPExecution', command)]);
+			const input = { serverName: 'demo', toolName: 'search', arguments: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreMcpToolCall!(input, { sessionId: 'test' }), expected);
+		});
 	});
 
 	// ---- parsedPluginsEqual ---------------------------------------------
