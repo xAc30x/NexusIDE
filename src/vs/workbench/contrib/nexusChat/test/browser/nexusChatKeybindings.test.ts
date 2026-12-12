@@ -14,6 +14,7 @@ import { KeybindingsRegistry, KeybindingWeight } from '../../../../../platform/k
 import { ResolvedKeybindingItem } from '../../../../../platform/keybinding/common/resolvedKeybindingItem.js';
 import { USLayoutResolvedKeybinding } from '../../../../../platform/keybinding/common/usLayoutResolvedKeybinding.js';
 import { EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../../common/contextkeys.js';
+import { AGENTS_VOICE_ENABLED } from '../../../agentsVoice/common/agentsVoice.js';
 import { ChatContextKeys } from '../../../chat/common/actions/chatContextKeys.js';
 import { hasUndecidedChatEditingResourceContextKey } from '../../../chat/common/editing/chatEditingService.js';
 import { SessionHasMultipleOpenChatsContext } from '../../../sessions/common/contextkeys.js';
@@ -46,6 +47,8 @@ import {
 	NEXUS_MODE_MENU_KEYBINDING,
 	NEXUS_CHAT_SETTINGS_COMMAND_ID,
 	NEXUS_CHAT_SETTINGS_KEYBINDING,
+	NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID,
+	NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING,
 } from '../../browser/nexusChatKeybindings.js';
 suite('NexusChatKeybindings', () => {
 
@@ -68,7 +71,7 @@ suite('NexusChatKeybindings', () => {
 		SessionHasMultipleOpenChatsContext,
 	);
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean; toggleQueryDetails?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean; toggleQueryDetails?: boolean; parameterHints?: boolean; voiceMode?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -180,6 +183,16 @@ suite('NexusChatKeybindings', () => {
 			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 			when: ChatContextKeys.enabled,
 		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID,
+			primary: NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatSession,
+				AGENTS_VOICE_ENABLED.negate(),
+			),
+		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
 				id: 'expandLineSelection',
@@ -275,6 +288,25 @@ suite('NexusChatKeybindings', () => {
 				when: ContextKeyExpr.has('searchViewletFocus'),
 			}));
 		}
+		if (extra.parameterHints) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'editor.action.triggerParameterHints',
+				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Space,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
+		if (extra.voiceMode) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'agentsVoice.startVoiceInChat',
+				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Space,
+				weight: KeybindingWeight.WorkbenchContrib,
+				when: ContextKeyExpr.and(
+					AGENTS_VOICE_ENABLED,
+					ChatContextKeys.inChatInput,
+				),
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
@@ -289,6 +321,7 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
 			NEXUS_MODE_MENU_COMMAND_ID,
 			NEXUS_CHAT_SETTINGS_COMMAND_ID,
+			NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
@@ -301,6 +334,8 @@ suite('NexusChatKeybindings', () => {
 			'editor.action.quickFix',
 			'editor.action.commentLine',
 			'workbench.action.search.toggleQueryDetails',
+			'editor.action.triggerParameterHints',
+			'agentsVoice.startVoiceInChat',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -740,5 +775,60 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_CHAT_SETTINGS_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.search.toggleQueryDetails');
+	});
+
+	test('Ctrl/Cmd+Shift+Space toggles dictation inside a chat session when Voice Mode is unavailable', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				'config.agents.voice.enabled': false,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Space beats Trigger Parameter Hints inside a chat session', () => {
+		const result = resolver({ parameterHints: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				editorTextFocus: true,
+				'config.agents.voice.enabled': false,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Space leaves Voice Mode when entitled Voice Mode is enabled', () => {
+		const result = resolver({ voiceMode: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				inChatInput: true,
+				'config.agents.voice.enabled': true,
+				agentsVoiceEntitled: true,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'agentsVoice.startVoiceInChat');
+	});
+
+	test('Ctrl/Cmd+Shift+Space leaves Trigger Parameter Hints outside a chat session', () => {
+		const result = resolver({ parameterHints: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: false,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'editor.action.triggerParameterHints');
 	});
 });
