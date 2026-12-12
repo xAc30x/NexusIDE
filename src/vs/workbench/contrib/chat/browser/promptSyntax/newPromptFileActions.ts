@@ -210,6 +210,8 @@ function getDefaultContentSnippet(promptType: PromptsType, name: string | undefi
 					`globs: \${3:**/*.ts}`,
 					`---`,
 					``,
+					`<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->`,
+					``,
 					`\${4:Provide project context and coding guidelines for the agent.}`,
 				].join('\n');
 			} else {

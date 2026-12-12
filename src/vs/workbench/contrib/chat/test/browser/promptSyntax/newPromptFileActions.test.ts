@@ -39,6 +39,8 @@ suite('New Cursor Rule command', () => {
 		'globs: **/*.ts',
 		'---',
 		'',
+		'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
+		'',
 		'Provide project context and coding guidelines for the agent.',
 	].join('\n');
 
@@ -93,6 +95,8 @@ suite('New Cursor rule file', () => {
 		'alwaysApply: true',
 		'globs: **/*.ts',
 		'---',
+		'',
+		'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
 		'',
 		'Provide project context and coding guidelines for the agent.',
 	].join('\n');
