@@ -167,5 +167,10 @@ suite('aiCustomizationWelcomePagePromptLaunchers', () => {
 			nestedButtons: 0,
 			selectedSections: [AICustomizationManagementSection.Agents],
 		});
+		const skillsCard = cards.find(candidate => candidate.getAttribute('aria-label') === 'Open Skills');
+		assert.ok(
+			skillsCard?.querySelector('.welcome-prompts-card-description')?.textContent?.includes('.cursor/skills'),
+			'Skills welcome card should mention .cursor/skills',
+		);
 	});
 });
