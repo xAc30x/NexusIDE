@@ -116,6 +116,7 @@ import { ChatWidgetHistoryService, IChatWidgetHistoryService } from '../common/w
 import { registerChatAccessibilityActions } from './actions/chatAccessibilityActions.js';
 import { AgentChatAccessibilityHelp, EditsChatAccessibilityHelp, PanelChatAccessibilityHelp, QuickChatAccessibilityHelp } from './actions/chatAccessibilityHelp.js';
 import { ModeOpenChatGlobalAction, registerChatActions } from './actions/chatActions.js';
+import { registerSavePlanToWorkspaceActions } from './actions/savePlanToWorkspaceActions.js';
 import { ChatAgentRecommendation } from './actions/chatAgentRecommendationActions.js';
 import { CodeBlockActionRendering, registerChatCodeBlockActions, registerChatCodeCompareBlockActions } from './actions/chatCodeblockActions.js';
 import { ChatContextContributions } from './actions/chatContext.js';
@@ -3458,6 +3459,7 @@ registerWorkbenchContribution2(ChatPetCustomizationAchievementContribution.ID, C
 registerWorkbenchContribution2(ChatPetEditingAchievementContribution.ID, ChatPetEditingAchievementContribution, WorkbenchPhase.AfterRestored);
 
 registerChatActions();
+registerSavePlanToWorkspaceActions();
 registerChatAccessibilityActions();
 registerChatCopyActions();
 registerChatModelFeedbackSurveyActions();
