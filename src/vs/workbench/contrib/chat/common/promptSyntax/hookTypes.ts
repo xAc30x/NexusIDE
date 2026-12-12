@@ -25,6 +25,14 @@ export enum HookType {
 	BeforeShellExecution = 'BeforeShellExecution',
 	/** Cursor afterShellExecution — after a shell/terminal command finishes. */
 	AfterShellExecution = 'AfterShellExecution',
+	/** Cursor beforeMCPExecution — before an MCP tool runs. */
+	BeforeMCPExecution = 'BeforeMCPExecution',
+	/** Cursor afterMCPExecution — after an MCP tool finishes. */
+	AfterMCPExecution = 'AfterMCPExecution',
+	/** Cursor beforeReadFile — before the agent reads a file. */
+	BeforeReadFile = 'BeforeReadFile',
+	/** Cursor afterFileEdit — after the agent edits a file. */
+	AfterFileEdit = 'AfterFileEdit',
 }
 
 /**
@@ -146,6 +154,22 @@ export const HOOK_METADATA: { [key in HookType]: IHookTypeMeta } = {
 	[HookType.AfterShellExecution]: {
 		label: nls.localize('hookType.afterShellExecution.label', "After Shell Execution"),
 		description: nls.localize('hookType.afterShellExecution.description', "Executed after a shell or terminal command finishes.")
+	},
+	[HookType.BeforeMCPExecution]: {
+		label: nls.localize('hookType.beforeMCPExecution.label', "Before MCP Execution"),
+		description: nls.localize('hookType.beforeMCPExecution.description', "Executed before the agent calls an MCP tool.")
+	},
+	[HookType.AfterMCPExecution]: {
+		label: nls.localize('hookType.afterMCPExecution.label', "After MCP Execution"),
+		description: nls.localize('hookType.afterMCPExecution.description', "Executed after an MCP tool finishes.")
+	},
+	[HookType.BeforeReadFile]: {
+		label: nls.localize('hookType.beforeReadFile.label', "Before Read File"),
+		description: nls.localize('hookType.beforeReadFile.description', "Executed before the agent reads a file.")
+	},
+	[HookType.AfterFileEdit]: {
+		label: nls.localize('hookType.afterFileEdit.label', "After File Edit"),
+		description: nls.localize('hookType.afterFileEdit.description', "Executed after the agent edits a file.")
 	}
 };
 
