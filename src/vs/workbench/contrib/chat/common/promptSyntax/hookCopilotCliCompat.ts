@@ -44,6 +44,9 @@ export function resolveCursorHookType(name: string): HookType | undefined {
 			return HookType.Stop;
 		case 'beforeSubmitPrompt':
 			return HookType.UserPromptSubmit;
+		case 'postToolUseFailure':
+			// Cursor names tool failures separately; Copilot CLI uses errorOccurred.
+			return HookType.ErrorOccurred;
 		default:
 			return undefined;
 	}
