@@ -21,9 +21,67 @@ import { ILogService, NullLogService } from '../../../../../../platform/log/comm
 import { INotificationService } from '../../../../../../platform/notification/common/notification.js';
 import { TestNotificationService } from '../../../../../../platform/notification/test/common/testNotificationService.js';
 import { IUserDataSyncEnablementService } from '../../../../../../platform/userDataSync/common/userDataSync.js';
-import { INewPromptOptions, NEW_INSTRUCTIONS_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
+import { INewPromptOptions, NEW_CURSOR_RULE_COMMAND_ID, NEW_INSTRUCTIONS_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
 import { getTarget } from '../../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 import { PromptsType, Target } from '../../../common/promptSyntax/promptTypes.js';
+
+suite('New Cursor Rule command', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const workspaceRoot = URI.file('/workspace');
+	const ruleFileUri = URI.joinPath(workspaceRoot, '.cursor/rules/style.mdc');
+	const expectedContent = [
+		'---',
+		'description: Describe what this rule covers',
+		'alwaysApply: true',
+		'globs: **/*.ts',
+		'---',
+		'',
+		'Provide project context and coding guidelines for the agent.',
+	].join('\n');
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, ruleFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, { input: async () => ' style ' });
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(ILogService, new NullLogService());
+		instantiationService.stub(INotificationService, { prompt: () => undefined });
+		instantiationService.stub(ICommandService, {
+			executeCommand: async (id, args) => {
+				const command = CommandsRegistry.getCommand(id)!;
+				await instantiationService.invokeFunction(command.handler, args);
+			},
+		});
+		instantiationService.stub(IUserDataSyncEnablementService, {
+			isResourceEnablementConfigured: () => true,
+			isEnabled: () => false,
+		});
+		instantiationService.stub(IWorkspaceContextService, {
+			getWorkspace: () => ({ folders: [{ uri: workspaceRoot, name: 'workspace', index: 0 }] }),
+		});
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('defaults to .cursor/rules and writes Cursor .mdc frontmatter', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), ruleFileUri.toString());
+				openedContent = (await fileService.readFile(ruleFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_RULE_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedContent, expectedContent);
+	});
+});
 
 suite('New Cursor rule file', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
