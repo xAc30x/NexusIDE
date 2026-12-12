@@ -592,7 +592,8 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * {@code BeforeMCPExecution} maps to {@link SessionHooks.onPreMcpToolCall};
  * {@code AfterMCPExecution} runs on {@link SessionHooks.onPostToolUse} for tool
  * calls previously seen in {@code onPreMcpToolCall};
- * {@code AfterAgentResponse} maps to {@link SessionHooks.onAgentStop};
+ * {@code AfterAgentResponse} and Cursor/Copilot {@code Stop} map to
+ * {@link SessionHooks.onAgentStop} ({@code followup_message} → {@code decision: "block"});
  * {@code WorkspaceOpen} runs once at the start of {@link SessionHooks.onSessionStart}.
  * Other hook types that don't map to SDK handler keys are silently ignored.
  *
@@ -619,6 +620,7 @@ export function toSdkHooks(
 	const beforeReadFileCommands: IParsedHookCommand[] = [];
 	const afterFileEditCommands: IParsedHookCommand[] = [];
 	const afterAgentResponseCommands: IParsedHookCommand[] = [];
+	const stopCommands: IParsedHookCommand[] = [];
 	const workspaceOpenCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
 		if (group.type === 'BeforeShellExecution') {
@@ -647,6 +649,10 @@ export function toSdkHooks(
 		}
 		if (group.type === 'AfterAgentResponse') {
 			afterAgentResponseCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'Stop') {
+			stopCommands.push(...group.commands);
 			continue;
 		}
 		if (group.type === 'WorkspaceOpen') {
@@ -848,18 +854,51 @@ export function toSdkHooks(
 		};
 	}
 
-	// Cursor afterAgentResponse → Copilot onAgentStop (natural turn end)
-	if (afterAgentResponseCommands.length) {
+	// Cursor afterAgentResponse + stop → Copilot onAgentStop (natural turn end)
+	if (afterAgentResponseCommands.length || stopCommands.length) {
 		hooks.onAgentStop = async (input: AgentStopHookInput): Promise<AgentStopHookOutput> => {
-			const output = await runHookCommands(afterAgentResponseCommands, input) as { decision?: unknown; reason?: unknown } | undefined;
-			if (output && output.decision === 'block' && typeof output.reason === 'string') {
-				return { decision: 'block', reason: output.reason };
+			let blocked: AgentStopHookOutput | undefined;
+			if (afterAgentResponseCommands.length) {
+				const output = await runHookCommands(afterAgentResponseCommands, input) as { decision?: unknown; reason?: unknown } | undefined;
+				if (output && output.decision === 'block' && typeof output.reason === 'string') {
+					blocked = { decision: 'block', reason: output.reason };
+				}
 			}
-			return undefined;
+			if (stopCommands.length) {
+				const cursorStopInput = {
+					...input,
+					status: agentStopStatus(input.stopReason),
+					// SDK exposes re-entry via stopHookActive; Cursor loop_count is approximate here.
+					loop_count: input.stopHookActive ? 1 : 0,
+				};
+				const output = await runHookCommands(stopCommands, cursorStopInput) as {
+					followup_message?: unknown;
+					decision?: unknown;
+					reason?: unknown;
+				} | undefined;
+				if (typeof output?.followup_message === 'string' && output.followup_message.trim()) {
+					return { decision: 'block', reason: output.followup_message };
+				}
+				if (output && output.decision === 'block' && typeof output.reason === 'string') {
+					return { decision: 'block', reason: output.reason };
+				}
+			}
+			return blocked;
 		};
 	}
 
 	return hooks;
+}
+
+function agentStopStatus(stopReason: string | undefined): 'completed' | 'aborted' | 'error' {
+	const reason = (stopReason ?? '').toLowerCase();
+	if (reason.includes('abort') || reason.includes('cancel')) {
+		return 'aborted';
+	}
+	if (reason.includes('error') || reason.includes('fail')) {
+		return 'error';
+	}
+	return 'completed';
 }
 
 type ComparablePlugin = IParsedPlugin & { readonly sourceUri?: URI; readonly pluginDir?: URI; readonly resourceDir?: URI; readonly nonce?: string };
