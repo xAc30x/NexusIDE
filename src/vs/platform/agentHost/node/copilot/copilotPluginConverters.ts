@@ -777,6 +777,40 @@ function isShellExecutionTool(toolName: string): boolean {
 	return SHELL_EXECUTION_TOOL_NAMES.has(toolName);
 }
 
+/** Shell command string from Copilot shell tool args (Cursor before/afterShell matcher). */
+function shellCommandFromToolArgs(toolArgs: unknown): string | undefined {
+	if (!toolArgs || typeof toolArgs !== 'object') {
+		return undefined;
+	}
+	const command = (toolArgs as { command?: unknown }).command;
+	return typeof command === 'string' ? command : undefined;
+}
+
+/**
+ * Cursor/Claude {@code matcher}: empty/undefined matches everything; otherwise
+ * treat as a RegExp (invalid patterns fail open — run the hook).
+ */
+function hookMatcherMatches(matcher: string | undefined, candidate: string | undefined): boolean {
+	if (!matcher) {
+		return true;
+	}
+	if (candidate === undefined) {
+		return false;
+	}
+	try {
+		return new RegExp(matcher).test(candidate);
+	} catch {
+		return true;
+	}
+}
+
+function filterHooksByMatcher(
+	commands: readonly IParsedHookCommand[],
+	candidate: string | undefined,
+): readonly IParsedHookCommand[] {
+	return commands.filter(cmd => hookMatcherMatches(cmd.matcher, candidate));
+}
+
 /** Cursor `beforeReadFile` — Copilot file-view tools. */
 const FILE_READ_TOOL_NAMES = new Set([
 	'view',
@@ -1082,7 +1116,8 @@ export function toSdkHooks(
 				return internalResult;
 			}
 			if (beforeShellCommands.length && isShellExecutionTool(input.toolName)) {
-				const denied = cursorGatePermissionResult(await runSessionHookCommands(beforeShellCommands, input));
+				const matched = filterHooksByMatcher(beforeShellCommands, shellCommandFromToolArgs(input.toolArgs));
+				const denied = cursorGatePermissionResult(await runSessionHookCommands(matched, input));
 				if (denied !== undefined) {
 					return denied;
 				}
@@ -1120,7 +1155,10 @@ export function toSdkHooks(
 			const host = await editTrackingHooks?.onPostToolUse(input) || undefined;
 			const pluginInput = host?.modifiedResult ? { ...input, toolResult: { ...input.toolResult, ...host.modifiedResult } } : input;
 			const shellResult = afterShellCommands.length && isShellExecutionTool(input.toolName)
-				? await runSessionHookCommands(afterShellCommands, pluginInput)
+				? await runSessionHookCommands(
+					filterHooksByMatcher(afterShellCommands, shellCommandFromToolArgs(input.toolArgs)),
+					pluginInput,
+				)
 				: undefined;
 			const fileEditResult = afterFileEditCommands.length && isFileEditTool(input.toolName)
 				? await runSessionHookCommands(afterFileEditCommands, pluginInput)
@@ -1392,7 +1430,7 @@ export function parsedPluginsEqual(a: readonly ComparablePlugin[], b: readonly C
 				configuration: JSON.stringify({
 					format: p.format,
 					nonce: p.nonce,
-					hooks: p.hooks.map(h => ({ type: h.type, commands: h.commands.map(c => ({ command: c.command, windows: c.windows, linux: c.linux, osx: c.osx, cwd: c.cwd?.toString(), env: c.env, timeout: c.timeout })) })),
+					hooks: p.hooks.map(h => ({ type: h.type, commands: h.commands.map(c => ({ command: c.command, windows: c.windows, linux: c.linux, osx: c.osx, cwd: c.cwd?.toString(), env: c.env, timeout: c.timeout, failClosed: c.failClosed, matcher: c.matcher })) })),
 					mcpServers: p.mcpServers.map(m => ({ name: m.name, configuration: m.configuration, defaultCwd: m.defaultCwd?.toString() })),
 					skills: p.skills.map(s => ({
 						uri: s.uri.toString(),
