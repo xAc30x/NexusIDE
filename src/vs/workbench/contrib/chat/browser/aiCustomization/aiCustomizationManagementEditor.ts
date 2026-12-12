@@ -91,7 +91,7 @@ import { IHeaderAttribute, IValue, ParsedPromptFile, PromptHeaderAttributes } fr
 import { AGENT_MD_FILENAME } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsConfig } from '../../common/promptSyntax/config/config.js';
 import { getAttributeDefinition, getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
-import { INewPromptOptions, NEW_PROMPT_COMMAND_ID, NEW_INSTRUCTIONS_COMMAND_ID, NEW_AGENT_COMMAND_ID, NEW_SKILL_COMMAND_ID } from '../promptSyntax/newPromptFileActions.js';
+import { INewPromptOptions, NEW_PROMPT_COMMAND_ID, NEW_CURSOR_RULE_COMMAND_ID, NEW_CURSOR_USER_RULE_COMMAND_ID, NEW_AGENT_COMMAND_ID, NEW_SKILL_COMMAND_ID } from '../promptSyntax/newPromptFileActions.js';
 import { showConfigureHooksQuickPick } from '../promptSyntax/hookActions.js';
 import { resolveWorkspaceTargetDirectory, resolveUserTargetDirectory, CustomizationLocationPicker } from './customizationCreatorService.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
@@ -660,7 +660,7 @@ export class AICustomizationManagementEditor extends EditorPane {
 		const sectionInfo: Record<string, { label: string; description: string }> = {
 			[AICustomizationManagementSection.Agents]: { label: localize('agents', "Agents"), description: localize('agentsDesc', "Define custom agents with specialized personas, tool access, and instructions for specific tasks.") },
 			[AICustomizationManagementSection.Skills]: { label: localize('skills', "Skills"), description: localize('skillsDesc', "Create reusable skill files that provide domain-specific knowledge and workflows.") },
-			[AICustomizationManagementSection.Instructions]: { label: localize('instructions', "Instructions"), description: localize('instructionsDesc', "Set always-on instructions that guide AI behavior across your workspace or user profile.") },
+			[AICustomizationManagementSection.Instructions]: { label: localize('rules', "Rules"), description: localize('rulesDesc', "Cursor project and user rules (`.cursor/rules`) with Always Apply or glob attach.") },
 			[AICustomizationManagementSection.Prompts]: { label: localize('prompts', "Prompts"), description: localize('promptsDesc', "Reusable prompt templates that can be invoked as slash commands.") },
 			[AICustomizationManagementSection.Hooks]: { label: localize('hooks', "Hooks"), description: localize('hooksDesc', "Configure automated actions triggered by events like saving files or running tasks.") },
 			[AICustomizationManagementSection.McpServers]: { label: localize('mcpServers', "MCP Servers"), description: localize('mcpServersDesc', "Connect external tool servers that extend AI capabilities with custom tools and data sources.") },
@@ -4237,7 +4237,12 @@ export class AICustomizationManagementEditor extends EditorPane {
 		let commandId: string;
 		switch (type) {
 			case PromptsType.prompt: commandId = NEW_PROMPT_COMMAND_ID; break;
-			case PromptsType.instructions: commandId = NEW_INSTRUCTIONS_COMMAND_ID; break;
+			case PromptsType.instructions:
+				// Cursor parity: Customizations → Rules create uses New Cursor Rule / User Rule.
+				commandId = target === AICustomizationSources.user
+					? NEW_CURSOR_USER_RULE_COMMAND_ID
+					: NEW_CURSOR_RULE_COMMAND_ID;
+				break;
 			case PromptsType.agent: commandId = NEW_AGENT_COMMAND_ID; break;
 			case PromptsType.skill: commandId = NEW_SKILL_COMMAND_ID; break;
 			default: return;
