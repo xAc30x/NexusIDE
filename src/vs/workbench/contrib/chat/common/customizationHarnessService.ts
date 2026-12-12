@@ -13,7 +13,7 @@ import { localize } from '../../../../nls.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { AICustomizationManagementSection, AICustomizationScope, AICustomizationSource, BUILTIN_STORAGE } from './aiCustomizationWorkspaceService.js';
 import { PromptsType, Target } from './promptSyntax/promptTypes.js';
-import { AGENT_MD_FILENAME } from './promptSyntax/config/promptFileLocations.js';
+import { AGENT_MD_FILENAME, CLAUDE_MD_FILENAME } from './promptSyntax/config/promptFileLocations.js';
 import { IAgentSource, IChatPromptSlashCommand, ICustomAgent, IPromptsService, IResolvedChatPromptSlashCommand, matchesSessionType, PromptsStorage } from './promptSyntax/service/promptsService.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { SessionType } from './chatSessionsService.js';
@@ -663,7 +663,8 @@ export function createVSCodeHarnessDescriptor(): IHarnessDescriptor {
 		hiddenSections: [AICustomizationManagementSection.Tools],
 		sectionOverrides: new Map([
 			[AICustomizationManagementSection.Instructions, {
-				rootFileShortcuts: [AGENT_MD_FILENAME],
+				// Cursor Rules surface: AGENTS.md + CLAUDE.md at workspace root.
+				rootFileShortcuts: [AGENT_MD_FILENAME, CLAUDE_MD_FILENAME],
 			}],
 		]),
 	};
