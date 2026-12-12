@@ -1456,6 +1456,37 @@ suite('copilotPluginConverters', () => {
 				additionalContext: 'First context.\n\nSecond context.',
 			});
 		});
+
+		test('SessionStart env is available to subsequent hooks', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const startPath = `${dir}/vscode-test-session-start-env-${stamp}.js`;
+			const endPath = `${dir}/vscode-test-session-end-env-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-session-end-env-log-${stamp}.log`;
+			writeFileSync(startPath, `process.stdout.write(${JSON.stringify(JSON.stringify({ env: { NEXUS_HOOK_SESSION: 'from-session-start' } }))});\n`);
+			// .cjs: package.json is "type":"module", so bare .js scripts cannot use require().
+			writeFileSync(endPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.NEXUS_HOOK_SESSION || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [startPath, endPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('SessionStart', `node ${startPath}`),
+				makeHookGroup('SessionEnd', `node ${endPath}`),
+			]);
+			const startInput = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(startInput, { sessionId: 'test' });
+
+			const endInput = {
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+				reason: 'user_exit' as const,
+			};
+			await hooks.onSessionEnd!(endInput, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'from-session-start');
+		});
 	});
 
 	// ---- parsedPluginsEqual ---------------------------------------------
