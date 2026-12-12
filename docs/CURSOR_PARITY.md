@@ -40,7 +40,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Codebase index (embeddings) | Partial | Mixed embeddings on stacked PR |
 | Instant Grep / fast search | Done | Shared host service |
 | `.cursorignore` / `.nexusignore` | Done | Index and Instant Grep |
-| Rules / AGENTS.md / CLAUDE.md | Partial | Discover project/user `.cursor`/`.nexuside` rules; **New Cursor Rule...** / **New Cursor User Rule...** / AI create / **`/create-rule`**; Customizations section + welcome card labeled **Rules** with Always Apply / glob badges; create prefers Cursor rule commands; rule-type settings polish TBD |
+| Rules / AGENTS.md / CLAUDE.md | Partial | Discover project/user `.cursor`/`.nexuside` rules; **New Cursor Rule...** / **New Cursor User Rule...** / AI create / **`/create-rule`**; Customizations section + welcome card labeled **Rules**; list badges for Always Apply / Auto Attached globs / Agent Requested / Manual; create prefers Cursor rule commands; rule-type editor controls TBD |
 | Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
 | Cursor Agents (`.cursor/agents`) | Done | Default agent folders include `.cursor/agents` + `.nexuside/agents` |
 | Cursor Skills (`.cursor/skills`) | Done | Default skill folders include `.cursor/skills`, `.nexuside/skills`, `~/.cursor/skills` |
