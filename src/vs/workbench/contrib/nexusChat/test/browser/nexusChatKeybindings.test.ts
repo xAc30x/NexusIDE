@@ -49,6 +49,8 @@ import {
 	NEXUS_CHAT_SETTINGS_KEYBINDING,
 	NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID,
 	NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING,
+	NEXUS_NEW_CHAT_TAB_COMMAND_ID,
+	NEXUS_NEW_CHAT_TAB_KEYBINDING,
 } from '../../browser/nexusChatKeybindings.js';
 suite('NexusChatKeybindings', () => {
 
@@ -71,7 +73,7 @@ suite('NexusChatKeybindings', () => {
 		SessionHasMultipleOpenChatsContext,
 	);
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean; toggleQueryDetails?: boolean; parameterHints?: boolean; voiceMode?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean; toggleQueryDetails?: boolean; parameterHints?: boolean; voiceMode?: boolean; showAllSymbols?: boolean; addChatToSession?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -193,6 +195,16 @@ suite('NexusChatKeybindings', () => {
 				AGENTS_VOICE_ENABLED.negate(),
 			),
 		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_NEW_CHAT_TAB_COMMAND_ID,
+			primary: NEXUS_NEW_CHAT_TAB_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatSession,
+				IsSessionsWindowContext.toNegated(),
+			),
+		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
 				id: 'expandLineSelection',
@@ -307,6 +319,24 @@ suite('NexusChatKeybindings', () => {
 				),
 			}));
 		}
+		if (extra.showAllSymbols) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.showAllSymbols',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyT,
+				weight: KeybindingWeight.WorkbenchContrib,
+			}));
+		}
+		if (extra.addChatToSession) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'sessions.chatCompositeBar.addChat',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyT,
+				weight: KeybindingWeight.SessionsContrib + 10,
+				when: ContextKeyExpr.and(
+					IsSessionsWindowContext,
+					EditorAreaFocusContext.toNegated(),
+				),
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
@@ -322,6 +352,7 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_MODE_MENU_COMMAND_ID,
 			NEXUS_CHAT_SETTINGS_COMMAND_ID,
 			NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID,
+			NEXUS_NEW_CHAT_TAB_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
@@ -336,6 +367,8 @@ suite('NexusChatKeybindings', () => {
 			'workbench.action.search.toggleQueryDetails',
 			'editor.action.triggerParameterHints',
 			'agentsVoice.startVoiceInChat',
+			'workbench.action.showAllSymbols',
+			'sessions.chatCompositeBar.addChat',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -830,5 +863,54 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'editor.action.triggerParameterHints');
+	});
+
+	test('Ctrl/Cmd+T opens a New Chat Editor tab inside a main-window chat session', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+			}),
+			[],
+			dispatch(NEXUS_NEW_CHAT_TAB_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_NEW_CHAT_TAB_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+T beats Go to Symbol in Workspace inside a main-window chat session', () => {
+		const result = resolver({ showAllSymbols: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+			}),
+			[],
+			dispatch(NEXUS_NEW_CHAT_TAB_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_NEW_CHAT_TAB_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+T leaves New Nested Session in the Agents window', () => {
+		const result = resolver({ addChatToSession: true, showAllSymbols: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				[IsSessionsWindowContext.key]: true,
+			}),
+			[],
+			dispatch(NEXUS_NEW_CHAT_TAB_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'sessions.chatCompositeBar.addChat');
+	});
+
+	test('Ctrl/Cmd+T leaves Go to Symbol in Workspace outside a chat session', () => {
+		const result = resolver({ showAllSymbols: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: false,
+			}),
+			[],
+			dispatch(NEXUS_NEW_CHAT_TAB_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.showAllSymbols');
 	});
 });
