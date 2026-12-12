@@ -5,6 +5,7 @@
 
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
+import { Context as SuggestContext } from '../../../../editor/contrib/suggest/browser/suggest.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { AuxiliaryBarVisibleContext, EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../common/contextkeys.js';
@@ -66,6 +67,9 @@ export const NEXUS_CLOSE_CHAT_EDITOR_COMMAND_ID = 'workbench.action.closeActiveE
 
 /** Same id as upstream Hide Secondary Side Bar — Cursor "Close chat" when the panel chat input has focus. */
 export const NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID = 'workbench.action.closeAuxiliaryBar';
+
+/** Same id as upstream Focus Chat List — Cursor Escape "Unfocus field" from the chat input. */
+export const NEXUS_UNFOCUS_CHAT_INPUT_COMMAND_ID = 'chat.action.focus';
 
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
@@ -186,6 +190,14 @@ export const NEXUS_NEW_CHAT_TAB_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyT;
  * tab the way stock VS Code would.
  */
 export const NEXUS_CLOSE_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyW;
+
+/**
+ * Cursor documents Escape as Unfocus field in the chat input. Upstream Cancel
+ * Edit already owns Escape while editing a request. Bind Focus Chat List on
+ * Escape while the input has focus and no suggest / hover / find / edit overlay
+ * is open, so the chord leaves the input without cancelling a running request.
+ */
+export const NEXUS_UNFOCUS_CHAT_INPUT_KEYBINDING = KeyCode.Escape;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -368,5 +380,21 @@ KeybindingsRegistry.registerKeybindingRule({
 		// is registered as `inAgentsChatPart` beside the editor area.
 		ContextKeyExpr.has('inAgentsChatPart').negate(),
 		AuxiliaryBarVisibleContext,
+	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_UNFOCUS_CHAT_INPUT_COMMAND_ID,
+	// Below Cancel Edit (EditorContrib - 5) and suggest/hover Escape handlers.
+	weight: KeybindingWeight.EditorContrib - 10,
+	primary: NEXUS_UNFOCUS_CHAT_INPUT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatInput,
+		ChatContextKeys.currentlyEditing.negate(),
+		ChatContextKeys.currentlyEditingInput.negate(),
+		ChatContextKeys.findWidgetVisible.negate(),
+		SuggestContext.Visible.negate(),
+		EditorContextKeys.hoverVisible.negate(),
 	),
 });
