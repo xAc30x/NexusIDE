@@ -45,6 +45,9 @@ export const NEXUS_PREVIOUS_CHAT_COMMAND_ID = 'sessions.chatCompositeBar.navigat
 /** Same id as upstream Go to Next Chat (Agents window chat tabs). */
 export const NEXUS_NEXT_CHAT_COMMAND_ID = 'sessions.chatCompositeBar.navigateNextChat';
 
+/** Same id as upstream Toggle Agent Sessions Sidebar (stacked ↔ side-by-side). */
+export const NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID = 'agentSessions.toggleAgentSessionsSidebar';
+
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
  * including while an editor has text focus. Upstream Code-OSS binds that chord
@@ -110,6 +113,13 @@ export const NEXUS_ACCEPT_ALL_EDITS_KEYBINDING = KeyMod.CtrlCmd | KeyCode.Enter;
  */
 export const NEXUS_PREVIOUS_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.BracketLeft;
 export const NEXUS_NEXT_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.BracketRight;
+
+/**
+ * Cursor documents Ctrl/Cmd+E as Toggle Agent layout. Upstream toggles the chat
+ * sessions sidebar (stacked ↔ side-by-side) with no default chord. Bind it while
+ * a chat session has focus and the dedicated Agents view is not already active.
+ */
+export const NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyE;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -209,4 +219,15 @@ KeybindingsRegistry.registerKeybindingRule({
 	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	primary: NEXUS_NEXT_CHAT_KEYBINDING,
 	when: nexusPreviousNextChatWhen,
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatSession,
+		ChatContextKeys.agentsViewActive.negate(),
+	),
 });
