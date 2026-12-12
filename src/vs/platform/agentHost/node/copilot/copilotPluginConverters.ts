@@ -897,21 +897,37 @@ function isSubagentStartTool(toolName: string): boolean {
 	return SUBAGENT_START_TOOL_NAMES.has(toolName);
 }
 
+/**
+ * Cursor {@code subagent_type} from a Task / execution_subagent PreToolUse call
+ * (also the value {@code subagentStart}/{@code subagentStop} matchers compare against).
+ */
+function cursorSubagentTypeFromPreTool(input: PreToolUseHookInput): string {
+	const args = (input.toolArgs && typeof input.toolArgs === 'object' && !Array.isArray(input.toolArgs))
+		? input.toolArgs as Record<string, unknown>
+		: {};
+	if (typeof args.subagent_type === 'string') {
+		return args.subagent_type;
+	}
+	if (typeof args.agent_type === 'string') {
+		return args.agent_type;
+	}
+	if (typeof args.agent === 'string') {
+		return args.agent;
+	}
+	return input.toolName;
+}
+
 function cursorSubagentStartInput(input: PreToolUseHookInput): Record<string, unknown> {
 	const args = (input.toolArgs && typeof input.toolArgs === 'object' && !Array.isArray(input.toolArgs))
 		? input.toolArgs as Record<string, unknown>
 		: {};
-	const subagentType = typeof args.subagent_type === 'string' ? args.subagent_type
-		: typeof args.agent_type === 'string' ? args.agent_type
-			: typeof args.agent === 'string' ? args.agent
-				: input.toolName;
 	const task = typeof args.description === 'string' ? args.description
 		: typeof args.prompt === 'string' ? args.prompt
 			: typeof args.task === 'string' ? args.task
 				: '';
 	return {
 		...input,
-		subagent_type: subagentType,
+		subagent_type: cursorSubagentTypeFromPreTool(input),
 		task,
 		tool_call_id: input.toolCallId,
 	};
@@ -1193,11 +1209,17 @@ export function toSdkHooks(
 				}
 			}
 			if (subagentStartCommands.length && isSubagentStartTool(input.toolName)) {
-				const denied = subagentStartPermissionResult(
-					await runSessionHookCommands(subagentStartCommands, cursorSubagentStartInput(input)),
+				const matched = filterHooksByMatcher(
+					subagentStartCommands,
+					cursorSubagentTypeFromPreTool(input),
 				);
-				if (denied !== undefined) {
-					return denied;
+				if (matched.length) {
+					const denied = subagentStartPermissionResult(
+						await runSessionHookCommands(matched, cursorSubagentStartInput(input)),
+					);
+					if (denied !== undefined) {
+						return denied;
+					}
 				}
 			}
 			return runSessionHookCommands(filterHooksByToolMatcher(preToolCommands, input.toolName), input);
@@ -1425,6 +1447,10 @@ export function toSdkHooks(
 	// Cursor subagentStop → Copilot onSubagentStop (followup keeps the child alive)
 	if (subagentStopCommands.length) {
 		hooks.onSubagentStop = async (input: SubagentStopHookInput): Promise<SubagentStopHookOutput> => {
+			const matched = filterHooksByMatcher(subagentStopCommands, input.agentType);
+			if (!matched.length) {
+				return undefined;
+			}
 			const cursorInput = {
 				...input,
 				subagent_type: input.agentType,
@@ -1432,7 +1458,7 @@ export function toSdkHooks(
 				summary: input.response,
 				loop_count: 0,
 			};
-			const output = await runSessionHookCommands(subagentStopCommands, cursorInput) as {
+			const output = await runSessionHookCommands(matched, cursorInput) as {
 				followup_message?: unknown;
 				decision?: unknown;
 				reason?: unknown;
