@@ -33,6 +33,7 @@ suite('NexusChatConfiguration', () => {
 			secondarySideBar: describe('workbench.secondarySideBar.defaultVisibility'),
 			activityBarCompact: describe('workbench.activityBar.compact'),
 			secondarySideBarLabels: describe('workbench.secondarySideBar.showLabels'),
+			layoutControl: describe('workbench.layoutControl.enabled'),
 		}, {
 			titleBarSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			welcomePageSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
@@ -43,6 +44,7 @@ suite('NexusChatConfiguration', () => {
 			secondarySideBar: { value: 'visible', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			activityBarCompact: { value: true, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			secondarySideBarLabels: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			layoutControl: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 		});
 	});
 
