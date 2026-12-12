@@ -79,8 +79,8 @@ class SetCursorRuleTypeAction extends Action2 {
 
 		const parsed = promptsService.getParsedPromptFile(model);
 		const pattern = evaluateApplyToPattern(parsed.header, 'cursor');
-		const description = parsed.header?.description;
-		const current = getCursorRuleApplyMode(pattern, description);
+		const headerDescription = parsed.header?.description;
+		const current = getCursorRuleApplyMode(pattern, headerDescription);
 
 		const picks: ModePick[] = [
 			{ mode: 'always', label: localize('commands.setCursorRuleType.always', "Always Apply"), description: localize('commands.setCursorRuleType.alwaysDesc', "Include in every chat"), picked: current === 'always' },
@@ -98,6 +98,7 @@ class SetCursorRuleTypeAction extends Action2 {
 		}
 
 		let globs: string | undefined;
+		let nextDescription: string | undefined;
 		if (picked.mode === 'auto') {
 			const existingGlobs = parsed.header?.globs?.join(', ') || (pattern && pattern !== '**' ? pattern : undefined);
 			globs = await quickInputService.input({
@@ -109,9 +110,19 @@ class SetCursorRuleTypeAction extends Action2 {
 				return;
 			}
 			globs = globs.trim() || '**/*';
+		} else if (picked.mode === 'agent') {
+			nextDescription = await quickInputService.input({
+				prompt: localize('commands.setCursorRuleType.descriptionPrompt', "Description for Agent Requested (when the agent should include this rule)"),
+				value: typeof headerDescription === 'string' ? headerDescription : '',
+				placeHolder: localize('commands.setCursorRuleType.descriptionPlaceholder', "e.g. Apply when reviewing pull requests"),
+			});
+			if (nextDescription === undefined) {
+				return;
+			}
+			nextDescription = nextDescription.trim() || localize('commands.setCursorRuleType.descriptionDefault', "Agent-requested rule");
 		}
 
-		rewriteCursorRuleMode(model, picked.mode, globs);
+		rewriteCursorRuleMode(model, picked.mode, globs, nextDescription);
 	}
 }
 
@@ -122,8 +133,8 @@ function isCursorRuleResource(uri: URI): boolean {
 	return isInCursorRulesFolder(uri);
 }
 
-function rewriteCursorRuleMode(model: ITextModel, mode: CursorRuleApplyMode, globs?: string): void {
-	const next = applyCursorRuleModeToContent(model.getValue(), mode, { globs });
+function rewriteCursorRuleMode(model: ITextModel, mode: CursorRuleApplyMode, globs?: string, description?: string): void {
+	const next = applyCursorRuleModeToContent(model.getValue(), mode, { globs, description });
 	const fullRange = model.getFullModelRange();
 	model.pushStackElement();
 	model.pushEditOperations(null, [EditOperation.replaceMove(
