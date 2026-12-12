@@ -46,7 +46,7 @@ suite('New Cursor User Command', () => {
 		instantiationService.stub(IFileService, fileService);
 		instantiationService.stub(IQuickInputService, {
 			input: async () => ' review ',
-			pick: async (items: readonly { folder: URI }[]) => items[0],
+			pick: async (items: any) => items[0],
 		});
 		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
 		instantiationService.stub(ILogService, new NullLogService());
