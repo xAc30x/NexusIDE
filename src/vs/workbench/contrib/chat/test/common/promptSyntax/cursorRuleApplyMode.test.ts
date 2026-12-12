@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
-import { applyCursorRuleModeToContent, getCursorRuleApplyMode } from '../../../common/promptSyntax/cursorRuleApplyMode.js';
+import { applyCursorRuleModeToContent, getCursorRuleApplyMode, getCursorRuleApplyModeLabel } from '../../../common/promptSyntax/cursorRuleApplyMode.js';
 
 suite('cursorRuleApplyMode', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -15,6 +15,13 @@ suite('cursorRuleApplyMode', () => {
 		assert.strictEqual(getCursorRuleApplyMode('**/*.ts', 'typed'), 'auto');
 		assert.strictEqual(getCursorRuleApplyMode(undefined, 'When reviewing'), 'agent');
 		assert.strictEqual(getCursorRuleApplyMode(undefined, undefined), 'manual');
+	});
+
+	test('getCursorRuleApplyModeLabel matches Cursor Settings labels', () => {
+		assert.strictEqual(getCursorRuleApplyModeLabel('always'), 'Always Apply');
+		assert.strictEqual(getCursorRuleApplyModeLabel('auto'), 'Auto Attached');
+		assert.strictEqual(getCursorRuleApplyModeLabel('agent'), 'Agent Requested');
+		assert.strictEqual(getCursorRuleApplyModeLabel('manual'), 'Manual');
 	});
 
 	test('applyCursorRuleModeToContent sets alwaysApply and clears globs', () => {
