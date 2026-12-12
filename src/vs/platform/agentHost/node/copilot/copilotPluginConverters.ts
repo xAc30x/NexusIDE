@@ -35,6 +35,8 @@ type SessionEndHookInput = Parameters<NonNullable<SessionHooks['onSessionEnd']>>
 type ErrorOccurredHookInput = Parameters<NonNullable<SessionHooks['onErrorOccurred']>>[0];
 type PreMcpToolCallHookInput = Parameters<NonNullable<SessionHooks['onPreMcpToolCall']>>[0];
 type PreMcpToolCallHookOutput = Awaited<ReturnType<NonNullable<SessionHooks['onPreMcpToolCall']>>>;
+type AgentStopHookInput = Parameters<NonNullable<SessionHooks['onAgentStop']>>[0];
+type AgentStopHookOutput = Awaited<ReturnType<NonNullable<SessionHooks['onAgentStop']>>>;
 
 /** The SDK-registered name for a client tool; only the tool-search tool differs. */
 export function toSdkClientToolName(name: string): string {
@@ -531,7 +533,8 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * Cursor {@code BeforeShellExecution}/{@code AfterShellExecution} groups are
  * filtered onto PreToolUse/PostToolUse for shell tools;
  * {@code BeforeReadFile}/{@code AfterFileEdit} for view/edit tools;
- * {@code BeforeMCPExecution} maps to {@link SessionHooks.onPreMcpToolCall}.
+ * {@code BeforeMCPExecution} maps to {@link SessionHooks.onPreMcpToolCall};
+ * {@code AfterAgentResponse} maps to {@link SessionHooks.onAgentStop}.
  * Other hook types that don't map to SDK handler keys are silently ignored.
  *
  * The optional `editTrackingHooks` parameter provides internal callbacks from
@@ -555,6 +558,7 @@ export function toSdkHooks(
 	const beforeMcpCommands: IParsedHookCommand[] = [];
 	const beforeReadFileCommands: IParsedHookCommand[] = [];
 	const afterFileEditCommands: IParsedHookCommand[] = [];
+	const afterAgentResponseCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
 		if (group.type === 'BeforeShellExecution') {
 			beforeShellCommands.push(...group.commands);
@@ -574,6 +578,10 @@ export function toSdkHooks(
 		}
 		if (group.type === 'AfterFileEdit') {
 			afterFileEditCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'AfterAgentResponse') {
+			afterAgentResponseCommands.push(...group.commands);
 			continue;
 		}
 		const sdkKey = HOOK_TYPE_TO_SDK_KEY[group.type];
@@ -731,6 +739,17 @@ export function toSdkHooks(
 					// Hook failures are non-fatal
 				}
 			}
+		};
+	}
+
+	// Cursor afterAgentResponse → Copilot onAgentStop (natural turn end)
+	if (afterAgentResponseCommands.length) {
+		hooks.onAgentStop = async (input: AgentStopHookInput): Promise<AgentStopHookOutput> => {
+			const output = await runHookCommands(afterAgentResponseCommands, input) as { decision?: unknown; reason?: unknown } | undefined;
+			if (output && output.decision === 'block' && typeof output.reason === 'string') {
+				return { decision: 'block', reason: output.reason };
+			}
+			return undefined;
 		};
 	}
 
