@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_PROMPT_SOURCE_FOLDERS, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_PROMPT_SOURCE_FOLDERS, getAgentFileExtensionForFolder, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
@@ -302,6 +302,15 @@ suite('promptFileLocations', function () {
 				NEXUS_USER_AGENTS_SOURCE_FOLDER,
 				'~/' + CLAUDE_AGENTS_SOURCE_FOLDER,
 			]);
+		});
+	});
+
+	suite('getAgentFileExtensionForFolder', () => {
+		test('returns .md for Cursor, NexusIDE, and Claude agent folders', () => {
+			assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.cursor/agents')), '.md');
+			assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.nexuside/agents')), '.md');
+			assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.claude/agents')), '.md');
+			assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.github/agents')), undefined);
 		});
 	});
 });
