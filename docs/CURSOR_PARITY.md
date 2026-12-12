@@ -27,6 +27,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Ctrl/Cmd+Enter accept all | Done | Keeps all undecided edits while a chat session has focus; leaves Ctrl/Cmd+Enter free for send when idle |
 | Ctrl/Cmd+[ / ] previous / next chat | Done | Agents window: Cursor chords on open chat tabs; editor indent/outdent unchanged when the editor area is focused |
 | Ctrl/Cmd+E toggle Agent layout | Done | Toggles chat sessions sidebar stacked ↔ side-by-side while a chat session has focus |
+| Ctrl/Cmd+. Mode Menu | Done | Opens Agent / mode picker while a chat session has focus (not only chat input) |
 
 ## Inline edit and Composer
 

@@ -48,6 +48,9 @@ export const NEXUS_NEXT_CHAT_COMMAND_ID = 'sessions.chatCompositeBar.navigateNex
 /** Same id as upstream Toggle Agent Sessions Sidebar (stacked ↔ side-by-side). */
 export const NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID = 'agentSessions.toggleAgentSessionsSidebar';
 
+/** Same id as upstream Open Agent Picker (Mode Menu). */
+export const NEXUS_MODE_MENU_COMMAND_ID = 'workbench.action.chat.openModePicker';
+
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
  * including while an editor has text focus. Upstream Code-OSS binds that chord
@@ -120,6 +123,13 @@ export const NEXUS_NEXT_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.BracketRight;
  * a chat session has focus and the dedicated Agents view is not already active.
  */
 export const NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyE;
+
+/**
+ * Cursor documents Ctrl/Cmd+. as Mode Menu. Upstream Open Agent Picker already
+ * uses that chord only while the chat input has focus. Bind it for the whole
+ * chat session so review focus outside the input still opens the mode picker.
+ */
+export const NEXUS_MODE_MENU_KEYBINDING = KeyMod.CtrlCmd | KeyCode.Period;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -230,4 +240,11 @@ KeybindingsRegistry.registerKeybindingRule({
 		ChatContextKeys.inChatSession,
 		ChatContextKeys.agentsViewActive.negate(),
 	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_MODE_MENU_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_MODE_MENU_KEYBINDING,
+	when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
 });
