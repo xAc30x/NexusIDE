@@ -34,9 +34,10 @@ export function resolveCopilotCliHookType(name: string): HookType | undefined {
 /**
  * Cursor `.cursor/hooks.json` event names. Lifecycle aliases that overlap Copilot CLI
  * stay out of {@link HOOKS_BY_TARGET} so reverse lookup still exports Copilot CLI names
- * (`agentStop`, `userPromptSubmitted`). Shell, MCP, file, agent-response, Tab, and
- * workspaceOpen events are Cursor-only HookTypes (discovery first; runtime wiring
- * is a follow-up).
+ * (`agentStop`, `userPromptSubmitted`). Overlapping aliases also live in Agent Host
+ * `HOOK_TYPE_MAP` so Copilot SessionHooks can execute them. Shell, MCP, file,
+ * agent-response, Tab, and workspaceOpen events are Cursor-only HookTypes
+ * (discovery only until dedicated runtime firing).
  *
  * @see https://cursor.com/docs/hooks
  */
