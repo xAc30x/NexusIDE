@@ -21,8 +21,69 @@ import { ILogService, NullLogService } from '../../../../../../platform/log/comm
 import { INotificationService } from '../../../../../../platform/notification/common/notification.js';
 import { IUserDataSyncEnablementService } from '../../../../../../platform/userDataSync/common/userDataSync.js';
 import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
+import { IPathService } from '../../../../../services/path/common/pathService.js';
+import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
 import { getAgentFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
-import { INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+
+suite('New Cursor User Agent', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const userHome = URI.file('/home/user');
+	const agentFileUri = URI.joinPath(userHome, '.cursor/agents/reviewer.md');
+	const expectedContent = [
+		'---',
+		'name: reviewer',
+		'description: Describe what this custom agent does and when to use it.',
+		'---',
+		'',
+		'<!-- Tip: Use /create-agent in chat to generate content with agent assistance -->',
+		'',
+		`Define the agent's behavior and instructions.`,
+	].join('\n');
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, agentFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, {
+			input: async () => ' reviewer ',
+			pick: async (items: readonly { folder: URI }[]) => items[0],
+		});
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(ILogService, new NullLogService());
+		instantiationService.stub(INotificationService, { prompt: () => undefined } as any);
+		instantiationService.stub(IPathService, new TestPathService(userHome));
+		instantiationService.stub(ICommandService, {
+			executeCommand: async (id: string, args?: unknown) => {
+				const command = CommandsRegistry.getCommand(id)!;
+				await instantiationService.invokeFunction(command.handler, args);
+			},
+		} as any);
+		instantiationService.stub(IUserDataSyncEnablementService, {
+			isResourceEnablementConfigured: () => true,
+			isEnabled: () => false,
+		} as any);
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('defaults to ~/.cursor/agents and writes plain .md Cursor agent body', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), agentFileUri.toString());
+				openedContent = (await fileService.readFile(agentFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_USER_AGENT_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedContent, expectedContent);
+	});
+});
 
 suite('New Cursor Agent', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
