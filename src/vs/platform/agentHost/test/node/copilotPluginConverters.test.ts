@@ -1499,6 +1499,47 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('SessionStart receives Cursor session_id stdin', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-session-start-stdin-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-session-start-stdin-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'sess-start-1',
+				source: 'startup',
+			}, { sessionId: 'sess-start-1' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as {
+				session_id: string;
+				is_background_agent: boolean;
+				sessionId: string;
+			};
+			assert.deepStrictEqual({
+				session_id: parsed.session_id,
+				is_background_agent: parsed.is_background_agent,
+				sessionId: parsed.sessionId,
+			}, {
+				session_id: 'sess-start-1',
+				is_background_agent: false,
+				sessionId: 'sess-start-1',
+			});
+		});
+
 		test('SessionStart joins additional_context from multiple commands', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
