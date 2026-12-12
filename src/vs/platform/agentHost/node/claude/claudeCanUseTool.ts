@@ -19,14 +19,20 @@ import { claudeConfigTarget } from './claudeSessionPermissionMode.js';
 import { AGENT_FILE_IGNORE_DENY_MESSAGE, isAgentFileToolPathIgnored } from '../agentFileIgnore.js';
 import { getClaudeConfirmationTitle, getClaudeInvocationMessage, getClaudePermissionKind, getClaudeToolDisplayName, getClaudeToolInputString, getClaudeToolPath, INTERACTIVE_CLAUDE_TOOLS, buildClaudeToolMeta } from './claudeToolDisplay.js';
 
-/** Claude tools that read or write file contents (not Bash/MCP; Cursor ignores those). */
-const CLAUDE_FILE_CONTENT_TOOLS = new Set([
+/**
+ * Claude tools that take a filesystem path Cursor would block via
+ * `.cursorignore` (content + search/list). Bash and MCP stay unrestricted.
+ */
+const CLAUDE_FILE_PATH_TOOLS = new Set([
 	'Read',
 	'Write',
 	'Edit',
 	'MultiEdit',
 	'NotebookRead',
 	'NotebookEdit',
+	'Glob',
+	'Grep',
+	'LS',
 ]);
 
 /**
@@ -161,9 +167,9 @@ async function dispatchCanUseTool(
 	const permissionPath = permissionKind === AgentPermissionKind.Url ? undefined : options.blockedPath ?? target;
 	const permissionUrl = permissionKind === AgentPermissionKind.Url ? target : undefined;
 
-	// Cursor parity: hard-deny file tools on `.cursorignore` / `.nexusignore`
-	// paths. Shell and MCP stay unrestricted.
-	if (CLAUDE_FILE_CONTENT_TOOLS.has(toolName) && permissionPath) {
+	// Cursor parity: hard-deny path tools on `.cursorignore` / `.nexusignore`.
+	// Shell and MCP stay unrestricted.
+	if (CLAUDE_FILE_PATH_TOOLS.has(toolName) && permissionPath) {
 		const cwd = session.workingDirectory?.fsPath;
 		if (cwd && await isAgentFileToolPathIgnored(cwd, permissionPath)) {
 			return { behavior: 'deny', message: AGENT_FILE_IGNORE_DENY_MESSAGE };

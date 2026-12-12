@@ -35,6 +35,7 @@ suite('agentFileIgnore', () => {
 
 		assert.strictEqual(await isAgentFileToolPathIgnored(root, join(root, 'secrets', 'a.env')), true);
 		assert.strictEqual(await isAgentFileToolPathIgnored(root, 'secrets/a.env'), true);
+		assert.strictEqual(await isAgentFileToolPathIgnored(root, 'secrets'), true);
 		assert.strictEqual(await isAgentFileToolPathIgnored(root, join(root, 'ok.ts')), false);
 		assert.strictEqual(await isAgentFileToolPathIgnored(root, join(root, '..', 'outside.ts')), false);
 	});

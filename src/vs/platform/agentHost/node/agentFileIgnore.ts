@@ -33,7 +33,8 @@ export async function isAgentFileToolPathIgnored(workingDirectory: string, fileP
 		return false;
 	}
 	const ignore = InstantGrepIgnore.fromTexts(await readRootIgnoreTexts(workingDirectory));
-	return ignore.ignores(relative);
+	// Match as a file and as a directory so `secrets/` blocks `LS secrets`.
+	return ignore.ignores(relative) || ignore.ignores(relative, true);
 }
 
 /** Sync helper for unit tests: match a `/`-separated path against ignore-file texts. */

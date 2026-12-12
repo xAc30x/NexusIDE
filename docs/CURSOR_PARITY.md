@@ -36,7 +36,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Codebase index (lexical) | Done | Tree-sitter + TF-IDF + SQLite |
 | Codebase index (embeddings) | Partial | Mixed embeddings on stacked PR |
 | Instant Grep / fast search | Done | Shared host service |
-| `.cursorignore` / `.nexusignore` | Done | Index, Instant Grep, and agent file tools (Read/Write/Edit; not shell/MCP) |
+| `.cursorignore` / `.nexusignore` | Done | Index, Instant Grep, and agent path tools (Read/Write/Edit/Glob/Grep/LS; not shell/MCP) |
 | Rules / AGENTS.md / CLAUDE.md | Partial | Rules discovery on stacked PR; slash commands + custom agents from `.cursor/*` |
 | Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
 | Cursor Agents (`.cursor/agents`) | Done | Default agent folders include `.cursor/agents` + `.nexuside/agents` |
