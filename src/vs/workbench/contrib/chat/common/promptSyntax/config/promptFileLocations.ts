@@ -274,6 +274,15 @@ export function isInClaudeAgentsFolder(fileUri: URI): boolean {
 }
 
 /**
+ * True when the file lives directly under `.cursor/agents/` or `.nexuside/agents/`.
+ */
+export function isInCursorAgentsFolder(fileUri: URI): boolean {
+	const dir = dirname(fileUri).path;
+	return dir.endsWith('/' + CURSOR_AGENTS_SOURCE_FOLDER)
+		|| dir.endsWith('/' + NEXUS_AGENTS_SOURCE_FOLDER);
+}
+
+/**
  * Helper function to check if a file is directly in the ~/.copilot/agents/ folder.
  */
 export function isInCopilotAgentsFolder(fileUri: URI): boolean {
@@ -375,6 +384,21 @@ export function getPromptFileExtension(type: PromptsType): string {
 		default:
 			throw new Error('Unknown prompt type');
 	}
+}
+
+/**
+ * Folder-aware extension for a new custom agent file.
+ * Cursor / NexusIDE agent folders use plain `.md`.
+ */
+export function getAgentFileExtensionForFolder(folderUri: URI): string | undefined {
+	const probe = URI.joinPath(folderUri, 'agent.md');
+	if (isInCursorAgentsFolder(probe)) {
+		return '.md';
+	}
+	if (isInClaudeAgentsFolder(probe)) {
+		return '.md';
+	}
+	return undefined;
 }
 
 export function getPromptFileDefaultLocations(type: PromptsType): readonly IPromptSourceFolder[] {
