@@ -1247,6 +1247,35 @@ suite('copilotPluginConverters', () => {
 			);
 		});
 
+		test('BeforeReadFile maps Cursor permission deny onto PreToolUse', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'secret file' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeReadFile', command)]);
+
+			assert.deepStrictEqual(
+				await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/.env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				{
+					permissionDecision: 'deny',
+					permissionDecisionReason: 'secret file',
+				},
+			);
+		});
+
+		test('BeforeReadFile failClosed denies when the hook crashes', async () => {
+			const hooks = toSdkHooks([{
+				type: 'BeforeReadFile',
+				commands: [{ command: 'node -e "process.exit(1)"', failClosed: true }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'BeforeReadFile',
+				customization: stubHookCustomization('BeforeReadFile'),
+			}]);
+
+			const result = await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/x' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.length > 0);
+		});
+
 		test('AfterFileEdit runs only for edit tools', async () => {
 			const expected = { additionalContext: 'formatted' };
 			const { command, cleanup } = echoJsonCmd(expected);
