@@ -167,5 +167,9 @@ suite('aiCustomizationWelcomePagePromptLaunchers', () => {
 			nestedButtons: 0,
 			selectedSections: [AICustomizationManagementSection.Agents],
 		});
+		assert.ok(
+			card?.querySelector('.welcome-prompts-card-description')?.textContent?.includes('.cursor/agents'),
+			'Agents welcome card should mention .cursor/agents',
+		);
 	});
 });
