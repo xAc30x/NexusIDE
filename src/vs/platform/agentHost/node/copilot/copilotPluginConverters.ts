@@ -468,6 +468,22 @@ const HOOK_TYPE_TO_SDK_KEY: Record<string, keyof SessionHooks> = {
 };
 
 /**
+ * Cursor `beforeShellExecution` / `afterShellExecution` fire only for shell
+ * command tools (not read/stop/list helpers). Copilot has no dedicated shell
+ * hook; these are filtered onto {@link SessionHooks.onPreToolUse} /
+ * {@link SessionHooks.onPostToolUse}.
+ */
+const SHELL_EXECUTION_TOOL_NAMES = new Set([
+	'bash',
+	'powershell',
+	'local_shell',
+]);
+
+function isShellExecutionTool(toolName: string): boolean {
+	return SHELL_EXECUTION_TOOL_NAMES.has(toolName);
+}
+
+/**
  * Combines VS Code's own post-tool-use output with a plugin hook's, the way the
  * runtime combines successive hooks: result changes merge, with the plugin's
  * applied last, and both hooks' added context is kept.
@@ -490,7 +506,9 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * Converts parsed plugin hooks into SDK {@link SessionHooks} handler functions.
  *
  * Each handler executes the hook's shell commands sequentially when invoked.
- * Hook types that don't map to SDK handler keys are silently ignored.
+ * Cursor {@code BeforeShellExecution}/{@code AfterShellExecution} groups are
+ * filtered onto PreToolUse/PostToolUse for shell tools only. Other hook types
+ * that don't map to SDK handler keys are silently ignored.
  *
  * The optional `editTrackingHooks` parameter provides internal callbacks from
  * {@link CopilotAgentSession}, such as edit tracking, that are merged with plugin
@@ -508,7 +526,17 @@ export function toSdkHooks(
 ): SessionHooks {
 	// Group all commands by SDK handler key
 	const commandsByKey = new Map<keyof SessionHooks, IParsedHookCommand[]>();
+	const beforeShellCommands: IParsedHookCommand[] = [];
+	const afterShellCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
+		if (group.type === 'BeforeShellExecution') {
+			beforeShellCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'AfterShellExecution') {
+			afterShellCommands.push(...group.commands);
+			continue;
+		}
 		const sdkKey = HOOK_TYPE_TO_SDK_KEY[group.type];
 		if (!sdkKey) {
 			continue;
@@ -520,25 +548,35 @@ export function toSdkHooks(
 
 	const hooks: SessionHooks = {};
 
-	// Pre-tool-use handler
+	// Pre-tool-use handler (also runs Cursor beforeShellExecution for shell tools)
 	const preToolCommands = commandsByKey.get('onPreToolUse');
-	if (preToolCommands?.length || editTrackingHooks) {
+	if (preToolCommands?.length || beforeShellCommands.length || editTrackingHooks) {
 		hooks.onPreToolUse = async (input: PreToolUseHookInput) => {
 			const internalResult = await editTrackingHooks?.onPreToolUse(input);
 			if (internalResult !== undefined) {
 				return internalResult;
 			}
+			if (beforeShellCommands.length && isShellExecutionTool(input.toolName)) {
+				const shellResult = await runHookCommands(beforeShellCommands, input);
+				if (shellResult !== undefined) {
+					return shellResult;
+				}
+			}
 			return runHookCommands(preToolCommands, input);
 		};
 	}
 
-	// Post-tool-use handler
+	// Post-tool-use handler (also runs Cursor afterShellExecution for shell tools)
 	const postToolCommands = commandsByKey.get('onPostToolUse');
-	if (postToolCommands?.length || editTrackingHooks) {
+	if (postToolCommands?.length || afterShellCommands.length || editTrackingHooks) {
 		hooks.onPostToolUse = async (input: PostToolUseHookInput) => {
 			const host = await editTrackingHooks?.onPostToolUse(input) || undefined;
 			const pluginInput = host?.modifiedResult ? { ...input, toolResult: { ...input.toolResult, ...host.modifiedResult } } : input;
-			return combinePostToolUseOutputs(host, await runHookCommands(postToolCommands, pluginInput));
+			const shellResult = afterShellCommands.length && isShellExecutionTool(input.toolName)
+				? await runHookCommands(afterShellCommands, pluginInput)
+				: undefined;
+			const postResult = await runHookCommands(postToolCommands, pluginInput);
+			return combinePostToolUseOutputs(host, combinePostToolUseOutputs(shellResult as PostToolUseHookResult | undefined, postResult));
 		};
 	}
 

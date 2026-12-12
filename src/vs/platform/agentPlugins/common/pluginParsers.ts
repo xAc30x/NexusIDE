@@ -801,10 +801,12 @@ const HOOK_TYPE_MAP: Record<string, string> = {
 	'subagentStop': 'SubagentStop',
 	'errorOccurred': 'ErrorOccurred',
 	// Cursor `.cursor/hooks.json` aliases that overlap Copilot lifecycle events.
-	// Cursor-only events (beforeShellExecution, afterFileEdit, …) stay out — no SDK handler.
 	'stop': 'Stop',
 	'beforeSubmitPrompt': 'UserPromptSubmit',
 	'postToolUseFailure': 'ErrorOccurred',
+	// Cursor shell events — Copilot fires them via PreToolUse/PostToolUse for shell tools.
+	'beforeShellExecution': 'BeforeShellExecution',
+	'afterShellExecution': 'AfterShellExecution',
 };
 
 /**

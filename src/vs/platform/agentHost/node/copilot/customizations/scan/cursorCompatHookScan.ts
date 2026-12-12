@@ -36,12 +36,14 @@ function cursorCompatHookFiles(workingDirectory: URI | undefined, userHome: URI)
 }
 
 /**
- * Loads Cursor/NexusIDE `hooks.json` files and parses overlapping lifecycle hooks
- * into {@link IParsedHookGroup}s for Copilot SDK {@code SessionHooks} handlers.
+ * Loads Cursor/NexusIDE `hooks.json` files and parses Copilot-executable hooks
+ * into {@link IParsedHookGroup}s for Copilot SDK {@code SessionHooks} handlers
+ * (lifecycle aliases plus shell before/after, which {@code toSdkHooks} routes onto
+ * PreToolUse/PostToolUse for shell tools).
  *
- * Cursor-only event names that have no SDK handler are ignored by {@link parseHooksJson}
- * (they are discovered for Local/inventory separately). Does not dump `.cursor/` as a
- * Copilot {@code hookDirectories} root.
+ * Remaining Cursor-only events (MCP/file/Tab/workspaceOpen/agent response) are
+ * ignored by {@link parseHooksJson}. Does not dump `.cursor/` as a Copilot
+ * {@code hookDirectories} root.
  */
 export async function scanCursorCompatHooks(
 	workingDirectory: URI | undefined,
