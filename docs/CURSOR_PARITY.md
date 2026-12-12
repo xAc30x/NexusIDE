@@ -40,7 +40,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
 | Cursor Agents (`.cursor/agents`) | Done | Default agent folders include `.cursor/agents` + `.nexuside/agents` |
 | Cursor Skills (`.cursor/skills`) | Done | Default skill folders include `.cursor/skills`, `.nexuside/skills`, `~/.cursor/skills` |
-| Cursor Hooks (`.cursor/hooks.json`) | Partial | Discovers all documented Cursor event names; Agent Host folder picker + inventory; Copilot SessionHooks run overlapping lifecycle aliases (`sessionStart`/`stop`/`beforeSubmitPrompt`/`postToolUseFailure`/shared Copilot names) from `.cursor`/`.nexuside`/`~/.cursor` hooks.json — not as `hookDirectories`. Cursor-only events (shell/MCP/file/Tab/workspaceOpen/agent response) still discovery-only |
+| Cursor Hooks (`.cursor/hooks.json`) | Partial | Discovers all documented Cursor event names; Agent Host folder picker + inventory; Copilot SessionHooks run overlapping lifecycle aliases and shell before/after (`beforeShellExecution`/`afterShellExecution` filtered onto bash/powershell/local_shell tools) from `.cursor`/`.nexuside`/`~/.cursor` hooks.json — not as `hookDirectories`. MCP/file/Tab/workspaceOpen/agent-response events still discovery-only |
 | MCP | Partial | Cursor MCP discovery default-on on stacked PR |
 | Tab autocomplete | Partial | On stacked PR |
 | Cloud agents | Missing | Planned slice 4 |

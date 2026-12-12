@@ -26,7 +26,7 @@ suite('cursorCompatHookScan', () => {
 	});
 	ensureNoDisposablesAreLeakedInTestSuite();
 
-	test('parses overlapping Cursor event aliases from project and user hooks.json', async () => {
+	test('parses overlapping Cursor event aliases and shell hooks from project and user hooks.json', async () => {
 		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
 			version: 1,
 			hooks: {
@@ -35,6 +35,7 @@ suite('cursorCompatHookScan', () => {
 				beforeSubmitPrompt: [{ command: '.cursor/hooks/guard-prompt.sh' }],
 				postToolUseFailure: [{ command: '.cursor/hooks/on-tool-fail.sh' }],
 				beforeShellExecution: [{ command: '.cursor/hooks/approve-network.sh' }],
+				afterShellExecution: [{ command: '.cursor/hooks/audit-shell.sh' }],
 			},
 		}));
 		await seed('/home/.cursor/hooks.json', JSON.stringify({
@@ -52,6 +53,8 @@ suite('cursorCompatHookScan', () => {
 				{ type: 'Stop', originalId: 'stop', command: '.cursor/hooks/cleanup.sh' },
 				{ type: 'UserPromptSubmit', originalId: 'beforeSubmitPrompt', command: '.cursor/hooks/guard-prompt.sh' },
 				{ type: 'ErrorOccurred', originalId: 'postToolUseFailure', command: '.cursor/hooks/on-tool-fail.sh' },
+				{ type: 'BeforeShellExecution', originalId: 'beforeShellExecution', command: '.cursor/hooks/approve-network.sh' },
+				{ type: 'AfterShellExecution', originalId: 'afterShellExecution', command: '.cursor/hooks/audit-shell.sh' },
 				{ type: 'PreToolUse', originalId: 'preToolUse', command: '~/.cursor/hooks/guard-tool.sh' },
 			],
 		);
@@ -82,12 +85,12 @@ suite('cursorCompatHookScan', () => {
 		assert.deepStrictEqual(groups.map(g => g.commands[0]?.command), ['echo user']);
 	});
 
-	test('missing files and Cursor-only events yield no groups', async () => {
+	test('missing files and non-executable Cursor-only events yield no groups', async () => {
 		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
 			hooks: {
-				beforeShellExecution: [{ command: 'echo shell' }],
 				afterFileEdit: [{ command: 'echo edit' }],
 				workspaceOpen: [{ command: 'echo open' }],
+				beforeMCPExecution: [{ command: 'echo mcp' }],
 			},
 		}));
 
