@@ -1170,6 +1170,26 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(await hooks.onPreToolUse!(nonMatching, { sessionId: 'test' }), undefined);
 		});
 
+		test('PreToolUse matcher runs only for matching Cursor tool types', async () => {
+			const { command, cleanup } = echoJsonCmd({ permissionDecision: 'deny', permissionDecisionReason: 'shell only' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'PreToolUse',
+				commands: [{ command, matcher: 'Shell|Bash' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'preToolUse',
+				customization: stubHookCustomization('PreToolUse'),
+			}]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const viewInput = { toolName: 'view', toolArgs: { path: '/x' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'shell only',
+			});
+			assert.strictEqual(await hooks.onPreToolUse!(viewInput, { sessionId: 'test' }), undefined);
+		});
+
 		test('BeforeShellExecution failClosed denies when the hook crashes', async () => {
 			const hooks = toSdkHooks([{
 				type: 'BeforeShellExecution',

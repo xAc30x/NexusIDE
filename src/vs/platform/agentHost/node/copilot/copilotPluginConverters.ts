@@ -811,6 +811,50 @@ function filterHooksByMatcher(
 	return commands.filter(cmd => hookMatcherMatches(cmd.matcher, candidate));
 }
 
+/**
+ * Cursor pre/postToolUse matcher labels for a Copilot tool name
+ * ({@code Shell}/{@code Read}/{@code Write}/{@code Task}/… plus Claude {@code Bash}).
+ */
+function cursorToolMatcherLabels(toolName: string): readonly string[] {
+	const labels = new Set<string>([toolName, `MCP:${toolName}`]);
+	if (isShellExecutionTool(toolName)) {
+		labels.add('Shell');
+		labels.add('Bash');
+	}
+	if (isFileReadTool(toolName)) {
+		labels.add('Read');
+	}
+	if (isFileEditTool(toolName)) {
+		labels.add('Write');
+	}
+	if (isSubagentStartTool(toolName)) {
+		labels.add('Task');
+	}
+	if (toolName === 'grep' || toolName === 'search' || toolName === 'semantic_search') {
+		labels.add('Grep');
+	}
+	if (toolName === 'delete' || toolName === 'remove') {
+		labels.add('Delete');
+	}
+	return [...labels];
+}
+
+function filterHooksByToolMatcher(
+	commands: readonly IParsedHookCommand[] | undefined,
+	toolName: string,
+): readonly IParsedHookCommand[] | undefined {
+	if (!commands?.length) {
+		return commands;
+	}
+	const labels = cursorToolMatcherLabels(toolName);
+	return commands.filter(cmd => {
+		if (!cmd.matcher) {
+			return true;
+		}
+		return labels.some(label => hookMatcherMatches(cmd.matcher, label));
+	});
+}
+
 /** Cursor `beforeReadFile` — Copilot file-view tools. */
 const FILE_READ_TOOL_NAMES = new Set([
 	'view',
@@ -1144,7 +1188,7 @@ export function toSdkHooks(
 					return denied;
 				}
 			}
-			return runSessionHookCommands(preToolCommands, input);
+			return runSessionHookCommands(filterHooksByToolMatcher(preToolCommands, input.toolName), input);
 		};
 	}
 
@@ -1166,7 +1210,7 @@ export function toSdkHooks(
 			const mcpResult = afterMcpCommands.length && takePendingMcpToolCall(input)
 				? await runSessionHookCommands(afterMcpCommands, pluginInput)
 				: undefined;
-			const postResult = await runSessionHookCommands(postToolCommands, pluginInput);
+			const postResult = await runSessionHookCommands(filterHooksByToolMatcher(postToolCommands, input.toolName), pluginInput);
 			return combinePostToolUseOutputs(
 				host,
 				combinePostToolUseOutputs(
@@ -1186,7 +1230,8 @@ export function toSdkHooks(
 		hooks.onPostToolUseFailure = async (input: PostToolUseFailureHookInput): Promise<PostToolUseFailureHookOutput | undefined> => {
 			const host = onPostToolUseFailure?.(input);
 			let plugin: PostToolUseFailureHookOutput | undefined;
-			if (postToolFailureCommands.length) {
+			const matchedFailures = filterHooksByToolMatcher(postToolFailureCommands, input.toolName) ?? [];
+			if (matchedFailures.length) {
 				const cursorInput = {
 					...input,
 					tool_name: input.toolName,
@@ -1198,7 +1243,7 @@ export function toSdkHooks(
 					failure_type: 'error',
 					is_interrupt: false,
 				};
-				const output = await runSessionHookCommands(postToolFailureCommands, cursorInput);
+				const output = await runSessionHookCommands(matchedFailures, cursorInput);
 				const context = cursorHookAdditionalContext(output);
 				if (context) {
 					plugin = { additionalContext: context };
