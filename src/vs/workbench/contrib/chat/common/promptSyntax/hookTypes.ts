@@ -41,6 +41,8 @@ export enum HookType {
 	BeforeTabFileRead = 'BeforeTabFileRead',
 	/** Cursor afterTabFileEdit — after Tab applies an inline edit. */
 	AfterTabFileEdit = 'AfterTabFileEdit',
+	/** Cursor workspaceOpen — when a workspace opens or its folders change. */
+	WorkspaceOpen = 'WorkspaceOpen',
 }
 
 /**
@@ -194,6 +196,10 @@ export const HOOK_METADATA: { [key in HookType]: IHookTypeMeta } = {
 	[HookType.AfterTabFileEdit]: {
 		label: nls.localize('hookType.afterTabFileEdit.label', "After Tab File Edit"),
 		description: nls.localize('hookType.afterTabFileEdit.description', "Executed after Tab applies an inline file edit.")
+	},
+	[HookType.WorkspaceOpen]: {
+		label: nls.localize('hookType.workspaceOpen.label', "Workspace Open"),
+		description: nls.localize('hookType.workspaceOpen.description', "Executed when a workspace opens or its folders change.")
 	}
 };
 
