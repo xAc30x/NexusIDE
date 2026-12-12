@@ -28,7 +28,14 @@ import { TestPathService } from '../../../../../test/browser/workbenchTestServic
 import { TestContextService } from '../../../../../test/common/workbenchTestServices.js';
 import { getPromptFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../common/promptSyntax/promptTypes.js';
-import { INewPromptOptions, NEW_CURSOR_COMMAND_COMMAND_ID, NEW_CURSOR_USER_COMMAND_COMMAND_ID, NEW_PROMPT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { getCursorCommandCreateCommandId, INewPromptOptions, NEW_CURSOR_COMMAND_COMMAND_ID, NEW_CURSOR_USER_COMMAND_COMMAND_ID, NEW_PROMPT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+
+suite('Cursor command create command preference', () => {
+	test('Customizations Commands create prefers Cursor project and user commands', () => {
+		assert.strictEqual(getCursorCommandCreateCommandId(false), NEW_CURSOR_COMMAND_COMMAND_ID);
+		assert.strictEqual(getCursorCommandCreateCommandId(true), NEW_CURSOR_USER_COMMAND_COMMAND_ID);
+	});
+});
 
 suite('New Cursor User Command', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
