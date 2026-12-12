@@ -51,6 +51,9 @@ export const NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID = 'agentSessions.toggleAgentSe
 /** Same id as upstream Open Agent Picker (Mode Menu). */
 export const NEXUS_MODE_MENU_COMMAND_ID = 'workbench.action.chat.openModePicker';
 
+/** Same id as upstream Chat Settings (`openFeatureSettings`). */
+export const NEXUS_CHAT_SETTINGS_COMMAND_ID = 'workbench.action.chat.openFeatureSettings';
+
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
  * including while an editor has text focus. Upstream Code-OSS binds that chord
@@ -137,6 +140,14 @@ export const NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.Key
  * chat session so review focus outside the input still opens the mode picker.
  */
 export const NEXUS_MODE_MENU_KEYBINDING = KeyMod.CtrlCmd | KeyCode.Period;
+
+/**
+ * Cursor documents Ctrl/Cmd+Shift+J as Cursor settings. Upstream Chat Settings
+ * has no default chord; search uses the same keys only while search is focused.
+ * Bind Chat Settings globally when AI chat is enabled so the Cursor chord opens
+ * the chat feature settings page.
+ */
+export const NEXUS_CHAT_SETTINGS_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyJ;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -265,4 +276,11 @@ KeybindingsRegistry.registerKeybindingRule({
 	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	primary: NEXUS_MODE_MENU_KEYBINDING,
 	when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_CHAT_SETTINGS_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_CHAT_SETTINGS_KEYBINDING,
+	when: ChatContextKeys.enabled,
 });
