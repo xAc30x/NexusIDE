@@ -1235,6 +1235,27 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('SubagentStop followup_message maps to onSubagentStop block decision', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'retry the explore' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('SubagentStop', command)]);
+			const input = {
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+				transcriptPath: '/tmp/t',
+				agentName: 'explore',
+				agentType: 'explore',
+				stopReason: 'end_turn' as const,
+				response: 'found auth',
+			};
+
+			assert.deepStrictEqual(await hooks.onSubagentStop!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'retry the explore',
+			});
+		});
+
 		test('WorkspaceOpen runs once at session start before SessionStart commands', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
