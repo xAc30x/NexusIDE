@@ -27,8 +27,9 @@ import { ChatContextKeys } from '../../common/actions/chatContextKeys.js';
 import { CHAT_CATEGORY } from '../actions/chatActions.js';
 import { askForPromptFileName } from './pickers/askForPromptName.js';
 import { askForPromptSourceFolder } from './pickers/askForPromptSourceFolder.js';
-import { IQuickInputService } from '../../../../../platform/quickinput/common/quickInput.js';
-import { getCleanPromptName, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
+import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
+import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
+import { CURSOR_COMMANDS_SOURCE_FOLDER, getCleanPromptName, getPromptFileExtensionForFolder, isInCursorCommandsFolder, NEXUS_COMMANDS_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 
@@ -92,7 +93,9 @@ class AbstractNewPromptFileAction extends Action2 {
 			storage = selectedFolder.storage;
 		}
 
-		const fileName = await instaService.invokeFunction(askForPromptFileName, this.type, folderUri, undefined, options?.fileExtension);
+		const fileExtension = options?.fileExtension
+			?? getPromptFileExtensionForFolder(folderUri, this.type);
+		const fileName = await instaService.invokeFunction(askForPromptFileName, this.type, folderUri, undefined, fileExtension);
 		if (!fileName) {
 			return;
 		}
@@ -101,9 +104,8 @@ class AbstractNewPromptFileAction extends Action2 {
 		await fileService.createFolder(folderUri);
 
 		const promptUri = URI.joinPath(folderUri, fileName);
-		await fileService.createFile(promptUri);
-
-		const cleanName = getCleanPromptName(promptUri);
+		const contentSnippet = getDefaultContentSnippet(this.type, getCleanPromptName(promptUri), getTarget(this.type, promptUri), promptUri);
+		await fileService.createFile(promptUri, VSBuffer.fromString(SnippetParser.asInsertText(contentSnippet)));
 
 		let editor: ICodeEditor | null | undefined;
 		if (options?.openFile) {
@@ -115,7 +117,7 @@ class AbstractNewPromptFileAction extends Action2 {
 		if (editor && editor.hasModel() && isEqual(editor.getModel().uri, promptUri)) {
 			SnippetController2.get(editor)?.apply([{
 				range: editor.getModel().getFullModelRange(),
-				template: getDefaultContentSnippet(this.type, cleanName, getTarget(this.type, promptUri)),
+				template: contentSnippet,
 			}]);
 		}
 
@@ -173,9 +175,14 @@ class AbstractNewPromptFileAction extends Action2 {
 	}
 }
 
-function getDefaultContentSnippet(promptType: PromptsType, name: string | undefined, target: Target): string {
+function getDefaultContentSnippet(promptType: PromptsType, name: string | undefined, target: Target, uri?: URI): string {
 	switch (promptType) {
 		case PromptsType.prompt:
+			if (uri && isInCursorCommandsFolder(uri)) {
+				return [
+					`\${1:Write the slash-command prompt the agent should follow when /${name ?? 'command'} is used.}`,
+				].join('\n');
+			}
 			return [
 				`---`,
 				`name: ${name ?? '${1:prompt-name}'}`,
@@ -260,6 +267,8 @@ export const NEW_PROMPT_COMMAND_ID = 'workbench.command.new.prompt';
 export const NEW_INSTRUCTIONS_COMMAND_ID = 'workbench.command.new.instructions';
 export const NEW_AGENT_COMMAND_ID = 'workbench.command.new.agent';
 export const NEW_SKILL_COMMAND_ID = 'workbench.command.new.skill';
+/** Cursor-shaped project slash command (`.cursor/commands/*.md`). */
+export const NEW_CURSOR_COMMAND_COMMAND_ID = 'workbench.command.new.cursorCommand';
 
 class NewPromptFileAction extends AbstractNewPromptFileAction {
 	constructor() {
@@ -413,12 +422,78 @@ class NewUntitledPromptFileAction extends Action2 {
 	}
 }
 
+/**
+ * Creates a Cursor slash command under `.cursor/commands` (plain `.md`).
+ */
+class NewCursorCommandFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_COMMAND_COMMAND_ID,
+			title: localize2('commands.new.cursorCommand.title', "New Cursor Command..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+			keybinding: {
+				weight: KeybindingWeight.WorkbenchContrib
+			},
+			menu: {
+				id: MenuId.CommandPalette,
+				when: ChatContextKeys.enabled
+			}
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor, options?: INewPromptOptions) {
+		const commandService = accessor.get(ICommandService);
+		const workspaceService = accessor.get(IWorkspaceContextService);
+		const quickInputService = accessor.get(IQuickInputService);
+
+		let targetFolder = options?.targetFolder;
+		if (!targetFolder) {
+			const folders = workspaceService.getWorkspace().folders;
+			if (folders.length === 0) {
+				return;
+			}
+			if (folders.length === 1) {
+				targetFolder = URI.joinPath(folders[0].uri, CURSOR_COMMANDS_SOURCE_FOLDER);
+			} else {
+				type FolderPick = IQuickPickItem & { folder: URI };
+				const picks: FolderPick[] = folders.flatMap(folder => ([
+					{
+						label: localize('commands.new.cursorCommand.cursorFolder', "{0}/.cursor/commands", folder.name),
+						folder: URI.joinPath(folder.uri, CURSOR_COMMANDS_SOURCE_FOLDER),
+					},
+					{
+						label: localize('commands.new.cursorCommand.nexusFolder', "{0}/.nexuside/commands", folder.name),
+						folder: URI.joinPath(folder.uri, NEXUS_COMMANDS_SOURCE_FOLDER),
+					},
+				]));
+				const picked = await quickInputService.pick(picks, {
+					placeHolder: localize('commands.new.cursorCommand.location', "Select a folder for the new Cursor command"),
+				});
+				if (!picked) {
+					return;
+				}
+				targetFolder = picked.folder;
+			}
+		}
+
+		await commandService.executeCommand(NEW_PROMPT_COMMAND_ID, {
+			...options,
+			targetFolder,
+			targetStorage: options?.targetStorage ?? PromptsStorage.local,
+			fileExtension: options?.fileExtension ?? '.md',
+		} satisfies INewPromptOptions);
+	}
+}
+
 export function registerNewPromptFileActions(): DisposableStore {
 	const store = new DisposableStore();
 	store.add(registerAction2(NewPromptFileAction));
 	store.add(registerAction2(NewInstructionsFileAction));
 	store.add(registerAction2(NewAgentFileAction));
 	store.add(registerAction2(NewSkillFileAction));
+	store.add(registerAction2(NewCursorCommandFileAction));
 	store.add(registerAction2(NewUntitledPromptFileAction));
 
 	return store;
