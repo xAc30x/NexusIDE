@@ -13,7 +13,7 @@ import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import type { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { AICustomizationManagementSection } from './aiCustomizationManagement.js';
-import { agentIcon, instructionsIcon, pluginIcon, skillIcon, hookIcon, toolsIcon } from './aiCustomizationIcons.js';
+import { agentIcon, instructionsIcon, pluginIcon, promptIcon, skillIcon, hookIcon, toolsIcon } from './aiCustomizationIcons.js';
 import { IAICustomizationWorkspaceService, IWelcomePageFeatures } from '../../common/aiCustomizationWorkspaceService.js';
 import { PromptsType } from '../../common/promptSyntax/promptTypes.js';
 import type { IAICustomizationWelcomePageImplementation, ICustomizationMigrationCategorySummary, IWelcomePageCallbacks } from './aiCustomizationWelcomePage.js';
@@ -75,6 +75,13 @@ export class PromptLaunchersAICustomizationWelcomePage extends Disposable implem
 			icon: skillIcon,
 			description: localize('skillsDesc', "Add reusable knowledge and workflows for specialized tasks. Agents load relevant skills when needed."),
 			promptType: PromptsType.skill,
+		},
+		{
+			id: AICustomizationManagementSection.Prompts,
+			label: localize('commands', "Commands"),
+			icon: promptIcon,
+			description: localize('commandsDesc', "Slash commands under `.cursor/commands` (and `~/.cursor/commands`) for reusable agent workflows."),
+			promptType: PromptsType.prompt,
 		},
 		{
 			id: AICustomizationManagementSection.Instructions,
