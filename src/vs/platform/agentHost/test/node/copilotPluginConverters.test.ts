@@ -1499,6 +1499,65 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(readFileSync(logPath, 'utf8'), '/ws/my-project\n/ws/my-project');
 		});
 
+		test('SessionEnd receives Cursor session_id reason duration_ms stdin', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const startPath = `${dir}/vscode-test-session-end-stdin-start-${stamp}.js`;
+			const endPath = `${dir}/vscode-test-session-end-stdin-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-session-end-stdin-${stamp}.log`;
+			writeFileSync(startPath, `process.stdout.write('{}');\n`);
+			writeFileSync(endPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [startPath, endPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('SessionStart', `node ${startPath}`),
+				makeHookGroup('SessionEnd', `node ${endPath}`),
+			]);
+			await hooks.onSessionStart!({
+				timestamp: new Date(1_000),
+				workingDirectory: '/ws',
+				sessionId: 'sess-1',
+				source: 'startup',
+			}, { sessionId: 'sess-1' });
+			await hooks.onSessionEnd!({
+				timestamp: new Date(6_000),
+				workingDirectory: '/ws',
+				sessionId: 'sess-1',
+				reason: 'complete',
+				finalMessage: 'done',
+			}, { sessionId: 'sess-1' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as {
+				session_id: string;
+				reason: string;
+				duration_ms: number;
+				final_status: string;
+				is_background_agent: boolean;
+			};
+			assert.deepStrictEqual({
+				session_id: parsed.session_id,
+				reason: parsed.reason,
+				duration_ms: parsed.duration_ms,
+				final_status: parsed.final_status,
+				is_background_agent: parsed.is_background_agent,
+			}, {
+				session_id: 'sess-1',
+				reason: 'completed',
+				duration_ms: 5_000,
+				final_status: 'done',
+				is_background_agent: false,
+			});
+		});
+
 		test('SessionStart env is available to subsequent hooks', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
