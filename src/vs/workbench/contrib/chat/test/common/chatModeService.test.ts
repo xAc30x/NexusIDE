@@ -16,7 +16,7 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../../pla
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { TestStorageService } from '../../../../test/common/workbenchTestServices.js';
 import { IChatAgentService } from '../../common/participants/chatAgents.js';
-import { ChatMode, ChatModeService, CustomChatMode, getChatModeSourceLabel } from '../../common/chatModes.js';
+import { ChatMode, ChatModeService, CustomChatMode, getChatModeSourceLabel, getNextChatModeInCycle } from '../../common/chatModes.js';
 import { ChatModeKind } from '../../common/constants.js';
 import { IAgentSource, ICustomAgent, IPromptsService, PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { createVSCodeHarnessDescriptor, CustomizationHarnessServiceBase, ICustomizationHarnessService } from '../../common/customizationHarnessService.js';
@@ -160,6 +160,22 @@ suite('ChatModeService', () => {
 		assert.strictEqual(askMode.label.get(), 'Ask');
 		assert.strictEqual(askMode.name.get(), 'ask');
 		assert.strictEqual(askMode.kind, ChatModeKind.Ask);
+	});
+
+	test('Shift+Tab mode cycle includes Debug between Plan and Ask', async () => {
+		const modes = await chatModeService.getLocalModes();
+		assert.deepStrictEqual(modes.builtin.map(mode => mode.id), [
+			ChatMode.Agent.id,
+			ChatMode.Plan.id,
+			ChatMode.Debug.id,
+			ChatMode.Ask.id,
+			ChatMode.Edit.id,
+		]);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Agent.id, 1).id, ChatMode.Plan.id);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Plan.id, 1).id, ChatMode.Debug.id);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Debug.id, 1).id, ChatMode.Ask.id);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Ask.id, 1).id, ChatMode.Agent.id);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Ask.id, 0).id, ChatMode.Edit.id);
 	});
 
 	test('should adjust builtin modes based on tools agent availability', async () => {

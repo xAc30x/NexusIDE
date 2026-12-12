@@ -29,7 +29,7 @@ import { AGENT_HOST_EXISTING_SESSION_HARNESS_PICKER_ENABLED_CONTEXT_KEY } from '
 import { IsSessionsWindowContext } from '../../../../common/contextkeys.js';
 import { IChatViewTitleActionContext } from '../../common/actions/chatActions.js';
 import { ChatContextKeyExprs, ChatContextKeys } from '../../common/actions/chatContextKeys.js';
-import { buildCustomAgentHandoffsInfo, getHandoffId, IChatMode, IChatModeService, IChatModes } from '../../common/chatModes.js';
+import { buildCustomAgentHandoffsInfo, getHandoffId, getNextChatModeInCycle, IChatMode, IChatModeService, IChatModes } from '../../common/chatModes.js';
 import { reportChatModeChange } from '../../common/chatModeTelemetry.js';
 import { chatVariableLeader } from '../../common/requestParser/chatParserTypes.js';
 import { ChatStopCancellationNoopClassification, ChatStopCancellationNoopEvent, ChatStopCancellationNoopEventName, IChatService } from '../../common/chatService/chatService.js';
@@ -292,7 +292,18 @@ class ToggleChatModeAction extends Action2 {
 			category: CHAT_CATEGORY,
 			precondition: ContextKeyExpr.and(
 				ChatContextKeys.enabled,
-				ChatContextKeys.requestInProgress.negate())
+				ChatContextKeys.requestInProgress.negate()),
+			// Cursor-shaped Shift+Tab mode cycle while typing in the chat input (Agent → Plan → Debug → Ask).
+			keybinding: {
+				when: ContextKeyExpr.and(
+					ChatContextKeys.inChatInput,
+					EditorContextKeys.hoverFocused.negate(),
+					pasteWidgetVisibleCtx.negate(),
+					dropWidgetVisibleCtx.negate(),
+				),
+				primary: KeyMod.Shift | KeyCode.Tab,
+				weight: KeybindingWeight.WorkbenchContrib,
+			},
 		});
 	}
 
@@ -340,16 +351,7 @@ class ToggleChatModeAction extends Action2 {
 	}
 
 	private getNextMode(chatWidget: IChatWidget, requestCount: number, modes: IChatModes): IChatMode {
-		const flat = [
-			...modes.builtin.filter(mode => {
-				return mode.kind !== ChatModeKind.Edit || requestCount === 0;
-			}),
-			...(modes.custom ?? []),
-		];
-
-		const curModeIndex = flat.findIndex(mode => mode.id === chatWidget.input.currentModeObs.get().id);
-		const newMode = flat[(curModeIndex + 1) % flat.length];
-		return newMode;
+		return getNextChatModeInCycle(modes, chatWidget.input.currentModeObs.get().id, requestCount);
 	}
 }
 

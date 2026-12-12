@@ -15,15 +15,15 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Ask mode (read-only) | Done | Upstream + Agent Host |
 | Agent mode (edit/tools) | Done | Default doer; Claude first |
 | Plan mode | Done | Builtin `plan`; Claude `permissionMode: plan`; plan card accept |
-| Debug mode | Partial | In progress: picker + debug-loop host instructions + log path |
-| Shift+Tab mode cycle | Partial | Upstream mode cycling; verify Debug is included |
+| Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |
+| Shift+Tab mode cycle | Done | Shift+Tab in chat input cycles Agent → Plan → Debug → Ask; Debug is a builtin mode |
 | Mode-specific context | Partial | Plan/Debug use host seams; Cursor isolates context per mode |
 
 ## Inline edit and Composer
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Cmd/Ctrl+K inline edit | Partial | NexusIDE inline diff works; still on `IAIService` / Claude CLI (ADR 0003: move to Agent Host) |
+| Cmd/Ctrl+K inline edit | Partial | Agent Host RPC + Anthropic/Copilot; Claude CLI fallback until host always available |
 | Multi-file Agent edits | Done | Agent Host tools + review |
 | Apply / Accept / Reject diffs | Done | Inline and agent review paths |
 
@@ -33,7 +33,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | --- | --- | --- |
 | `@` mentions / attachments | Done | Upstream chat attachments |
 | Codebase index (lexical) | Done | Tree-sitter + TF-IDF + SQLite; trust + ignore rules |
-| Codebase index (embeddings) | Missing | Index v2 planned |
+| Codebase index (embeddings) | Partial | Mix TF-IDF + `/v1/embeddings` when `chat.agentHost.codebaseIndex.embeddingsUrl` (or `NEXUS_CODEBASE_EMBEDDINGS_URL`) is set; lexical-only otherwise |
 | Instant Grep / fast search | Done | Shared host service |
 | `.cursorignore` / `.nexusignore` | Done | Index and Instant Grep |
 | Rules / AGENTS.md / CLAUDE.md | Partial | Claude customizations on disk; Cursor Rules UX polish TBD |
@@ -43,7 +43,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Tab autocomplete | Missing | Next after Debug |
+| Tab autocomplete | Partial | Provider + Agent Host RPC; Anthropic/Copilot utility; trust + ignore |
 | Cloud agents | Missing | Planned slice 4 |
 | Worktree isolation | Done | Isolate Chat in Worktree |
 | Background / Automations | Partial | Upstream sessions automations; Cursor cloud UX TBD |
@@ -53,8 +53,8 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Agents window + editor window | Done | Upstream windows; one Agent Host (ADR 0003) |
-| Hide Copilot setup prompts | Missing | Status bar, Set up Copilot, walkthrough, Sign in to use Agents |
-| Stage 4 branding (Agent/IDE switch copy) | Missing | Permission picker "Copilot asks…" copy etc. |
+| Hide Copilot setup prompts | Done | Narrow settings + Claude skips Agents sign-in dialog (ADR 0003) |
+| Stage 4 branding (Agent/IDE switch copy) | Partial | Permission picker uses agent-neutral copy; full Cursor chrome TBD |
 | Cursor-like dark chrome | Partial | Product rename; visual system not Cursor-identical |
 | Packaged public download | Partial | Pass 0 gate exists; packaging in progress |
 
