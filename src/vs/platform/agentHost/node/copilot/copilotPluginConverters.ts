@@ -33,6 +33,8 @@ type UserPromptTransformedHookInput = Parameters<NonNullable<SessionHooks['onUse
 type SessionStartHookInput = Parameters<NonNullable<SessionHooks['onSessionStart']>>[0];
 type SessionEndHookInput = Parameters<NonNullable<SessionHooks['onSessionEnd']>>[0];
 type ErrorOccurredHookInput = Parameters<NonNullable<SessionHooks['onErrorOccurred']>>[0];
+type PreMcpToolCallHookInput = Parameters<NonNullable<SessionHooks['onPreMcpToolCall']>>[0];
+type PreMcpToolCallHookOutput = Awaited<ReturnType<NonNullable<SessionHooks['onPreMcpToolCall']>>>;
 
 /** The SDK-registered name for a client tool; only the tool-search tool differs. */
 export function toSdkClientToolName(name: string): string {
@@ -507,8 +509,9 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  *
  * Each handler executes the hook's shell commands sequentially when invoked.
  * Cursor {@code BeforeShellExecution}/{@code AfterShellExecution} groups are
- * filtered onto PreToolUse/PostToolUse for shell tools only. Other hook types
- * that don't map to SDK handler keys are silently ignored.
+ * filtered onto PreToolUse/PostToolUse for shell tools only.
+ * {@code BeforeMCPExecution} maps to {@link SessionHooks.onPreMcpToolCall}.
+ * Other hook types that don't map to SDK handler keys are silently ignored.
  *
  * The optional `editTrackingHooks` parameter provides internal callbacks from
  * {@link CopilotAgentSession}, such as edit tracking, that are merged with plugin
@@ -528,6 +531,7 @@ export function toSdkHooks(
 	const commandsByKey = new Map<keyof SessionHooks, IParsedHookCommand[]>();
 	const beforeShellCommands: IParsedHookCommand[] = [];
 	const afterShellCommands: IParsedHookCommand[] = [];
+	const beforeMcpCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
 		if (group.type === 'BeforeShellExecution') {
 			beforeShellCommands.push(...group.commands);
@@ -535,6 +539,10 @@ export function toSdkHooks(
 		}
 		if (group.type === 'AfterShellExecution') {
 			afterShellCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'BeforeMCPExecution') {
+			beforeMcpCommands.push(...group.commands);
 			continue;
 		}
 		const sdkKey = HOOK_TYPE_TO_SDK_KEY[group.type];
@@ -584,6 +592,17 @@ export function toSdkHooks(
 	const onPostToolUseFailure = editTrackingHooks?.onPostToolUseFailure;
 	if (onPostToolUseFailure) {
 		hooks.onPostToolUseFailure = async (input: PostToolUseFailureHookInput) => onPostToolUseFailure(input);
+	}
+
+	// Cursor beforeMCPExecution → Copilot onPreMcpToolCall (side-effect + optional metaToUse)
+	if (beforeMcpCommands.length) {
+		hooks.onPreMcpToolCall = async (input: PreMcpToolCallHookInput): Promise<PreMcpToolCallHookOutput> => {
+			const output = await runHookCommands(beforeMcpCommands, input);
+			if (output && typeof output === 'object' && Object.prototype.hasOwnProperty.call(output, 'metaToUse')) {
+				return { metaToUse: (output as { metaToUse: Exclude<PreMcpToolCallHookOutput, void>['metaToUse'] }).metaToUse };
+			}
+			return undefined;
+		};
 	}
 
 	// User-prompt-submitted handler
