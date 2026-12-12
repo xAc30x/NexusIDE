@@ -145,7 +145,7 @@ function getPromptTypeLabel(type: PromptsType): string {
 		case PromptsType.skill: return localize('skill', "Skill");
 		case PromptsType.instructions: return localize('instruction', "Instruction");
 		case PromptsType.hook: return localize('hook', "Hook");
-		case PromptsType.prompt: return localize('prompt', "Prompt");
+		case PromptsType.prompt: return localize('command', "Command");
 	}
 }
 
@@ -680,7 +680,7 @@ export function getCustomizationSearchAriaLabel(section: AICustomizationManageme
 			return localize('searchHooksAriaLabel', "Search hooks...");
 		case AICustomizationManagementSection.Prompts:
 		default:
-			return localize('searchPromptsAriaLabel', "Search prompts...");
+			return localize('searchCommandsAriaLabel', "Search commands...");
 	}
 }
 
@@ -739,13 +739,13 @@ export function getCountAnnouncement(section: AICustomizationManagementSection, 
 		case AICustomizationManagementSection.Prompts:
 		default:
 			if (isFiltering) {
-				if (count === 0) { return localize('countPromptsNoResults', "No prompts found"); }
-				if (count === 1) { return localize('countPromptsOneResult', "1 prompt found"); }
-				return localize('countPromptsResults', "{0} prompts found", count);
+				if (count === 0) { return localize('countCommandsNoResults', "No commands found"); }
+				if (count === 1) { return localize('countCommandsOneResult', "1 command found"); }
+				return localize('countCommandsResults', "{0} commands found", count);
 			}
-			if (count === 0) { return localize('countPromptsNone', "No prompts"); }
-			if (count === 1) { return localize('countPromptsOne', "1 prompt"); }
-			return localize('countPrompts', "{0} prompts", count);
+			if (count === 0) { return localize('countCommandsNone', "No commands"); }
+			if (count === 1) { return localize('countCommandsOne', "1 command"); }
+			return localize('countCommands', "{0} commands", count);
 	}
 }
 
@@ -1341,10 +1341,10 @@ export class AICustomizationListWidget extends Disposable {
 				break;
 			case AICustomizationManagementSection.Prompts:
 			default:
-				title = localize('prompts', "Prompts");
-				description = localize('promptsDescription', "Reusable prompts for common development tasks like generating code, performing reviews, or scaffolding components.");
+				title = localize('commands', "Commands");
+				description = localize('commandsDescription', "Slash commands under `.cursor/commands` (and `~/.cursor/commands`) for reusable agent workflows.");
 				docsUrl = 'https://code.visualstudio.com/docs/agent-customization/prompt-files?referrer=in-product';
-				learnMoreLabel = localize('learnMorePrompts', "Learn more about prompt files");
+				learnMoreLabel = localize('learnMoreCommands', "Learn more about commands");
 				break;
 		}
 		this.sectionTitle.textContent = title;
@@ -2197,8 +2197,8 @@ export class AICustomizationListWidget extends Disposable {
 			case AICustomizationManagementSection.Prompts:
 			default:
 				return {
-					title: localize('noPrompts', "No prompts yet"),
-					description: localize('createFirstPrompt', "Create reusable prompts for common tasks"),
+					title: localize('noCommands', "No commands yet"),
+					description: localize('createFirstCommand', "Add a Cursor slash command under `.cursor/commands`"),
 				};
 		}
 	}

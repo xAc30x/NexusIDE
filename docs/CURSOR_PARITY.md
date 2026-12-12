@@ -37,7 +37,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Instant Grep / fast search | Done | Shared host service |
 | `.cursorignore` / `.nexusignore` | Done | Index and Instant Grep |
 | Rules / AGENTS.md / CLAUDE.md | Partial | Rules discovery on stacked PR; slash commands from `.cursor/commands` |
-| Cursor Commands (`.cursor/commands`) | Done | Project + user discovery; **New Cursor Command...** / **New Cursor User Command...** (`~/.cursor/commands`) / **`/create-command`** create plain `.md` |
+| Cursor Commands (`.cursor/commands`) | Done | Project + user discovery; **New Cursor Command...** / **New Cursor User Command...** / **`/create-command`**; Customizations section labeled **Commands** with Cursor create |
 | MCP | Partial | Cursor MCP discovery default-on on stacked PR |
 | Tab autocomplete | Partial | On stacked PR |
 | Cloud agents | Missing | Planned slice 4 |
