@@ -19,6 +19,7 @@ import { IEditorService } from '../../../../../services/editor/common/editorServ
 import { ICommandService } from '../../../../../../platform/commands/common/commands.js';
 import { ILogService, NullLogService } from '../../../../../../platform/log/common/log.js';
 import { INotificationService } from '../../../../../../platform/notification/common/notification.js';
+import { TestNotificationService } from '../../../../../../platform/notification/test/common/testNotificationService.js';
 import { IUserDataSyncEnablementService } from '../../../../../../platform/userDataSync/common/userDataSync.js';
 import { INewPromptOptions, NEW_INSTRUCTIONS_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
 import { getTarget } from '../../../common/promptSyntax/languageProviders/promptFileAttributes.js';
@@ -45,7 +46,7 @@ suite('New Cursor rule file', () => {
 		instantiationService.stub(IQuickInputService, { input: async () => ' style ' });
 		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
 		instantiationService.stub(ILogService, new NullLogService());
-		instantiationService.stub(INotificationService, { prompt: () => undefined });
+		instantiationService.stub(INotificationService, new TestNotificationService());
 		instantiationService.stub(ICommandService, { executeCommand: async () => undefined });
 		instantiationService.stub(IUserDataSyncEnablementService, {
 			isResourceEnablementConfigured: () => true,

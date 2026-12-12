@@ -65,6 +65,19 @@ export const HOOKS_BY_TARGET: Record<Target, Record<string, HookType>> = {
 		'SubagentStop': HookType.SubagentStop,
 		'Stop': HookType.Stop,
 	},
+	// see https://cursor.com/docs/agent/hooks — overlapping lifecycle names only on this stack;
+	// extended Cursor-only events (shell/MCP/Tab/…) land on the hooks discovery stack.
+	[Target.Cursor]: {
+		'sessionStart': HookType.SessionStart,
+		'sessionEnd': HookType.SessionEnd,
+		'beforeSubmitPrompt': HookType.UserPromptSubmit,
+		'preToolUse': HookType.PreToolUse,
+		'postToolUse': HookType.PostToolUse,
+		'preCompact': HookType.PreCompact,
+		'subagentStart': HookType.SubagentStart,
+		'subagentStop': HookType.SubagentStop,
+		'stop': HookType.Stop,
+	},
 	[Target.Undefined]: {
 		'SessionStart': HookType.SessionStart,
 		'SessionEnd': HookType.SessionEnd,
