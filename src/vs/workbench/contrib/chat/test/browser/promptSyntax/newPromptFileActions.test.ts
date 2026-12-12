@@ -218,12 +218,16 @@ suite('New Cursor rule file', () => {
 		});
 
 		const command = CommandsRegistry.getCommand(NEW_INSTRUCTIONS_COMMAND_ID)!;
-		await instantiationService.invokeFunction(command.handler, { targetFolder, cursorRuleApplyMode: 'auto' } satisfies INewPromptOptions);
+		await instantiationService.invokeFunction(command.handler, {
+			targetFolder,
+			cursorRuleApplyMode: 'auto',
+			cursorRuleGlobs: '**/*.ts, src/**',
+		} satisfies INewPromptOptions);
 
 		assert.strictEqual(openedContent, [
 			'---',
 			'description: Describe what this rule covers',
-			'globs: **/*.ts',
+			'globs: **/*.ts, src/**',
 			'---',
 			'',
 			'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
@@ -243,11 +247,15 @@ suite('New Cursor rule file', () => {
 		});
 
 		const command = CommandsRegistry.getCommand(NEW_INSTRUCTIONS_COMMAND_ID)!;
-		await instantiationService.invokeFunction(command.handler, { targetFolder, cursorRuleApplyMode: 'agent' } satisfies INewPromptOptions);
+		await instantiationService.invokeFunction(command.handler, {
+			targetFolder,
+			cursorRuleApplyMode: 'agent',
+			cursorRuleDescription: 'Apply when reviewing pull requests',
+		} satisfies INewPromptOptions);
 
 		assert.strictEqual(openedContent, [
 			'---',
-			'description: Describe when the agent should include this rule',
+			'description: Apply when reviewing pull requests',
 			'---',
 			'',
 			'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
