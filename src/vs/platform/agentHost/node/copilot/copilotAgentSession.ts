@@ -70,6 +70,7 @@ import { agentModelConfigurationMetaKey, IAgentRuntimeModelConfiguration, readAg
 import { agentModelConfigurationReportKey, type IAgentModelConfigurationReport } from '../../common/agentModelConfiguration.js';
 import { createCopilotModelConfigurationReport } from './copilotManagedModelConfiguration.js';
 import { ObservedTokenUsage } from './observedTokenUsage.js';
+import { collectAfterAgentThoughtCommands, runAfterAgentThoughtHooks } from './copilotAfterAgentThoughtCursorHooks.js';
 import { collectPreCompactCommands, contextUsagePercent, runPreCompactHooks, toCursorPreCompactTrigger } from './copilotPreCompactCursorHooks.js';
 import { IAgentHostGitService, META_DIFF_BASE_BRANCH } from '../../common/agentHostGitService.js';
 import { stripRedundantCdPrefix } from '../../common/commandLineHelpers.js';
@@ -1350,6 +1351,7 @@ export class CopilotAgentSession extends Disposable {
 			void this._withDatabase(db => db.setAssistantResponseParts(turnId, responseId, parts)).catch(error =>
 				this._logService.error(`[Copilot:${this.sessionId}] Failed to persist response parts`, error));
 		},
+		thought => void this._fireCursorAfterAgentThoughtHooks(thought),
 	));
 
 	get chatChannelUri(): URI {
@@ -3768,6 +3770,28 @@ export class CopilotAgentSession extends Disposable {
 		const parentToolCallId = this._parentToolCallIdForSubagentEvent(e);
 		const turn = e.agentId && !parentToolCallId ? undefined : this._owningRootTurn(parentToolCallId);
 		this.compactionTurnCorrelation.record(attemptId, turn?.id);
+	}
+
+	/**
+	 * Fires Cursor `afterAgentThought` when a reasoning block finishes.
+	 * Observational only — no supported output fields (Cursor contract).
+	 */
+	private async _fireCursorAfterAgentThoughtHooks(thought: { readonly text: string; readonly duration_ms: number }): Promise<void> {
+		const workspaceFolder = this._workingDirectory?.scheme === Schemas.file ? this._workingDirectory.fsPath : undefined;
+		let commands: readonly string[];
+		try {
+			commands = await collectAfterAgentThoughtCommands(workspaceFolder);
+		} catch (err) {
+			this._logService.trace(`[Copilot:${this.sessionId}] afterAgentThought collect failed: ${getErrorMessage(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		await runAfterAgentThoughtHooks(commands, {
+			text: thought.text,
+			duration_ms: thought.duration_ms,
+		});
 	}
 
 	/**

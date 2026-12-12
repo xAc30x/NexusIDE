@@ -46,6 +46,12 @@ export function hasSavedMessageText(parts: readonly StoredAssistantResponsePart[
 		&& isSavedText(parts.filter(part => part.kind === ResponsePartKind.Markdown).map(part => part.content).join(''), content);
 }
 
+/** Aggregated thinking text + duration when a reasoning block ends (Cursor afterAgentThought). */
+export interface IReasoningThoughtComplete {
+	readonly text: string;
+	readonly duration_ms: number;
+}
+
 /** Measures contiguous reasoning output independently of SDK block and message boundaries. */
 export class CopilotReasoningTiming extends Disposable {
 	private readonly _scopes = new Map<string | undefined, IReasoningScope>();
@@ -53,6 +59,7 @@ export class CopilotReasoningTiming extends Disposable {
 	constructor(
 		private readonly _emit: (action: ChatReasoningAction, parentToolCallId: string | undefined) => void,
 		private readonly _persist: (turnId: string, responseId: string, parts: readonly StoredAssistantResponsePart[]) => void,
+		private readonly _onThoughtComplete?: (thought: IReasoningThoughtComplete) => void,
 	) {
 		super();
 	}
@@ -113,6 +120,10 @@ export class CopilotReasoningTiming extends Disposable {
 			return;
 		}
 		const duration = Math.max(0, Math.round(active.clock.elapsed()));
+		const text = scope.parts
+			.filter(part => part.kind === ResponsePartKind.Reasoning && part.id === active.partId)
+			.map(part => (part as ReasoningResponsePart).content)
+			.join('');
 		scope.active = undefined;
 		const finishParts = (parts: StoredAssistantResponsePart[]) => {
 			for (const part of parts) {
@@ -127,6 +138,8 @@ export class CopilotReasoningTiming extends Disposable {
 			this.persist(message);
 		}
 		this._emit({ type: ActionType.ChatReasoning, turnId: scope.turnId, partId: active.partId, content: '', startedAt: active.startedAt, duration }, parentToolCallId);
+		// Cursor afterAgentThought: observational fire after each completed thinking block.
+		this._onThoughtComplete?.({ text, duration_ms: duration });
 	}
 
 	completeMessage(responseId: string, reasoningText: string | undefined, content: string, parentToolCallId: string | undefined): boolean {

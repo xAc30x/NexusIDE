@@ -36,9 +36,9 @@ export function resolveCopilotCliHookType(name: string): HookType | undefined {
  * stay out of {@link HOOKS_BY_TARGET} so reverse lookup still exports Copilot CLI names
  * (`agentStop`, `userPromptSubmitted`). Overlapping aliases, shell, file, before/after MCP,
  * afterAgentResponse, and workspaceOpen also live in Agent Host `HOOK_TYPE_MAP` so Copilot
- * SessionHooks can execute them. preCompact fires on Copilot `session.compaction_start`
- * (dedicated host path). afterAgentThought remains discovery-only until dedicated
- * runtime firing; Tab hooks fire on the Tab host path.
+ * SessionHooks can execute them. preCompact fires on Copilot `session.compaction_start`;
+ * afterAgentThought fires when a reasoning block finishes (dedicated host paths).
+ * Tab hooks fire on the Tab host path.
  *
  * @see https://cursor.com/docs/hooks
  */

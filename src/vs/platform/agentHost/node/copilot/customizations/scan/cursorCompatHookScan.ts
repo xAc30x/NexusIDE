@@ -41,9 +41,9 @@ function cursorCompatHookFiles(workingDirectory: URI | undefined, userHome: URI)
  * (lifecycle aliases; shell/file before/after; before/after MCP; afterAgentResponse;
  * workspaceOpen once at session start).
  *
- * Remaining Cursor-only events (Tab/afterAgentThought) are ignored by
- * {@link parseHooksJson}. Does not dump `.cursor/` as a Copilot
- * {@code hookDirectories} root.
+ * Tab events remain ignored by {@link parseHooksJson} here (Tab host path).
+ * afterAgentThought fires on the reasoning-finish host path. Does not dump
+ * `.cursor/` as a Copilot {@code hookDirectories} root.
  */
 export async function scanCursorCompatHooks(
 	workingDirectory: URI | undefined,
