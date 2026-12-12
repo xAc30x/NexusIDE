@@ -13,7 +13,7 @@ import { KeybindingResolver, ResultKind } from '../../../../../platform/keybindi
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { ResolvedKeybindingItem } from '../../../../../platform/keybinding/common/resolvedKeybindingItem.js';
 import { USLayoutResolvedKeybinding } from '../../../../../platform/keybinding/common/usLayoutResolvedKeybinding.js';
-import { EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../../common/contextkeys.js';
+import { AuxiliaryBarVisibleContext, EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../../common/contextkeys.js';
 import { AGENTS_VOICE_ENABLED } from '../../../agentsVoice/common/agentsVoice.js';
 import { ChatContextKeys } from '../../../chat/common/actions/chatContextKeys.js';
 import { hasUndecidedChatEditingResourceContextKey } from '../../../chat/common/editing/chatEditingService.js';
@@ -51,6 +51,9 @@ import {
 	NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING,
 	NEXUS_NEW_CHAT_TAB_COMMAND_ID,
 	NEXUS_NEW_CHAT_TAB_KEYBINDING,
+	NEXUS_CLOSE_CHAT_KEYBINDING,
+	NEXUS_CLOSE_CHAT_EDITOR_COMMAND_ID,
+	NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID,
 } from '../../browser/nexusChatKeybindings.js';
 suite('NexusChatKeybindings', () => {
 
@@ -73,7 +76,7 @@ suite('NexusChatKeybindings', () => {
 		SessionHasMultipleOpenChatsContext,
 	);
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean; toggleQueryDetails?: boolean; parameterHints?: boolean; voiceMode?: boolean; showAllSymbols?: boolean; addChatToSession?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean; toggleQueryDetails?: boolean; parameterHints?: boolean; voiceMode?: boolean; showAllSymbols?: boolean; addChatToSession?: boolean; closeActiveEditor?: boolean; closeAgentsChatPart?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -203,6 +206,28 @@ suite('NexusChatKeybindings', () => {
 				ChatContextKeys.enabled,
 				ChatContextKeys.inChatSession,
 				IsSessionsWindowContext.toNegated(),
+			),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_CLOSE_CHAT_EDITOR_COMMAND_ID,
+			primary: NEXUS_CLOSE_CHAT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatEditor,
+			),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID,
+			primary: NEXUS_CLOSE_CHAT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatInput,
+				ChatContextKeys.inChatEditor.negate(),
+				IsSessionsWindowContext.toNegated(),
+				ContextKeyExpr.has('inAgentsChatPart').negate(),
+				AuxiliaryBarVisibleContext,
 			),
 		}));
 		if (extra.expandLine) {
@@ -337,6 +362,24 @@ suite('NexusChatKeybindings', () => {
 				),
 			}));
 		}
+		if (extra.closeActiveEditor) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.closeActiveEditor',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyW,
+				weight: KeybindingWeight.WorkbenchContrib,
+			}));
+		}
+		if (extra.closeAgentsChatPart) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.agentsView.closeChat',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyW,
+				weight: KeybindingWeight.WorkbenchContrib + 1,
+				when: ContextKeyExpr.and(
+					ChatContextKeys.enabled,
+					ContextKeyExpr.has('inAgentsChatPart'),
+				),
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
@@ -353,6 +396,8 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_CHAT_SETTINGS_COMMAND_ID,
 			NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID,
 			NEXUS_NEW_CHAT_TAB_COMMAND_ID,
+			NEXUS_CLOSE_CHAT_EDITOR_COMMAND_ID,
+			NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
@@ -369,6 +414,8 @@ suite('NexusChatKeybindings', () => {
 			'agentsVoice.startVoiceInChat',
 			'workbench.action.showAllSymbols',
 			'sessions.chatCompositeBar.addChat',
+			'workbench.action.closeActiveEditor',
+			'workbench.action.agentsView.closeChat',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -912,5 +959,59 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_NEW_CHAT_TAB_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.showAllSymbols');
+	});
+
+	test('Ctrl/Cmd+W closes a chat editor tab', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChatEditor: true,
+			}),
+			[],
+			dispatch(NEXUS_CLOSE_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CLOSE_CHAT_EDITOR_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+W hides the secondary side bar when the panel chat input has focus', () => {
+		const result = resolver({ closeActiveEditor: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChatInput: true,
+				inChatEditor: false,
+				[AuxiliaryBarVisibleContext.key]: true,
+			}),
+			[],
+			dispatch(NEXUS_CLOSE_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+W leaves Agents chat-part Close Chat alone', () => {
+		const result = resolver({ closeAgentsChatPart: true, closeActiveEditor: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChatInput: true,
+				inAgentsChatPart: true,
+				[AuxiliaryBarVisibleContext.key]: true,
+			}),
+			[],
+			dispatch(NEXUS_CLOSE_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.agentsView.closeChat');
+	});
+
+	test('Ctrl/Cmd+W leaves Close Active Editor when the chat input is not focused', () => {
+		const result = resolver({ closeActiveEditor: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChatInput: false,
+				inChatEditor: false,
+				[AuxiliaryBarVisibleContext.key]: true,
+			}),
+			[],
+			dispatch(NEXUS_CLOSE_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.closeActiveEditor');
 	});
 });

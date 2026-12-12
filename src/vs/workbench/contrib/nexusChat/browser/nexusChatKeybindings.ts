@@ -7,7 +7,7 @@ import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
-import { EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../common/contextkeys.js';
+import { AuxiliaryBarVisibleContext, EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../common/contextkeys.js';
 import { AGENTS_VOICE_ENABLED } from '../../agentsVoice/common/agentsVoice.js';
 import { ChatContextKeys } from '../../chat/common/actions/chatContextKeys.js';
 import { hasUndecidedChatEditingResourceContextKey } from '../../chat/common/editing/chatEditingService.js';
@@ -60,6 +60,12 @@ export const NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID = 'workbench.action.chat.tog
 
 /** Same id as upstream New Chat Editor (`ACTION_ID_OPEN_CHAT`) — Cursor "New chat tab". */
 export const NEXUS_NEW_CHAT_TAB_COMMAND_ID = 'workbench.action.openChat';
+
+/** Same id as upstream Close Active Editor — Cursor "Close chat" for a chat editor tab. */
+export const NEXUS_CLOSE_CHAT_EDITOR_COMMAND_ID = 'workbench.action.closeActiveEditor';
+
+/** Same id as upstream Hide Secondary Side Bar — Cursor "Close chat" when the panel chat input has focus. */
+export const NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID = 'workbench.action.closeAuxiliaryBar';
 
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
@@ -171,6 +177,15 @@ export const NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Sh
  * chord opens a chat editor tab without stealing the Agents-window or symbol jump.
  */
 export const NEXUS_NEW_CHAT_TAB_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyT;
+
+/**
+ * Cursor documents Ctrl/Cmd+W as Close chat. Upstream Agents window / Agents chat
+ * part already close a chat tab on that chord. Bind Close Active Editor while a
+ * chat editor has focus, and Hide Secondary Side Bar while the panel chat input
+ * has focus in the main window, so Ctrl/Cmd+W does not close a background code
+ * tab the way stock VS Code would.
+ */
+export const NEXUS_CLOSE_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyW;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -327,5 +342,31 @@ KeybindingsRegistry.registerKeybindingRule({
 		ChatContextKeys.enabled,
 		ChatContextKeys.inChatSession,
 		IsSessionsWindowContext.toNegated(),
+	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_CLOSE_CHAT_EDITOR_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_CLOSE_CHAT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatEditor,
+	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_CLOSE_CHAT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatInput,
+		ChatContextKeys.inChatEditor.negate(),
+		IsSessionsWindowContext.toNegated(),
+		// Leave Agents chat-part Ctrl/Cmd+W (WorkbenchContrib+1) alone; that context
+		// is registered as `inAgentsChatPart` beside the editor area.
+		ContextKeyExpr.has('inAgentsChatPart').negate(),
+		AuxiliaryBarVisibleContext,
 	),
 });
