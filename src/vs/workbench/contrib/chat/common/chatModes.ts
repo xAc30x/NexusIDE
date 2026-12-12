@@ -308,6 +308,7 @@ class ChatModes extends Disposable implements IChatModes {
 		// - It's disabled by policy (so we can show it with a lock icon)
 		// But hide it if the user manually disabled it via settings
 		if (this.chatAgentService.hasToolsAgent || this.isAgentModeDisabledByPolicy()) {
+			builtinModes.unshift(ChatMode.Debug);
 			builtinModes.unshift(ChatMode.Plan);
 			builtinModes.unshift(ChatMode.Agent);
 		}
@@ -756,13 +757,20 @@ export namespace ChatMode {
 	 * into permission mode `plan`. Accepting the existing plan card allows edits.
 	 */
 	export const Plan = new BuiltinChatMode(ChatModeKind.Agent, 'Plan', localize('planDescription', "Plan a change before editing files"), Codicon.checklist, 'plan', 'plan');
+	/**
+	 * Debug keeps {@link ChatModeKind.Agent} so tool plumbing stays on the agent
+	 * kind. Its id and name are `debug`. Selecting it marks the Agent Host
+	 * session so the host injects Cursor-shaped debug-loop instructions.
+	 */
+	export const Debug = new BuiltinChatMode(ChatModeKind.Agent, 'Debug', localize('debugDescription', "Find the root cause with runtime evidence before fixing"), Codicon.bug, 'debug', 'debug');
 }
 
 export function isBuiltinChatMode(mode: IChatMode): boolean {
 	return mode.id === ChatMode.Ask.id ||
 		mode.id === ChatMode.Edit.id ||
 		mode.id === ChatMode.Agent.id ||
-		mode.id === ChatMode.Plan.id;
+		mode.id === ChatMode.Plan.id ||
+		mode.id === ChatMode.Debug.id;
 }
 
 /**

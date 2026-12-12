@@ -235,7 +235,7 @@ export class ModePickerActionItem extends ChatInputPickerActionViewItem {
 					if (mode.id === ChatMode.Ask.id && modes.custom.some(mode => mode.kind === ChatModeKind.Ask)) {
 						return false;
 					}
-					if (mode.id === ChatMode.Plan.id && configurationService.getValue<boolean>(ChatConfiguration.AgentEnabled) === false && !agentModeDisabledViaPolicy) {
+					if ((mode.id === ChatMode.Plan.id || mode.id === ChatMode.Debug.id) && configurationService.getValue<boolean>(ChatConfiguration.AgentEnabled) === false && !agentModeDisabledViaPolicy) {
 						return false;
 					}
 					return mode.id !== ChatMode.Agent.id && shouldShowBuiltInMode(mode, assignments.get(), agentModeDisabledViaPolicy);
