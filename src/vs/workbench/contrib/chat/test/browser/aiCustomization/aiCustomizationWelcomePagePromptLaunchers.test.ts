@@ -167,5 +167,10 @@ suite('aiCustomizationWelcomePagePromptLaunchers', () => {
 			nestedButtons: 0,
 			selectedSections: [AICustomizationManagementSection.Agents],
 		});
+		const hooksCard = cards.find(candidate => candidate.getAttribute('aria-label') === 'Open Hooks');
+		assert.ok(
+			hooksCard?.querySelector('.welcome-prompts-card-description')?.textContent?.includes('.cursor/hooks.json'),
+			'Hooks welcome card should mention .cursor/hooks.json',
+		);
 	});
 });
