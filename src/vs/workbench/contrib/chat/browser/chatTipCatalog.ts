@@ -23,6 +23,7 @@ import {
 	GENERATE_AGENT_COMMAND_ID,
 	GENERATE_AGENT_INSTRUCTIONS_COMMAND_ID,
 	GENERATE_PROMPT_COMMAND_ID,
+	GENERATE_RULE_COMMAND_ID,
 	GENERATE_SKILL_COMMAND_ID,
 	INSERT_FORK_CONVERSATION_COMMAND_ID,
 	INSERT_TROUBLESHOOT_COMMAND_ID,
@@ -246,6 +247,28 @@ export const TIP_CATALOG: readonly ITipDefinition[] = [
 		excludeWhenCommandsExecuted: [
 			GENERATE_SKILL_COMMAND_ID,
 			TipTrackingCommands.CreateSkillUsed,
+		],
+	},
+	{
+		id: 'tip.createRule',
+		tier: ChatTipTier.Foundational,
+		priority: 35,
+		buildMessage(ctx) {
+			const kb = formatKeybinding(ctx, GENERATE_RULE_COMMAND_ID);
+			return new MarkdownString(
+				localize(
+					'tip.createRule',
+					"Use [{0}](command:{1} \"Run /create-rule\"){2} to add a Cursor project rule under `.cursor/rules`.",
+					'/create-rule',
+					GENERATE_RULE_COMMAND_ID,
+					kb
+				)
+			);
+		},
+		when: ChatContextKeys.chatSessionType.isEqualTo(localChatSessionType),
+		excludeWhenCommandsExecuted: [
+			GENERATE_RULE_COMMAND_ID,
+			TipTrackingCommands.CreateRuleUsed,
 		],
 	},
 	{

@@ -6730,6 +6730,12 @@
         ]
       },
       {
+        "path": "./assets/prompts/skills/create-rule/SKILL.md",
+        "sessionTypes": [
+          "local"
+        ]
+      },
+      {
         "path": "./assets/prompts/skills/create-skill/SKILL.md",
         "sessionTypes": [
           "local"

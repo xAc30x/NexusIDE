@@ -84,6 +84,36 @@ suite('built-in skills', () => {
 		expect(skill).not.toContain('The extension scope is fixed');
 	});
 
+	test('contributes create-rule to local sessions for Cursor rule parity', () => {
+		const manifest = JSON.parse(fs.readFileSync(path.join(copilotRoot, 'package.json'), 'utf-8')) as ICopilotPackage;
+		const contributions = manifest.contributes?.chatSkills?.filter(skill => skill.path.endsWith('/create-rule/SKILL.md'));
+		const skill = fs.readFileSync(
+			path.join(copilotRoot, 'assets', 'prompts', 'skills', 'create-rule', 'SKILL.md'),
+			'utf-8',
+		);
+		const rulesRef = fs.readFileSync(
+			path.join(copilotRoot, 'assets', 'prompts', 'skills', 'agent-customization', 'references', 'rules.md'),
+			'utf-8',
+		);
+
+		expect(contributions).toEqual([{
+			path: './assets/prompts/skills/create-rule/SKILL.md',
+			sessionTypes: ['local'],
+		}]);
+		expect([
+			'name: create-rule',
+			'.cursor/rules',
+			'alwaysApply',
+			'globs',
+			'**rules.md**',
+		].filter(anchor => !skill.includes(anchor))).toEqual([]);
+		expect([
+			'alwaysApply',
+			'globs',
+			'.cursor/rules/*.mdc',
+		].filter(anchor => !rulesRef.includes(anchor))).toEqual([]);
+	});
+
 	test('contributes the customization migration skill to Agent Host sessions', () => {
 		const manifest = JSON.parse(fs.readFileSync(path.join(copilotRoot, 'package.json'), 'utf-8')) as ICopilotPackage;
 		const contributions = manifest.contributes?.chatSkills?.filter(skill => skill.path.endsWith('/migrate-customizations/SKILL.md'));
