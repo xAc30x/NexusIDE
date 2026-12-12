@@ -37,6 +37,8 @@ suite('cursorCompatHookScan', () => {
 				beforeShellExecution: [{ command: '.cursor/hooks/approve-network.sh' }],
 				afterShellExecution: [{ command: '.cursor/hooks/audit-shell.sh' }],
 				beforeMCPExecution: [{ command: '.cursor/hooks/guard-mcp.sh' }],
+				beforeReadFile: [{ command: '.cursor/hooks/guard-read.sh' }],
+				afterFileEdit: [{ command: '.cursor/hooks/format.sh' }],
 			},
 		}));
 		await seed('/home/.cursor/hooks.json', JSON.stringify({
@@ -57,6 +59,8 @@ suite('cursorCompatHookScan', () => {
 				{ type: 'BeforeShellExecution', originalId: 'beforeShellExecution', command: '.cursor/hooks/approve-network.sh' },
 				{ type: 'AfterShellExecution', originalId: 'afterShellExecution', command: '.cursor/hooks/audit-shell.sh' },
 				{ type: 'BeforeMCPExecution', originalId: 'beforeMCPExecution', command: '.cursor/hooks/guard-mcp.sh' },
+				{ type: 'BeforeReadFile', originalId: 'beforeReadFile', command: '.cursor/hooks/guard-read.sh' },
+				{ type: 'AfterFileEdit', originalId: 'afterFileEdit', command: '.cursor/hooks/format.sh' },
 				{ type: 'PreToolUse', originalId: 'preToolUse', command: '~/.cursor/hooks/guard-tool.sh' },
 			],
 		);
@@ -90,9 +94,9 @@ suite('cursorCompatHookScan', () => {
 	test('missing files and non-executable Cursor-only events yield no groups', async () => {
 		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
 			hooks: {
-				afterFileEdit: [{ command: 'echo edit' }],
 				workspaceOpen: [{ command: 'echo open' }],
 				afterMCPExecution: [{ command: 'echo mcp-after' }],
+				afterAgentResponse: [{ command: 'echo response' }],
 			},
 		}));
 

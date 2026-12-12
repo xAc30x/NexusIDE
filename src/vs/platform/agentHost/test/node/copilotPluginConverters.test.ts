@@ -1095,6 +1095,39 @@ suite('copilotPluginConverters', () => {
 
 			assert.deepStrictEqual(await hooks.onPreMcpToolCall!(input, { sessionId: 'test' }), expected);
 		});
+
+		test('BeforeReadFile runs only for view tools', async () => {
+			const expected = { permissionDecision: 'ask' as const, permissionDecisionReason: 'secrets' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeReadFile', command)]);
+
+			assert.deepStrictEqual(
+				await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/.env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
+			);
+			assert.strictEqual(
+				await hooks.onPreToolUse!({ toolName: 'bash', toolArgs: { command: 'cat .env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
+
+		test('AfterFileEdit runs only for edit tools', async () => {
+			const expected = { additionalContext: 'formatted' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('AfterFileEdit', command)]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.deepStrictEqual(
+				await hooks.onPostToolUse!({ toolName: 'apply_patch', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
+			);
+			assert.strictEqual(
+				await hooks.onPostToolUse!({ toolName: 'view', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
 	});
 
 	// ---- parsedPluginsEqual ---------------------------------------------
