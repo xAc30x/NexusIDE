@@ -133,6 +133,7 @@ suite('aiCustomizationWelcomePagePromptLaunchers', () => {
 					AICustomizationManagementSection.Plugins,
 					AICustomizationManagementSection.McpServers,
 					AICustomizationManagementSection.Skills,
+					AICustomizationManagementSection.Prompts,
 					AICustomizationManagementSection.Instructions,
 					AICustomizationManagementSection.Agents,
 					AICustomizationManagementSection.Hooks,
@@ -147,6 +148,7 @@ suite('aiCustomizationWelcomePagePromptLaunchers', () => {
 		page.rebuildCards(new Set([
 			AICustomizationManagementSection.Agents,
 			AICustomizationManagementSection.Skills,
+			AICustomizationManagementSection.Prompts,
 			AICustomizationManagementSection.Instructions,
 			AICustomizationManagementSection.Hooks,
 			AICustomizationManagementSection.McpServers,
@@ -162,10 +164,15 @@ suite('aiCustomizationWelcomePagePromptLaunchers', () => {
 			nestedButtons: card?.querySelectorAll('button').length,
 			selectedSections,
 		}, {
-			cardLabels: ['Plugins', 'MCP Servers', 'Skills', 'Instructions', 'Agents', 'Hooks', 'Tools'],
+			cardLabels: ['Plugins', 'MCP Servers', 'Skills', 'Commands', 'Instructions', 'Agents', 'Hooks', 'Tools'],
 			tagName: 'BUTTON',
 			nestedButtons: 0,
 			selectedSections: [AICustomizationManagementSection.Agents],
 		});
+		const commandsCard = cards.find(candidate => candidate.getAttribute('aria-label') === 'Open Commands');
+		assert.ok(
+			commandsCard?.querySelector('.welcome-prompts-card-description')?.textContent?.includes('.cursor/commands'),
+			'Commands welcome card should mention .cursor/commands',
+		);
 	});
 });
