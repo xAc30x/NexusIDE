@@ -39,6 +39,7 @@ import {
 	NEXUS_REJECT_ALL_EDITS_KEYBINDING,
 	NEXUS_SWITCH_MODEL_COMMAND_ID,
 	NEXUS_SWITCH_MODEL_KEYBINDING,
+	NEXUS_MODEL_LOOP_KEYBINDING,
 	NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
 	NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING,
 	NEXUS_MODE_MENU_COMMAND_ID,
@@ -65,7 +66,7 @@ suite('NexusChatKeybindings', () => {
 		SessionHasMultipleOpenChatsContext,
 	);
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -101,6 +102,16 @@ suite('NexusChatKeybindings', () => {
 			primary: NEXUS_SWITCH_MODEL_KEYBINDING,
 			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_SWITCH_MODEL_COMMAND_ID,
+			primary: NEXUS_MODEL_LOOP_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatSession,
+				ContextKeyExpr.has('editorTextFocus').negate(),
+			),
 		}));
 		store.add(KeybindingsRegistry.registerKeybindingRule({
 			id: NEXUS_CANCEL_CHAT_COMMAND_ID,
@@ -240,6 +251,14 @@ suite('NexusChatKeybindings', () => {
 				when: ContextKeyExpr.has('editorTextFocus'),
 			}));
 		}
+		if (extra.commentLine) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'editor.action.commentLine',
+				primary: KeyMod.CtrlCmd | KeyCode.Slash,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
@@ -263,6 +282,7 @@ suite('NexusChatKeybindings', () => {
 			'editor.action.outdentLines',
 			'actions.findWithSelection',
 			'editor.action.quickFix',
+			'editor.action.commentLine',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -636,5 +656,44 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_MODE_MENU_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'editor.action.quickFix');
+	});
+
+	test('Ctrl/Cmd+/ loops AI models inside a chat session when the editor is not focused', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				editorTextFocus: false,
+			}),
+			[],
+			dispatch(NEXUS_MODEL_LOOP_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_SWITCH_MODEL_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+/ leaves Toggle Line Comment when the editor has text focus', () => {
+		const result = resolver({ commentLine: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_MODEL_LOOP_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'editor.action.commentLine');
+	});
+
+	test('Ctrl/Cmd+/ does not loop models outside a chat session', () => {
+		const result = resolver({ commentLine: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: false,
+				editorTextFocus: false,
+			}),
+			[],
+			dispatch(NEXUS_MODEL_LOOP_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_SWITCH_MODEL_COMMAND_ID);
 	});
 });
