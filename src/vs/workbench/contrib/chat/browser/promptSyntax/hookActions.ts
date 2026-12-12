@@ -47,6 +47,9 @@ const CONFIGURE_HOOKS_ACTION_ID = 'workbench.action.chat.configure.hooks';
 /** Cursor-shaped project hooks file (`.cursor/hooks.json`). */
 export const NEW_CURSOR_HOOK_COMMAND_ID = 'workbench.command.new.cursorHook';
 
+/** Cursor-shaped user hooks file (`~/.cursor/hooks.json`). */
+export const NEW_CURSOR_USER_HOOK_COMMAND_ID = 'workbench.command.new.cursorUserHook';
+
 const CURSOR_HOOKS_STARTER = '{\n\t"version": 1,\n\t"hooks": {}\n}\n';
 
 interface IHookTypeQuickPickItem extends IQuickPickItem {
@@ -900,12 +903,71 @@ class NewCursorHookFileAction extends Action2 {
 }
 
 /**
+ * Creates or opens Cursor user hooks at `~/.cursor/hooks.json`.
+ * Works without a workspace folder.
+ */
+class NewCursorUserHookFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_USER_HOOK_COMMAND_ID,
+			title: localize2('commands.new.cursorUserHook.title', "New Cursor User Hook..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor): Promise<void> {
+		const pathService = accessor.get(IPathService);
+		const quickInputService = accessor.get(IQuickInputService);
+		const fileService = accessor.get(IFileService);
+		const editorService = accessor.get(IEditorService);
+
+		const userHome = await pathService.userHome();
+		const cursorFile = URI.joinPath(userHome, '.cursor', 'hooks.json');
+		const nexusFile = URI.joinPath(userHome, '.nexuside', 'hooks.json');
+
+		type FilePick = IQuickPickItem & { file: URI; folder: URI };
+		const picks: FilePick[] = [
+			{
+				label: localize('commands.new.cursorUserHook.cursorFile', "~/.cursor/hooks.json"),
+				description: localize('commands.new.cursorUserHook.cursorDefault', "Default"),
+				file: cursorFile,
+				folder: URI.joinPath(userHome, '.cursor'),
+			},
+			{
+				label: localize('commands.new.cursorUserHook.nexusFile', "~/.nexuside/hooks.json"),
+				file: nexusFile,
+				folder: URI.joinPath(userHome, '.nexuside'),
+			},
+		];
+		const picked = await quickInputService.pick(picks, {
+			placeHolder: localize('commands.new.cursorUserHook.location', "Select a location for the Cursor user hooks file"),
+		});
+		if (!picked) {
+			return;
+		}
+
+		if (!(await fileService.exists(picked.file))) {
+			await fileService.createFolder(picked.folder);
+			await fileService.writeFile(picked.file, VSBuffer.fromString(CURSOR_HOOKS_STARTER));
+		}
+
+		await editorService.openEditor({
+			resource: picked.file,
+			options: { pinned: true },
+		});
+	}
+}
+
+/**
  * Helper to register the `Manage Hooks` action.
  */
 export function registerHookActions(): DisposableStore {
 	const store = new DisposableStore();
 	store.add(registerAction2(ManageHooksAction));
 	store.add(registerAction2(NewCursorHookFileAction));
+	store.add(registerAction2(NewCursorUserHookFileAction));
 
 	return store;
 }

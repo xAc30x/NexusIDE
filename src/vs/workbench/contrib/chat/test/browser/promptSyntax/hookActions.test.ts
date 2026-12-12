@@ -15,8 +15,10 @@ import { TestInstantiationService } from '../../../../../../platform/instantiati
 import { INotificationService } from '../../../../../../platform/notification/common/notification.js';
 import { IQuickInputService } from '../../../../../../platform/quickinput/common/quickInput.js';
 import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
+import { IPathService } from '../../../../../services/path/common/pathService.js';
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
-import { isHookResourceInWorkspace, NEW_CURSOR_HOOK_COMMAND_ID, registerHookActions } from '../../../browser/promptSyntax/hookActions.js';
+import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
+import { isHookResourceInWorkspace, NEW_CURSOR_HOOK_COMMAND_ID, NEW_CURSOR_USER_HOOK_COMMAND_ID, registerHookActions } from '../../../browser/promptSyntax/hookActions.js';
 
 suite('hookActions', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -95,6 +97,67 @@ suite('New Cursor Hook command', () => {
 		} as any);
 
 		const command = CommandsRegistry.getCommand(NEW_CURSOR_HOOK_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedUri?.toString(), hookFileUri.toString());
+		assert.strictEqual((await fileService.readFile(hookFileUri)).value.toString(), existing);
+	});
+});
+
+suite('New Cursor User Hook command', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const userHome = URI.file('/home/user');
+	const hookFileUri = URI.joinPath(userHome, '.cursor', 'hooks.json');
+	const expectedContent = '{\n\t"version": 1,\n\t"hooks": {}\n}\n';
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, hookFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IPathService, new TestPathService(userHome));
+		instantiationService.stub(IQuickInputService, {
+			pick: async (items: readonly { file: URI }[]) => items[0],
+		});
+		instantiationService.stub(INotificationService, { error: () => undefined } as any);
+		instantiationService.stub(IWorkspaceContextService, {
+			getWorkspace: () => ({ id: 'test', folders: [] }),
+		} as any);
+		store.add(registerHookActions());
+		return { instantiationService, fileService };
+	}
+
+	test('creates ~/.cursor/hooks.json starter without a workspace', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedUri: URI | undefined;
+		instantiationService.stub(IEditorService, {
+			openEditor: async input => {
+				openedUri = (input as { resource: URI }).resource;
+				return undefined;
+			},
+		} as any);
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_USER_HOOK_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedUri?.toString(), hookFileUri.toString());
+		assert.strictEqual((await fileService.readFile(hookFileUri)).value.toString(), expectedContent);
+	});
+
+	test('reopens existing ~/.cursor/hooks.json without overwriting', async () => {
+		const { instantiationService, fileService } = setup();
+		const existing = '{\n\t"version": 1,\n\t"hooks": {\n\t\t"stop": [{ "command": "./keep.sh" }]\n\t}\n}\n';
+		await fileService.createFolder(URI.joinPath(userHome, '.cursor'));
+		await fileService.writeFile(hookFileUri, VSBuffer.fromString(existing));
+
+		let openedUri: URI | undefined;
+		instantiationService.stub(IEditorService, {
+			openEditor: async input => {
+				openedUri = (input as { resource: URI }).resource;
+				return undefined;
+			},
+		} as any);
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_USER_HOOK_COMMAND_ID)!;
 		await instantiationService.invokeFunction(command.handler);
 
 		assert.strictEqual(openedUri?.toString(), hookFileUri.toString());
