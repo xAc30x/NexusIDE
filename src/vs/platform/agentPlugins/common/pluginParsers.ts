@@ -812,6 +812,8 @@ const HOOK_TYPE_MAP: Record<string, string> = {
 	// Cursor file events — filtered onto PreToolUse/PostToolUse for view/edit tools.
 	'beforeReadFile': 'BeforeReadFile',
 	'afterFileEdit': 'AfterFileEdit',
+	// Cursor afterAgentResponse — closest Copilot SessionHooks is onAgentStop.
+	'afterAgentResponse': 'AfterAgentResponse',
 };
 
 /**

@@ -1128,6 +1128,16 @@ suite('copilotPluginConverters', () => {
 				undefined,
 			);
 		});
+
+		test('AfterAgentResponse wires onAgentStop and forwards block decisions', async () => {
+			const expected = { decision: 'block' as const, reason: 'continue reviewing' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('AfterAgentResponse', command)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), expected);
+		});
 	});
 
 	// ---- parsedPluginsEqual ---------------------------------------------
