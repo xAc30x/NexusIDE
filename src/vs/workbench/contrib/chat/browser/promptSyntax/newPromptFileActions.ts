@@ -28,7 +28,7 @@ import { CHAT_CATEGORY } from '../actions/chatActions.js';
 import { askForPromptFileName } from './pickers/askForPromptName.js';
 import { askForPromptSourceFolder } from './pickers/askForPromptSourceFolder.js';
 import { IQuickInputService } from '../../../../../platform/quickinput/common/quickInput.js';
-import { getCleanPromptName, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
+import { getCleanPromptName, getInstructionsFileExtensionForFolder, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 
@@ -92,7 +92,9 @@ class AbstractNewPromptFileAction extends Action2 {
 			storage = selectedFolder.storage;
 		}
 
-		const fileName = await instaService.invokeFunction(askForPromptFileName, this.type, folderUri, undefined, options?.fileExtension);
+		const fileExtension = options?.fileExtension
+			?? (this.type === PromptsType.instructions ? getInstructionsFileExtensionForFolder(folderUri) : undefined);
+		const fileName = await instaService.invokeFunction(askForPromptFileName, this.type, folderUri, undefined, fileExtension);
 		if (!fileName) {
 			return;
 		}
@@ -101,9 +103,9 @@ class AbstractNewPromptFileAction extends Action2 {
 		await fileService.createFolder(folderUri);
 
 		const promptUri = URI.joinPath(folderUri, fileName);
-		await fileService.createFile(promptUri);
-
-		const cleanName = getCleanPromptName(promptUri);
+		const contentSnippet = getDefaultContentSnippet(this.type, getCleanPromptName(promptUri), getTarget(this.type, promptUri));
+		// Write the template before open so non-text openers still get Cursor/Claude/default content.
+		await fileService.createFile(promptUri, VSBuffer.fromString(SnippetParser.asInsertText(contentSnippet)));
 
 		let editor: ICodeEditor | null | undefined;
 		if (options?.openFile) {
@@ -115,7 +117,7 @@ class AbstractNewPromptFileAction extends Action2 {
 		if (editor && editor.hasModel() && isEqual(editor.getModel().uri, promptUri)) {
 			SnippetController2.get(editor)?.apply([{
 				range: editor.getModel().getFullModelRange(),
-				template: getDefaultContentSnippet(this.type, cleanName, getTarget(this.type, promptUri)),
+				template: contentSnippet,
 			}]);
 		}
 
@@ -198,6 +200,16 @@ function getDefaultContentSnippet(promptType: PromptsType, name: string | undefi
 					`<!-- Tip: Use /create-instructions in chat to generate content with agent assistance -->`,
 					``,
 					`\${2:Provide coding guidelines that AI should follow when generating code, answering questions, or reviewing changes.}`,
+				].join('\n');
+			} else if (target === Target.Cursor) {
+				return [
+					`---`,
+					`description: \${1:Describe what this rule covers}`,
+					`alwaysApply: \${2|true,false|}`,
+					`globs: \${3:**/*.ts}`,
+					`---`,
+					``,
+					`\${4:Provide project context and coding guidelines for the agent.}`,
 				].join('\n');
 			} else {
 				return [

@@ -372,6 +372,22 @@ export function getPromptFileExtension(type: PromptsType): string {
 	}
 }
 
+/**
+ * File extension for a new instructions/rules file in {@link folderUri}.
+ * Cursor / NexusIDE rules folders use `.mdc`; Claude rules use `.md`;
+ * otherwise the Copilot `.instructions.md` default.
+ */
+export function getInstructionsFileExtensionForFolder(folderUri: URI): string {
+	const probe = URI.joinPath(folderUri, 'rule.mdc');
+	if (isInCursorRulesFolder(probe)) {
+		return MDC_FILE_EXTENSION;
+	}
+	if (isInClaudeRulesFolder(probe)) {
+		return '.md';
+	}
+	return INSTRUCTION_FILE_EXTENSION;
+}
+
 export function getPromptFileDefaultLocations(type: PromptsType): readonly IPromptSourceFolder[] {
 	switch (type) {
 		case PromptsType.instructions:

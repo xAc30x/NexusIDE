@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { CURSOR_USER_RULES_SOURCE_FOLDER, DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS, getPromptFileType, getCleanPromptName, isPromptOrInstructionsFile, isSkillFilename, NEXUS_USER_RULES_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { CURSOR_USER_RULES_SOURCE_FOLDER, DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS, getInstructionsFileExtensionForFolder, getPromptFileType, getCleanPromptName, isPromptOrInstructionsFile, isSkillFilename, MDC_FILE_EXTENSION, NEXUS_USER_RULES_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
@@ -16,6 +16,22 @@ suite('promptFileLocations', function () {
 		const paths = DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS.map(folder => folder.path);
 		assert.ok(paths.includes(CURSOR_USER_RULES_SOURCE_FOLDER));
 		assert.ok(paths.includes(NEXUS_USER_RULES_SOURCE_FOLDER));
+	});
+
+	suite('getInstructionsFileExtensionForFolder', () => {
+		test('uses .mdc for Cursor and NexusIDE rules folders', () => {
+			assert.strictEqual(getInstructionsFileExtensionForFolder(URI.file('/workspace/.cursor/rules')), MDC_FILE_EXTENSION);
+			assert.strictEqual(getInstructionsFileExtensionForFolder(URI.file('/workspace/.nexuside/rules')), MDC_FILE_EXTENSION);
+			assert.strictEqual(getInstructionsFileExtensionForFolder(URI.file('/home/user/.cursor/rules')), MDC_FILE_EXTENSION);
+		});
+
+		test('uses .md for Claude rules folders', () => {
+			assert.strictEqual(getInstructionsFileExtensionForFolder(URI.file('/workspace/.claude/rules')), '.md');
+		});
+
+		test('uses .instructions.md for Copilot instruction folders', () => {
+			assert.strictEqual(getInstructionsFileExtensionForFolder(URI.file('/workspace/.github/instructions')), '.instructions.md');
+		});
 	});
 
 	suite('getPromptFileType', () => {

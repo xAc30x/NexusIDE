@@ -16,7 +16,68 @@ import { TestInstantiationService } from '../../../../../../platform/instantiati
 import { IOpenerService } from '../../../../../../platform/opener/common/opener.js';
 import { IQuickInputService } from '../../../../../../platform/quickinput/common/quickInput.js';
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
-import { INewPromptOptions, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { ICommandService } from '../../../../../../platform/commands/common/commands.js';
+import { ILogService, NullLogService } from '../../../../../../platform/log/common/log.js';
+import { INotificationService } from '../../../../../../platform/notification/common/notification.js';
+import { TestNotificationService } from '../../../../../../platform/notification/test/common/testNotificationService.js';
+import { IUserDataSyncEnablementService } from '../../../../../../platform/userDataSync/common/userDataSync.js';
+import { INewPromptOptions, NEW_INSTRUCTIONS_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { getTarget } from '../../../common/promptSyntax/languageProviders/promptFileAttributes.js';
+import { PromptsType, Target } from '../../../common/promptSyntax/promptTypes.js';
+
+suite('New Cursor rule file', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const targetFolder = URI.file('/workspace/.cursor/rules');
+	const ruleFileUri = URI.joinPath(targetFolder, 'style.mdc');
+	const expectedContent = [
+		'---',
+		'description: Describe what this rule covers',
+		'alwaysApply: true',
+		'globs: **/*.ts',
+		'---',
+		'',
+		'Provide project context and coding guidelines for the agent.',
+	].join('\n');
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, ruleFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, { input: async () => ' style ' });
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(ILogService, new NullLogService());
+		instantiationService.stub(INotificationService, new TestNotificationService());
+		instantiationService.stub(ICommandService, { executeCommand: async () => undefined });
+		instantiationService.stub(IUserDataSyncEnablementService, {
+			isResourceEnablementConfigured: () => true,
+			isEnabled: () => false,
+		});
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('getTarget reports Cursor for .cursor/rules paths', () => {
+		assert.strictEqual(getTarget(PromptsType.instructions, ruleFileUri), Target.Cursor);
+		assert.strictEqual(getTarget(PromptsType.instructions, URI.file('/workspace/.nexuside/rules/nest.mdc')), Target.Cursor);
+	});
+
+	test('creates .mdc with Cursor alwaysApply/globs frontmatter', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), ruleFileUri.toString());
+				openedContent = (await fileService.readFile(ruleFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_INSTRUCTIONS_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler, { targetFolder } satisfies INewPromptOptions);
+
+		assert.strictEqual(openedContent, expectedContent);
+	});
+});
 
 suite('New skill file', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
