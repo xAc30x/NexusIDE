@@ -40,7 +40,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
 | Cursor Agents (`.cursor/agents`) | Done | Default agent folders include `.cursor/agents` + `.nexuside/agents` |
 | Cursor Skills (`.cursor/skills`) | Done | Default skill folders include `.cursor/skills`, `.nexuside/skills`, `~/.cursor/skills` |
-| Cursor Hooks (`.cursor/hooks.json`) | Partial | Discovers project/user hooks; overlapping lifecycle events map; Cursor-only events TBD |
+| Cursor Hooks (`.cursor/hooks.json`) | Partial | Discovers project/user hooks; maps stop/beforeSubmitPrompt/postToolUseFailure; shell/MCP/file events TBD |
 | MCP | Partial | Cursor MCP discovery default-on on stacked PR |
 | Tab autocomplete | Partial | On stacked PR |
 | Cloud agents | Missing | Planned slice 4 |

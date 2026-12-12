@@ -314,6 +314,7 @@ suite('HookCompatibility', () => {
 						sessionStart: [{ command: '.cursor/hooks/init.sh' }],
 						stop: [{ command: '.cursor/hooks/cleanup.sh' }],
 						beforeSubmitPrompt: [{ command: '.cursor/hooks/guard-prompt.sh' }],
+						postToolUseFailure: [{ command: '.cursor/hooks/on-tool-fail.sh' }],
 						beforeShellExecution: [{ command: '.cursor/hooks/approve-network.sh' }],
 					}
 				},
@@ -325,8 +326,9 @@ suite('HookCompatibility', () => {
 			assert.strictEqual(result.hooks.get(HookType.SessionStart)?.hooks[0].command, '.cursor/hooks/init.sh');
 			assert.strictEqual(result.hooks.get(HookType.Stop)?.hooks[0].command, '.cursor/hooks/cleanup.sh');
 			assert.strictEqual(result.hooks.get(HookType.UserPromptSubmit)?.hooks[0].command, '.cursor/hooks/guard-prompt.sh');
+			assert.strictEqual(result.hooks.get(HookType.ErrorOccurred)?.hooks[0].command, '.cursor/hooks/on-tool-fail.sh');
 			assert.strictEqual(result.hooks.has(HookType.PreToolUse), false);
-			assert.strictEqual(result.hooks.size, 3);
+			assert.strictEqual(result.hooks.size, 4);
 		});
 	});
 });
