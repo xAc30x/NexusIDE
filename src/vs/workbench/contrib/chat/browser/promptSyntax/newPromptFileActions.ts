@@ -27,8 +27,9 @@ import { ChatContextKeys } from '../../common/actions/chatContextKeys.js';
 import { CHAT_CATEGORY } from '../actions/chatActions.js';
 import { askForPromptFileName } from './pickers/askForPromptName.js';
 import { askForPromptSourceFolder } from './pickers/askForPromptSourceFolder.js';
-import { IQuickInputService } from '../../../../../platform/quickinput/common/quickInput.js';
-import { getCleanPromptName, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
+import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
+import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
+import { CURSOR_SKILLS_SOURCE_FOLDER, getCleanPromptName, NEXUS_SKILLS_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 
@@ -260,6 +261,8 @@ export const NEW_PROMPT_COMMAND_ID = 'workbench.command.new.prompt';
 export const NEW_INSTRUCTIONS_COMMAND_ID = 'workbench.command.new.instructions';
 export const NEW_AGENT_COMMAND_ID = 'workbench.command.new.agent';
 export const NEW_SKILL_COMMAND_ID = 'workbench.command.new.skill';
+/** Cursor-shaped project skill (`.cursor/skills/<name>/SKILL.md`). */
+export const NEW_CURSOR_SKILL_COMMAND_ID = 'workbench.command.new.cursorSkill';
 
 class NewPromptFileAction extends AbstractNewPromptFileAction {
 	constructor() {
@@ -413,12 +416,77 @@ class NewUntitledPromptFileAction extends Action2 {
 	}
 }
 
+/**
+ * Creates a Cursor skill under `.cursor/skills/<name>/SKILL.md`.
+ */
+class NewCursorSkillFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_SKILL_COMMAND_ID,
+			title: localize2('commands.new.cursorSkill.title', "New Cursor Skill..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+			keybinding: {
+				weight: KeybindingWeight.WorkbenchContrib
+			},
+			menu: {
+				id: MenuId.CommandPalette,
+				when: ChatContextKeys.enabled
+			}
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor, options?: INewPromptOptions) {
+		const commandService = accessor.get(ICommandService);
+		const workspaceService = accessor.get(IWorkspaceContextService);
+		const quickInputService = accessor.get(IQuickInputService);
+
+		let targetFolder = options?.targetFolder;
+		if (!targetFolder) {
+			const folders = workspaceService.getWorkspace().folders;
+			if (folders.length === 0) {
+				return;
+			}
+			if (folders.length === 1) {
+				targetFolder = URI.joinPath(folders[0].uri, CURSOR_SKILLS_SOURCE_FOLDER);
+			} else {
+				type FolderPick = IQuickPickItem & { folder: URI };
+				const picks: FolderPick[] = folders.flatMap(folder => ([
+					{
+						label: localize('commands.new.cursorSkill.cursorFolder', "{0}/.cursor/skills", folder.name),
+						folder: URI.joinPath(folder.uri, CURSOR_SKILLS_SOURCE_FOLDER),
+					},
+					{
+						label: localize('commands.new.cursorSkill.nexusFolder', "{0}/.nexuside/skills", folder.name),
+						folder: URI.joinPath(folder.uri, NEXUS_SKILLS_SOURCE_FOLDER),
+					},
+				]));
+				const picked = await quickInputService.pick(picks, {
+					placeHolder: localize('commands.new.cursorSkill.location', "Select a folder for the new Cursor skill"),
+				});
+				if (!picked) {
+					return;
+				}
+				targetFolder = picked.folder;
+			}
+		}
+
+		await commandService.executeCommand(NEW_SKILL_COMMAND_ID, {
+			...options,
+			targetFolder,
+			targetStorage: options?.targetStorage ?? PromptsStorage.local,
+		} satisfies INewPromptOptions);
+	}
+}
+
 export function registerNewPromptFileActions(): DisposableStore {
 	const store = new DisposableStore();
 	store.add(registerAction2(NewPromptFileAction));
 	store.add(registerAction2(NewInstructionsFileAction));
 	store.add(registerAction2(NewAgentFileAction));
 	store.add(registerAction2(NewSkillFileAction));
+	store.add(registerAction2(NewCursorSkillFileAction));
 	store.add(registerAction2(NewUntitledPromptFileAction));
 
 	return store;
