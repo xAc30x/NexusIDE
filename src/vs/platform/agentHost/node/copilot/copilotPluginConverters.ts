@@ -489,7 +489,8 @@ async function runBeforeSubmitPromptCommands(
  * Runs a list of hook commands sequentially, passing `input` as JSON stdin.
  * Returns the parsed output of the first command that emits a valid JSON object,
  * or `undefined` if no command produces parseable JSON output.
- * Command failures are swallowed — hooks are non-fatal.
+ * Command failures are swallowed — hooks are non-fatal — unless
+ * {@link IParsedHookCommand.failClosed} is set (Cursor gate hooks).
  */
 async function runHookCommands(commands: readonly IParsedHookCommand[] | undefined, input: unknown): Promise<object | undefined> {
 	if (!commands) {
@@ -505,13 +506,67 @@ async function runHookCommands(commands: readonly IParsedHookCommand[] | undefin
 					if (parsed && typeof parsed === 'object') {
 						return parsed;
 					}
+					if (cmd.failClosed) {
+						return {
+							permissionDecision: 'deny',
+							permissionDecisionReason: 'Hook returned non-object JSON (failClosed)',
+						};
+					}
 				} catch {
+					if (cmd.failClosed) {
+						return {
+							permissionDecision: 'deny',
+							permissionDecisionReason: 'Hook returned invalid JSON (failClosed)',
+						};
+					}
 					// Non-JSON output is fine — no modification
 				}
 			}
-		} catch {
+		} catch (error) {
+			if (cmd.failClosed) {
+				const reason = error instanceof Error && error.message.trim()
+					? error.message.trim()
+					: 'Hook failed (failClosed)';
+				return {
+					permissionDecision: 'deny',
+					permissionDecisionReason: reason,
+				};
+			}
 			// Hook failures are non-fatal
 		}
+	}
+	return undefined;
+}
+
+/**
+ * Cursor beforeShellExecution → Copilot PreToolUse permissionDecision.
+ * Maps Cursor `{ permission: "deny"|"ask" }` (and native permissionDecision).
+ */
+function beforeShellPermissionResult(output: object | undefined): PreToolUseHookOutput | undefined {
+	if (!output || typeof output !== 'object') {
+		return undefined;
+	}
+	const parsed = output as {
+		permission?: unknown;
+		user_message?: unknown;
+		permissionDecision?: unknown;
+		permissionDecisionReason?: unknown;
+		agent_message?: unknown;
+	};
+	if (parsed.permissionDecision === 'deny' || parsed.permissionDecision === 'ask') {
+		return {
+			permissionDecision: 'deny',
+			...(typeof parsed.permissionDecisionReason === 'string' ? { permissionDecisionReason: parsed.permissionDecisionReason } : {}),
+		};
+	}
+	if (parsed.permission === 'deny' || parsed.permission === 'ask') {
+		const reason = typeof parsed.user_message === 'string' ? parsed.user_message
+			: typeof parsed.agent_message === 'string' ? parsed.agent_message
+				: undefined;
+		return {
+			permissionDecision: 'deny',
+			...(reason ? { permissionDecisionReason: reason } : {}),
+		};
 	}
 	return undefined;
 }
@@ -774,9 +829,9 @@ export function toSdkHooks(
 				return internalResult;
 			}
 			if (beforeShellCommands.length && isShellExecutionTool(input.toolName)) {
-				const shellResult = await runHookCommands(beforeShellCommands, input);
-				if (shellResult !== undefined) {
-					return shellResult;
+				const denied = beforeShellPermissionResult(await runHookCommands(beforeShellCommands, input));
+				if (denied !== undefined) {
+					return denied;
 				}
 			}
 			if (beforeReadFileCommands.length && isFileReadTool(input.toolName)) {
