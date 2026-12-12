@@ -118,7 +118,7 @@ function getRestrictionMessage(section: string, restriction: CustomizationOrgani
 		case AICustomizationManagementSection.Agents:
 			return localize('organizationAgentsPluginOnly', "Your organization only allows agents from plugins. Other agents are hidden.");
 		case AICustomizationManagementSection.Instructions:
-			return localize('organizationInstructionsPluginOnly', "Your organization only allows instructions from plugins. Other instructions are hidden.");
+			return localize('organizationInstructionsPluginOnly', "Your organization only allows rules from plugins. Other rules are hidden.");
 		case AICustomizationManagementSection.Hooks:
 			return restriction === 'organizationOnly'
 				? localize('organizationHooksOrganizationOnly', "Your organization only allows hooks it provides. Other hooks are hidden.")
