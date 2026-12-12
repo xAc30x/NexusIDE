@@ -384,6 +384,30 @@ interface IHookCommandResult {
 }
 
 /**
+ * Cursor always injects {@code CURSOR_PROJECT_DIR} (and Claude alias
+ * {@code CLAUDE_PROJECT_DIR}) from the workspace root. Copilot hook stdin
+ * carries that as {@code workingDirectory}.
+ */
+function cursorProjectDirEnvFromStdin(stdin?: string): Record<string, string> | undefined {
+	if (!stdin?.trim()) {
+		return undefined;
+	}
+	try {
+		const parsed = JSON.parse(stdin) as { workingDirectory?: unknown };
+		if (typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim()) {
+			const dir = parsed.workingDirectory;
+			return {
+				CURSOR_PROJECT_DIR: dir,
+				CLAUDE_PROJECT_DIR: dir,
+			};
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return undefined;
+}
+
+/**
  * Executes a hook command as a shell process and returns exit code + streams.
  * Rejects only on spawn/OS errors (not on non-zero exit).
  */
@@ -407,8 +431,8 @@ function executeHookCommandResult(
 
 		const child = spawn(shell, shellArgs, {
 			cwd,
-			// Cursor sessionStart `env` applies to later hooks; per-command env wins.
-			env: { ...process.env, ...sessionEnv, ...hook.env },
+			// Cursor project dir → sessionStart env → per-command env (last wins).
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...sessionEnv, ...hook.env },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout,
 		});
