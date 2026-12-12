@@ -29,7 +29,8 @@ import { askForPromptFileName } from './pickers/askForPromptName.js';
 import { askForPromptSourceFolder } from './pickers/askForPromptSourceFolder.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
-import { CURSOR_RULES_SOURCE_FOLDER, getCleanPromptName, getInstructionsFileExtensionForFolder, MDC_FILE_EXTENSION, NEXUS_RULES_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
+import { IPathService } from '../../../../services/path/common/pathService.js';
+import { CURSOR_RULES_SOURCE_FOLDER, CURSOR_USER_RULES_SOURCE_FOLDER, getCleanPromptName, getInstructionsFileExtensionForFolder, MDC_FILE_EXTENSION, NEXUS_RULES_SOURCE_FOLDER, NEXUS_USER_RULES_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 
@@ -277,6 +278,7 @@ export const NEW_AGENT_COMMAND_ID = 'workbench.command.new.agent';
 export const NEW_SKILL_COMMAND_ID = 'workbench.command.new.skill';
 /** Cursor-shaped project rule (`.cursor/rules/*.mdc`). */
 export const NEW_CURSOR_RULE_COMMAND_ID = 'workbench.command.new.cursorRule';
+export const NEW_CURSOR_USER_RULE_COMMAND_ID = 'workbench.command.new.cursorUserRule';
 
 class NewPromptFileAction extends AbstractNewPromptFileAction {
 	constructor() {
@@ -496,6 +498,68 @@ class NewCursorRuleFileAction extends Action2 {
 	}
 }
 
+/**
+ * Creates a Cursor user rule under `~/.cursor/rules` (`.mdc` + alwaysApply/globs).
+ * Optionally offers `~/.nexuside/rules`. Works without a workspace folder.
+ */
+class NewCursorUserRuleFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_USER_RULE_COMMAND_ID,
+			title: localize2('commands.new.cursorUserRule.title', "New Cursor User Rule..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+			keybinding: {
+				weight: KeybindingWeight.WorkbenchContrib
+			},
+			menu: {
+				id: MenuId.CommandPalette,
+				when: ChatContextKeys.enabled
+			}
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor, options?: INewPromptOptions) {
+		const commandService = accessor.get(ICommandService);
+		const pathService = accessor.get(IPathService);
+		const quickInputService = accessor.get(IQuickInputService);
+
+		let targetFolder = options?.targetFolder;
+		if (!targetFolder) {
+			const userHome = await pathService.userHome();
+			const cursorFolder = URI.joinPath(userHome, '.cursor', 'rules');
+			const nexusFolder = URI.joinPath(userHome, '.nexuside', 'rules');
+			type FolderPick = IQuickPickItem & { folder: URI };
+			const picks: FolderPick[] = [
+				{
+					label: localize('commands.new.cursorUserRule.cursorFolder', CURSOR_USER_RULES_SOURCE_FOLDER),
+					folder: cursorFolder,
+					description: localize('commands.new.cursorUserRule.cursorDefault', "Default"),
+				},
+				{
+					label: localize('commands.new.cursorUserRule.nexusFolder', NEXUS_USER_RULES_SOURCE_FOLDER),
+					folder: nexusFolder,
+				},
+			];
+			const picked = await quickInputService.pick(picks, {
+				placeHolder: localize('commands.new.cursorUserRule.location', "Select a folder for the new Cursor user rule"),
+			});
+			if (!picked) {
+				return;
+			}
+			targetFolder = picked.folder;
+		}
+
+		await commandService.executeCommand(NEW_INSTRUCTIONS_COMMAND_ID, {
+			...options,
+			targetFolder,
+			targetStorage: options?.targetStorage ?? PromptsStorage.user,
+			fileExtension: options?.fileExtension ?? MDC_FILE_EXTENSION,
+		} satisfies INewPromptOptions);
+	}
+}
+
 export function registerNewPromptFileActions(): DisposableStore {
 	const store = new DisposableStore();
 	store.add(registerAction2(NewPromptFileAction));
@@ -503,6 +567,7 @@ export function registerNewPromptFileActions(): DisposableStore {
 	store.add(registerAction2(NewAgentFileAction));
 	store.add(registerAction2(NewSkillFileAction));
 	store.add(registerAction2(NewCursorRuleFileAction));
+	store.add(registerAction2(NewCursorUserRuleFileAction));
 	store.add(registerAction2(NewUntitledPromptFileAction));
 
 	return store;
