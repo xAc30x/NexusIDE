@@ -84,6 +84,27 @@ suite('built-in skills', () => {
 		expect(skill).not.toContain('The extension scope is fixed');
 	});
 
+	test('create-agent skill prefers Cursor .cursor/agents paths', () => {
+		const skill = fs.readFileSync(
+			path.join(copilotRoot, 'assets', 'prompts', 'skills', 'create-agent', 'SKILL.md'),
+			'utf-8',
+		);
+		const agentsRef = fs.readFileSync(
+			path.join(copilotRoot, 'assets', 'prompts', 'skills', 'agent-customization', 'references', 'agents.md'),
+			'utf-8',
+		);
+
+		expect([
+			'name: create-agent',
+			'.cursor/agents',
+			'Prefer workspace agents',
+		].filter(anchor => !skill.includes(anchor))).toEqual([]);
+		expect([
+			'.cursor/agents/*.md',
+			'Prefer `.cursor/agents',
+		].filter(anchor => !agentsRef.includes(anchor))).toEqual([]);
+	});
+
 	test('contributes the customization migration skill to Agent Host sessions', () => {
 		const manifest = JSON.parse(fs.readFileSync(path.join(copilotRoot, 'package.json'), 'utf-8')) as ICopilotPackage;
 		const contributions = manifest.contributes?.chatSkills?.filter(skill => skill.path.endsWith('/migrate-customizations/SKILL.md'));

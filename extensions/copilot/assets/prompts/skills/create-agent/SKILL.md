@@ -1,12 +1,12 @@
 ---
 name: create-agent
-description: 'Create a custom agent (.agent.md) for a specific job.'
+description: 'Create a custom agent (.cursor/agents/*.md or .agent.md) for a specific job.'
 argument-hint: What job should this agent do and how?
 disable-model-invocation: true
 ---
 Related skill: `agent-customization`. Load and follow **agents.md** for template and principles.
 
-Guide the user to create an `.agent.md`.
+Guide the user to create a custom agent.
 
 ## Extract from Conversation
 First, review the conversation history. If the user has been using the agent in a specialized way (e.g., restricting tools, following a specific persona, focusing on certain file types), generalize that into a custom agent. Extract:
@@ -19,6 +19,13 @@ If no clear specialization emerges from the conversation, clarify:
 - What job should this agent do?
 - When should it be picked over the default agent?
 - Which tools should it use (or avoid)?
+- Cursor project agent (`.cursor/agents/`) or VS Code agent (`.github/agents/`)?
+
+## Path and format (prefer Cursor)
+- Prefer workspace agents at `.cursor/agents/<name>.md` (plain Markdown with `name` / `description` frontmatter; filename matches `name`).
+- User-scoped Cursor agents go under `~/.cursor/agents/<name>.md` when requested.
+- Use `.github/agents/*.agent.md` only when the user explicitly asks for a VS Code custom agent file.
+- Do **not** invent a hybrid extension (e.g. `.agent.md` under `.cursor/agents`).
 
 ## Iterate
 1. Draft the agent file and save it.
