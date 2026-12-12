@@ -92,7 +92,7 @@ import { AGENT_MD_FILENAME } from '../../common/promptSyntax/config/promptFileLo
 import { PromptsConfig } from '../../common/promptSyntax/config/config.js';
 import { getAttributeDefinition, getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 import { INewPromptOptions, NEW_PROMPT_COMMAND_ID, NEW_INSTRUCTIONS_COMMAND_ID, NEW_AGENT_COMMAND_ID, NEW_SKILL_COMMAND_ID } from '../promptSyntax/newPromptFileActions.js';
-import { showConfigureHooksQuickPick } from '../promptSyntax/hookActions.js';
+import { getCursorHookCreateCommandId, INewCursorHookOptions, showConfigureHooksQuickPick } from '../promptSyntax/hookActions.js';
 import { resolveWorkspaceTargetDirectory, resolveUserTargetDirectory, CustomizationLocationPicker } from './customizationCreatorService.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { AICustomizationSources, IAICustomizationWorkspaceService } from '../../common/aiCustomizationWorkspaceService.js';
@@ -4186,17 +4186,19 @@ export class AICustomizationManagementEditor extends EditorPane {
 					preferredStorage,
 					workspaceFolder,
 				});
-			} else {
-				// Core: use the default core behaviour
-				await this.instantiationService.invokeFunction(showConfigureHooksQuickPick, {
-					openEditor: async (resource) => {
-						await this.showEmbeddedEditor(resource, basename(resource), PromptsType.hook, preferredStorage, preferredStorage === PromptsStorage.local);
-						return;
-					},
-					preferredStorage,
-					workspaceFolder,
-				});
+				return;
 			}
+
+			// Cursor parity: Customizations → Hooks create uses New Cursor Hook / User Hook.
+			const options: INewCursorHookOptions = {
+				workspaceFolder,
+				preferCursorDefault: target === AICustomizationSources.user,
+				openEditor: async (resource) => {
+					await this.showEmbeddedEditor(resource, basename(resource), PromptsType.hook, preferredStorage, preferredStorage === PromptsStorage.local);
+				},
+			};
+			await this.commandService.executeCommand(getCursorHookCreateCommandId(target === AICustomizationSources.user), options);
+			this.listWidget.refresh();
 			return;
 		}
 		const sessionResource = this.harnessService.activeSessionResource.get();
