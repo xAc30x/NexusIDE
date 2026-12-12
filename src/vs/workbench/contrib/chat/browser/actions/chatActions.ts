@@ -101,11 +101,13 @@ export const GENERATE_PROMPT_COMMAND_ID = 'workbench.action.chat.generatePrompt'
 export const GENERATE_SKILL_COMMAND_ID = 'workbench.action.chat.generateSkill';
 export const GENERATE_AGENT_COMMAND_ID = 'workbench.action.chat.generateAgent';
 export const GENERATE_HOOK_COMMAND_ID = 'workbench.action.chat.generateHook';
+/** Cursor `/create-command` — AI-assisted `.cursor/commands/*.md` creation. */
+export const GENERATE_COMMAND_COMMAND_ID = 'workbench.action.chat.generateCommand';
 export const INSERT_FORK_CONVERSATION_COMMAND_ID = 'workbench.action.chat.insertForkConversationCommand';
 export const INSERT_TROUBLESHOOT_COMMAND_ID = 'workbench.action.chat.insertTroubleshootCommand';
 
 /** Opens a customization request using skills only when the destination chat is Local. */
-export async function openCustomizationChat(accessor: ServicesAccessor, type: PromptsType | 'init', workspaceFolder?: URI, preferences?: string): Promise<void> {
+export async function openCustomizationChat(accessor: ServicesAccessor, type: PromptsType | 'init' | 'command', workspaceFolder?: URI, preferences?: string): Promise<void> {
 	const commandService = accessor.get(ICommandService);
 	const widgetService = accessor.get(IChatWidgetService);
 	const widget = await widgetService.revealWidget();
@@ -116,9 +118,15 @@ export async function openCustomizationChat(accessor: ServicesAccessor, type: Pr
 	const sessionResource = widget.viewModel?.sessionResource;
 	let query: string;
 	if (sessionResource && getChatSessionType(sessionResource) === localChatSessionType) {
-		query = type === 'init' ? preferences ? `/init ${preferences}` : '/init' : `/create-${type} `;
+		if (type === 'init') {
+			query = preferences ? `/init ${preferences}` : '/init';
+		} else if (type === 'command') {
+			query = '/create-command ';
+		} else {
+			query = `/create-${type} `;
+		}
 	} else {
-		const documentationUrl = getDocumentationUrl(type === 'init' ? PromptsType.instructions : type);
+		const documentationUrl = getDocumentationUrl(type === 'init' || type === 'command' ? PromptsType.prompt : type);
 		const documentationResource = URI.parse(documentationUrl);
 		widget.attachmentModel.addContext({
 			kind: 'generic',
@@ -133,6 +141,9 @@ export async function openCustomizationChat(accessor: ServicesAccessor, type: Pr
 				query = preferences
 					? localize('generateCustomizations.request', "Generate agent customizations. {0}", preferences)
 					: localize('generateInstructions.request', "Analyze this codebase and create agent instructions for it. Follow the attached documentation.");
+				break;
+			case 'command':
+				query = localize('generateCommand.request', "Create a new Cursor slash command as a plain `.md` file under `.cursor/commands` (filename becomes the `/name`). Ask me for the command name and purpose, then draft the prompt body. Do not use `.prompt.md` unless I ask. Finish with a file link to the generated command.\n");
 				break;
 			case PromptsType.instructions:
 				query = localize('generateOnDemandInstructions.request', "Create a new on-demand instructions file. Ask me for the instructions name and purpose and user or workspace location. Do not ask further but come up with a first draft. Check {0}. Finish with a file link to the generated instructions.\n", documentationUrl);
@@ -1569,6 +1580,24 @@ export function registerChatActions() {
 
 		async run(accessor: ServicesAccessor, workspaceFolder?: URI): Promise<void> {
 			await openCustomizationChat(accessor, PromptsType.prompt, workspaceFolder);
+		}
+	});
+
+	registerAction2(class GenerateCommandAction extends Action2 {
+		constructor() {
+			super({
+				id: GENERATE_COMMAND_COMMAND_ID,
+				title: localize2('generateCommand', "Generate Cursor Command"),
+				shortTitle: localize2('generateCommand.short', "Generate Command"),
+				category: CHAT_CATEGORY,
+				icon: Codicon.sparkle,
+				f1: true,
+				precondition: ChatContextKeys.enabled
+			});
+		}
+
+		async run(accessor: ServicesAccessor, workspaceFolder?: URI): Promise<void> {
+			await openCustomizationChat(accessor, 'command', workspaceFolder);
 		}
 	});
 

@@ -22,6 +22,7 @@ import { ChatAutomationsEnabledContext } from '../common/automations/automations
 import {
 	GENERATE_AGENT_COMMAND_ID,
 	GENERATE_AGENT_INSTRUCTIONS_COMMAND_ID,
+	GENERATE_COMMAND_COMMAND_ID,
 	GENERATE_PROMPT_COMMAND_ID,
 	GENERATE_SKILL_COMMAND_ID,
 	INSERT_FORK_CONVERSATION_COMMAND_ID,
@@ -246,6 +247,28 @@ export const TIP_CATALOG: readonly ITipDefinition[] = [
 		excludeWhenCommandsExecuted: [
 			GENERATE_SKILL_COMMAND_ID,
 			TipTrackingCommands.CreateSkillUsed,
+		],
+	},
+	{
+		id: 'tip.createCommand',
+		tier: ChatTipTier.Foundational,
+		priority: 35,
+		buildMessage(ctx) {
+			const kb = formatKeybinding(ctx, GENERATE_COMMAND_COMMAND_ID);
+			return new MarkdownString(
+				localize(
+					'tip.createCommand',
+					"Use [{0}](command:{1} \"Run /create-command\"){2} to add a Cursor slash command under `.cursor/commands`.",
+					'/create-command',
+					GENERATE_COMMAND_COMMAND_ID,
+					kb
+				)
+			);
+		},
+		when: ChatContextKeys.chatSessionType.isEqualTo(localChatSessionType),
+		excludeWhenCommandsExecuted: [
+			GENERATE_COMMAND_COMMAND_ID,
+			TipTrackingCommands.CreateCommandUsed,
 		],
 	},
 	{

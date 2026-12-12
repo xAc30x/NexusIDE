@@ -84,6 +84,33 @@ suite('built-in skills', () => {
 		expect(skill).not.toContain('The extension scope is fixed');
 	});
 
+	test('contributes create-command to local sessions for Cursor command parity', () => {
+		const manifest = JSON.parse(fs.readFileSync(path.join(copilotRoot, 'package.json'), 'utf-8')) as ICopilotPackage;
+		const contributions = manifest.contributes?.chatSkills?.filter(skill => skill.path.endsWith('/create-command/SKILL.md'));
+		const skill = fs.readFileSync(
+			path.join(copilotRoot, 'assets', 'prompts', 'skills', 'create-command', 'SKILL.md'),
+			'utf-8',
+		);
+		const commandsRef = fs.readFileSync(
+			path.join(copilotRoot, 'assets', 'prompts', 'skills', 'agent-customization', 'references', 'commands.md'),
+			'utf-8',
+		);
+
+		expect(contributions).toEqual([{
+			path: './assets/prompts/skills/create-command/SKILL.md',
+			sessionTypes: ['local'],
+		}]);
+		expect([
+			'name: create-command',
+			'.cursor/commands',
+			'**commands.md**',
+		].filter(anchor => !skill.includes(anchor))).toEqual([]);
+		expect([
+			'.cursor/commands/*.md',
+			'filename',
+		].filter(anchor => !commandsRef.includes(anchor))).toEqual([]);
+	});
+
 	test('contributes the customization migration skill to Agent Host sessions', () => {
 		const manifest = JSON.parse(fs.readFileSync(path.join(copilotRoot, 'package.json'), 'utf-8')) as ICopilotPackage;
 		const contributions = manifest.contributes?.chatSkills?.filter(skill => skill.path.endsWith('/migrate-customizations/SKILL.md'));

@@ -180,6 +180,8 @@ function getDefaultContentSnippet(promptType: PromptsType, name: string | undefi
 		case PromptsType.prompt:
 			if (uri && isInCursorCommandsFolder(uri)) {
 				return [
+					`<!-- Tip: Use /create-command in chat to generate content with agent assistance -->`,
+					``,
 					`\${1:Write the slash-command prompt the agent should follow when /${name ?? 'command'} is used.}`,
 				].join('\n');
 			}
