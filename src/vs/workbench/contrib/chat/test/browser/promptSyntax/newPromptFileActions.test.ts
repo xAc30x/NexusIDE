@@ -23,10 +23,66 @@ import { TestNotificationService } from '../../../../../../platform/notification
 import { IUserDataSyncEnablementService } from '../../../../../../platform/userDataSync/common/userDataSync.js';
 import { IWorkspaceContextService, toWorkspaceFolder } from '../../../../../../platform/workspace/common/workspace.js';
 import { Workspace } from '../../../../../../platform/workspace/test/common/testWorkspace.js';
+import { IPathService } from '../../../../../services/path/common/pathService.js';
+import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
 import { TestContextService } from '../../../../../test/common/workbenchTestServices.js';
 import { getPromptFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../common/promptSyntax/promptTypes.js';
-import { INewPromptOptions, NEW_CURSOR_COMMAND_COMMAND_ID, NEW_PROMPT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { INewPromptOptions, NEW_CURSOR_COMMAND_COMMAND_ID, NEW_CURSOR_USER_COMMAND_COMMAND_ID, NEW_PROMPT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+
+suite('New Cursor User Command', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const userHome = URI.file('/home/user');
+	const commandFileUri = URI.joinPath(userHome, '.cursor/commands/review.md');
+	const expectedContent = [
+		'<!-- Tip: Use /create-command in chat to generate content with agent assistance -->',
+		'',
+		'Write the slash-command prompt the agent should follow when /review is used.',
+	].join('\n');
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, commandFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, {
+			input: async () => ' review ',
+			pick: async (items: readonly { folder: URI }[]) => items[0],
+		});
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(ILogService, new NullLogService());
+		instantiationService.stub(INotificationService, new TestNotificationService());
+		instantiationService.stub(IPathService, new TestPathService(userHome));
+		instantiationService.stub(ICommandService, {
+			executeCommand: async (id, args) => {
+				const command = CommandsRegistry.getCommand(id)!;
+				await instantiationService.invokeFunction(command.handler, args);
+			},
+		});
+		instantiationService.stub(IUserDataSyncEnablementService, {
+			isResourceEnablementConfigured: () => true,
+			isEnabled: () => false,
+		});
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('defaults to ~/.cursor/commands and writes plain .md command body', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), commandFileUri.toString());
+				openedContent = (await fileService.readFile(commandFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_USER_COMMAND_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedContent, expectedContent);
+	});
+});
 
 suite('New Cursor Command', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
