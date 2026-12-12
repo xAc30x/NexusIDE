@@ -6,12 +6,38 @@ Deterministic lifecycle automation for agent sessions. Use hooks to enforce poli
 
 | Path | Scope |
 |------|-------|
-| `.github/hooks/*.json` | Workspace (team-shared) |
+| `.cursor/hooks.json` | Workspace (Cursor shape — prefer for NexusIDE / Cursor lookalike) |
+| `~/.cursor/hooks.json` | User profile (Cursor) |
+| `.nexuside/hooks.json` | Workspace (NexusIDE shape) |
+| `.github/hooks/*.json` | Workspace (VS Code / Copilot CLI) |
 | `.claude/settings.local.json` | Workspace local (not committed) |
 | `.claude/settings.json` | Workspace |
 | `~/.claude/settings.json` | User profile |
 
-Hooks from all configured locations are collected and executed; workspace and user hooks do not override each other.
+Prefer `.cursor/hooks.json` unless the user explicitly asks for VS Code `.github/hooks` or Claude settings hooks. Hooks from all configured locations are collected and executed; workspace and user hooks do not override each other.
+
+## Cursor project hooks
+
+Cursor uses a single `hooks.json` with a `version` and Cursor-named events. Commands are usually `{ "command": "..." }` without an explicit `type`.
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      { "command": ".cursor/hooks/approve-network.sh" }
+    ],
+    "beforeSubmitPrompt": [
+      { "command": ".cursor/hooks/guard-prompt.sh" }
+    ],
+    "stop": [
+      { "command": ".cursor/hooks/cleanup.sh" }
+    ]
+  }
+}
+```
+
+Common Cursor event names include `sessionStart`, `stop`, `beforeSubmitPrompt`, `beforeShellExecution`, `afterShellExecution`, `beforeMCPExecution`, `afterMCPExecution`, `beforeReadFile`, `afterFileEdit`, `afterAgentResponse`, `subagentStart`, `subagentStop`, `beforeTabFileRead`, `afterTabFileEdit`, and `workspaceOpen`.
 
 ## Hook Events
 
