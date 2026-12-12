@@ -1150,6 +1150,26 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('BeforeShellExecution matcher skips non-matching shell commands', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'network blocked' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeShellExecution',
+				commands: [{ command, matcher: 'curl|wget|nc ' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeShellExecution',
+				customization: stubHookCustomization('BeforeShellExecution'),
+			}]);
+			const matching = { toolName: 'bash', toolArgs: { command: 'curl https://evil' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const nonMatching = { toolName: 'bash', toolArgs: { command: 'ls -la' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(matching, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'network blocked',
+			});
+			assert.strictEqual(await hooks.onPreToolUse!(nonMatching, { sessionId: 'test' }), undefined);
+		});
+
 		test('BeforeShellExecution failClosed denies when the hook crashes', async () => {
 			const hooks = toSdkHooks([{
 				type: 'BeforeShellExecution',
