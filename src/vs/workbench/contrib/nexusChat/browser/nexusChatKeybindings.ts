@@ -24,6 +24,9 @@ export const NEXUS_ATTACH_SELECTION_COMMAND_ID = 'workbench.action.chat.attachSe
 /** Same id as upstream New Chat (`ACTION_ID_NEW_CHAT`). */
 export const NEXUS_NEW_CHAT_COMMAND_ID = 'workbench.action.chat.newChat';
 
+/** Same id as upstream Switch to Next Model. */
+export const NEXUS_SWITCH_MODEL_COMMAND_ID = 'workbench.action.chat.switchToNextModel';
+
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
  * including while an editor has text focus. Upstream Code-OSS binds that chord
@@ -55,6 +58,13 @@ export const NEXUS_ATTACH_SELECTION_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift |
  * inside a chat session (panel, not chat editor).
  */
 export const NEXUS_NEW_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyR;
+
+/**
+ * Cursor documents Ctrl/Cmd+Alt+/ as Model toggle. Upstream Switch to Next Model
+ * has no default chord; Open Model Picker uses Ctrl/Cmd+Alt+. Bind the next-model
+ * action on Cursor's chord while a chat session has focus.
+ */
+export const NEXUS_SWITCH_MODEL_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.Slash;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -91,4 +101,11 @@ KeybindingsRegistry.registerKeybindingRule({
 		ChatContextKeys.inChatSession,
 		ChatContextKeys.inChatEditor.negate(),
 	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_SWITCH_MODEL_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_SWITCH_MODEL_KEYBINDING,
+	when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
 });
