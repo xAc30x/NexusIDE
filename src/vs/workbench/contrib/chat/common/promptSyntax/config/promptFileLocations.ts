@@ -102,9 +102,19 @@ export const PROMPT_DEFAULT_SOURCE_FOLDER = '.github/prompts';
 export const CURSOR_COMMANDS_SOURCE_FOLDER = '.cursor/commands';
 
 /**
+ * Cursor user slash-command prompts under the home directory.
+ */
+export const CURSOR_USER_COMMANDS_SOURCE_FOLDER = '~/.cursor/commands';
+
+/**
  * NexusIDE project slash-command prompts (Cursor-compatible layout).
  */
 export const NEXUS_COMMANDS_SOURCE_FOLDER = '.nexuside/commands';
+
+/**
+ * NexusIDE user slash-command prompts under the home directory.
+ */
+export const NEXUS_USER_COMMANDS_SOURCE_FOLDER = '~/.nexuside/commands';
 
 /**
  * Default reusable instructions files source folder.
@@ -205,6 +215,8 @@ export const DEFAULT_PROMPT_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 	{ path: PROMPT_DEFAULT_SOURCE_FOLDER, source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
 	{ path: CURSOR_COMMANDS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: NEXUS_COMMANDS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
+	{ path: CURSOR_USER_COMMANDS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
+	{ path: NEXUS_USER_COMMANDS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 ];
 
 /**
@@ -263,7 +275,7 @@ export function isInClaudeRulesFolder(fileUri: URI): boolean {
 }
 
 /**
- * True when the file lives under `.cursor/commands/` or `.nexuside/commands/`
+ * True when the file lives under project or user `.cursor/commands/` / `.nexuside/commands/`
  * (Cursor-shaped slash-command prompts).
  */
 export function isInCursorCommandsFolder(fileUri: URI): boolean {
