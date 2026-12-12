@@ -91,6 +91,13 @@ export const NEXUS_NEW_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyR;
 export const NEXUS_SWITCH_MODEL_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.Slash;
 
 /**
+ * Cursor documents Ctrl/Cmd+/ (General) as Loop between AI models. Same command as
+ * the Alt chord; bind while a chat session has focus and the editor does not, so
+ * Toggle Line Comment keeps Ctrl/Cmd+/ in the editor.
+ */
+export const NEXUS_MODEL_LOOP_KEYBINDING = KeyMod.CtrlCmd | KeyCode.Slash;
+
+/**
  * Cursor documents Ctrl/Cmd+Shift+Backspace to cancel generation and to reject
  * pending edits. Upstream Cancel uses Escape / Alt+Backspace; discard-all uses
  * Ctrl/Cmd+Backspace with an empty input. Bind Cursor's chord for both contexts.
@@ -173,6 +180,17 @@ KeybindingsRegistry.registerKeybindingRule({
 	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	primary: NEXUS_SWITCH_MODEL_KEYBINDING,
 	when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_SWITCH_MODEL_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_MODEL_LOOP_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatSession,
+		EditorContextKeys.editorTextFocus.negate(),
+	),
 });
 
 KeybindingsRegistry.registerKeybindingRule({
