@@ -1,0 +1,68 @@
+# Cursor feature parity checklist
+
+Living checklist of Cursor product surface versus NexusIDE. Status is from the tree and `docs/PROGRESS_LOG.md` as of 2026-12-11. Update this file when a slice lands or a gap is found.
+
+| Status | Meaning |
+| --- | --- |
+| Done | Ships and matches Cursor's user-visible behavior for the listed scope |
+| Partial | Present but missing Cursor behavior, polish, or wiring |
+| Missing | Not started |
+
+## Modes and chat
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Ask mode (read-only) | Done | Upstream + Agent Host |
+| Agent mode (edit/tools) | Done | Default doer; Claude first |
+| Plan mode | Done | Builtin `plan`; Claude `permissionMode: plan`; plan card accept |
+| Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |
+| Shift+Tab mode cycle | Done | Shift+Tab in chat input cycles Agent → Plan → Debug → Ask |
+| Mode-specific context | Done | Debug keeps its own transcript; Plan shares Agent transcript for Cursor-style handoff |
+| Ctrl/Cmd+L open chat | Done | NexusIDE keybinding; beats Expand Line Selection and in-session New Chat |
+| Ctrl/Cmd+I open Agent | Done | NexusIDE keybinding (Composer); beats Inline Chat; yields chat-input dictation |
+| Ctrl/Cmd+Shift+L add selection | Done | NexusIDE keybinding; beats Select All Occurrences while editor text focused |
+| Ctrl/Cmd+R new chat | Done | NexusIDE keybinding in chat session; beats Reload Window; Ctrl/Cmd+N remains upstream |
+| Ctrl/Cmd+Alt+/ model toggle | Done | NexusIDE keybinding switches to next model while a chat session has focus |
+| Ctrl/Cmd+/ loop AI models | Done | Same next-model action while a chat session has focus; leaves Toggle Line Comment when the editor has text focus |
+| Ctrl/Cmd+Shift+Backspace cancel / reject | Done | Cancels active generation; rejects undecided edits when idle |
+| Ctrl/Cmd+Enter accept all | Done | Keeps all undecided edits while a chat session has focus; leaves Ctrl/Cmd+Enter free for send when idle |
+| Ctrl/Cmd+[ / ] previous / next chat | Done | Agents window: Cursor chords on open chat tabs; editor indent/outdent unchanged when the editor area is focused |
+| Ctrl/Cmd+E toggle Agent layout | Done | Toggles chat sessions sidebar stacked ↔ side-by-side while a chat session has focus |
+| Ctrl/Cmd+. Mode Menu | Done | Opens Agent / mode picker while a chat session has focus (not only chat input) |
+| Ctrl/Cmd+Shift+J chat settings | Done | Opens Chat Settings (`@feature:chat`); beats search Toggle Query Details while AI chat is enabled |
+| Ctrl/Cmd+Shift+Space Voice Mode | Done | Upstream Voice Mode when entitled; otherwise Dictate (speech-to-text) while a chat session has focus; leaves Trigger Parameter Hints outside chat |
+
+## Inline edit and Composer
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Cmd/Ctrl+K inline edit | Partial | Agent Host RPC / host-only on stacked PRs |
+| Composer via Ctrl/Cmd+I | Done | Opens Agent chat; same chord as Cursor Composer |
+| Multi-file Agent edits | Done | Agent Host tools + review |
+| Apply / Accept / Reject diffs | Done | Inline and agent review paths |
+
+## Context and search
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| `@` mentions / attachments | Done | Upstream chat attachments |
+| Codebase index (lexical) | Done | Tree-sitter + TF-IDF + SQLite |
+| Codebase index (embeddings) | Partial | Mixed embeddings on stacked PR |
+| Instant Grep / fast search | Done | Shared host service |
+| `.cursorignore` / `.nexusignore` | Done | Index and Instant Grep |
+| Rules / AGENTS.md / CLAUDE.md | Partial | Nested `AGENTS.md` default-on; root AGENTS.md/CLAUDE.md on; `.cursor/rules` on stacked PRs |
+| Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
+| Cursor Agents (`.cursor/agents`) | Done | Default agent folders include `.cursor/agents` + `.nexuside/agents` |
+| Cursor Skills (`.cursor/skills`) | Done | Default skill folders include `.cursor/skills`, `.nexuside/skills`, `~/.cursor/skills` |
+| Cursor Hooks (`.cursor/hooks.json`) | Partial | Discovers project/user hooks; overlapping lifecycle events map; Cursor-only events TBD |
+| MCP | Partial | Cursor MCP discovery default-on on stacked PR |
+| Tab autocomplete | Partial | On stacked PR |
+| Cloud agents | Missing | Planned slice 4 |
+| Worktree isolation | Done | Isolate Chat in Worktree |
+| Background / Automations | Partial | Upstream sessions automations |
+| Cursor-like dark chrome | Partial | Nexus Dark on stacked PR |
+| Packaged public download | Partial | Pass 0 gate exists |
+
+## Verification gates
+
+- `pnpm run check` — typecheck, layers, build tests, test-node, NexusIDE Electron tests
