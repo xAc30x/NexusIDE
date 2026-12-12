@@ -539,10 +539,14 @@ async function runHookCommands(commands: readonly IParsedHookCommand[] | undefin
 }
 
 /**
- * Cursor beforeShellExecution → Copilot PreToolUse permissionDecision.
- * Maps Cursor `{ permission: "deny"|"ask" }` (and native permissionDecision).
+ * Cursor gate hooks (`beforeShellExecution` / `beforeMCPExecution`) →
+ * Copilot PreToolUse {@code permissionDecision}. Maps Cursor
+ * `{ permission: "deny"|"ask" }` (and native permissionDecision).
+ *
+ * {@link SessionHooks.onPreMcpToolCall} cannot deny (output is meta-only), so
+ * beforeMCP denials are applied via PreToolUse after correlating the tool call.
  */
-function beforeShellPermissionResult(output: object | undefined): PreToolUseHookOutput | undefined {
+function cursorGatePermissionResult(output: object | undefined): PreToolUseHookOutput | undefined {
 	if (!output || typeof output !== 'object') {
 		return undefined;
 	}
@@ -820,18 +824,77 @@ export function toSdkHooks(
 		return true;
 	};
 
-	// Pre-tool-use handler (Cursor beforeShell / beforeReadFile / subagentStart for matching tools)
+	/**
+	 * beforeMCP gate cache: SDK PreMcp output cannot deny, so denials are
+	 * applied on PreToolUse. Evaluated once in onPreMcpToolCall; PreToolUse
+	 * consumes the cached verdict (and metaToUse is taken from the same run).
+	 */
+	type McpGateRecord = {
+		readonly denied?: PreToolUseHookOutput;
+		readonly output?: object;
+	};
+	const mcpGateByCallId = new Map<string, McpGateRecord>();
+	const mcpGateByName = new Map<string, McpGateRecord[]>();
+	const mcpGateKey = (input: { toolCallId?: string; toolName: string }): { kind: 'id'; id: string } | { kind: 'name'; name: string } =>
+		input.toolCallId ? { kind: 'id', id: input.toolCallId } : { kind: 'name', name: input.toolName };
+	const writeMcpGate = (input: { toolCallId?: string; toolName: string }, record: McpGateRecord): void => {
+		const key = mcpGateKey(input);
+		if (key.kind === 'id') {
+			mcpGateByCallId.set(key.id, record);
+			return;
+		}
+		const queue = mcpGateByName.get(key.name) ?? [];
+		queue.push(record);
+		mcpGateByName.set(key.name, queue);
+	};
+	const takeMcpGate = (input: { toolCallId?: string; toolName: string }): McpGateRecord | undefined => {
+		const key = mcpGateKey(input);
+		if (key.kind === 'id') {
+			const record = mcpGateByCallId.get(key.id);
+			mcpGateByCallId.delete(key.id);
+			return record;
+		}
+		const queue = mcpGateByName.get(key.name);
+		if (!queue?.length) {
+			return undefined;
+		}
+		const record = queue.shift();
+		if (!queue.length) {
+			mcpGateByName.delete(key.name);
+		}
+		return record;
+	};
+	const evaluateBeforeMcpGate = async (input: PreMcpToolCallHookInput): Promise<McpGateRecord> => {
+		const output = await runHookCommands(beforeMcpCommands, input);
+		const denied = cursorGatePermissionResult(output);
+		const record: McpGateRecord = {
+			...(denied ? { denied } : {}),
+			...(output ? { output } : {}),
+		};
+		writeMcpGate(input, record);
+		return record;
+	};
+
+	// Pre-tool-use handler (Cursor beforeShell / beforeReadFile / subagentStart / beforeMCP deny bridge)
 	const preToolCommands = commandsByKey.get('onPreToolUse');
-	if (preToolCommands?.length || beforeShellCommands.length || beforeReadFileCommands.length || subagentStartCommands.length || editTrackingHooks) {
+	if (preToolCommands?.length || beforeShellCommands.length || beforeReadFileCommands.length || subagentStartCommands.length || beforeMcpCommands.length || editTrackingHooks) {
 		hooks.onPreToolUse = async (input: PreToolUseHookInput) => {
 			const internalResult = await editTrackingHooks?.onPreToolUse(input);
 			if (internalResult !== undefined) {
 				return internalResult;
 			}
 			if (beforeShellCommands.length && isShellExecutionTool(input.toolName)) {
-				const denied = beforeShellPermissionResult(await runHookCommands(beforeShellCommands, input));
+				const denied = cursorGatePermissionResult(await runHookCommands(beforeShellCommands, input));
 				if (denied !== undefined) {
 					return denied;
+				}
+			}
+			if (beforeMcpCommands.length) {
+				// Apply Cursor beforeMCPExecution deny recorded from onPreMcpToolCall
+				// (SDK PreMcp output is meta-only and cannot deny).
+				const consumed = takeMcpGate(input);
+				if (consumed?.denied) {
+					return consumed.denied;
 				}
 			}
 			if (beforeReadFileCommands.length && isFileReadTool(input.toolName)) {
@@ -888,17 +951,26 @@ export function toSdkHooks(
 	}
 
 	// Cursor beforeMCPExecution → Copilot onPreMcpToolCall; also tracks calls for afterMCPExecution.
+	// Permission deny / failClosed are recorded here and applied on PreToolUse (SDK cannot deny via PreMcp).
 	if (beforeMcpCommands.length || afterMcpCommands.length) {
 		hooks.onPreMcpToolCall = async (input: PreMcpToolCallHookInput): Promise<PreMcpToolCallHookOutput> => {
-			if (afterMcpCommands.length) {
-				rememberMcpToolCall(input);
-			}
-			if (!beforeMcpCommands.length) {
+			if (beforeMcpCommands.length) {
+				const gate = await evaluateBeforeMcpGate(input);
+				if (gate.denied) {
+					// Denied calls should not arm afterMCPExecution.
+					return undefined;
+				}
+				if (afterMcpCommands.length) {
+					rememberMcpToolCall(input);
+				}
+				const output = gate.output;
+				if (output && Object.prototype.hasOwnProperty.call(output, 'metaToUse')) {
+					return { metaToUse: (output as { metaToUse: Exclude<PreMcpToolCallHookOutput, void>['metaToUse'] }).metaToUse };
+				}
 				return undefined;
 			}
-			const output = await runHookCommands(beforeMcpCommands, input);
-			if (output && typeof output === 'object' && Object.prototype.hasOwnProperty.call(output, 'metaToUse')) {
-				return { metaToUse: (output as { metaToUse: Exclude<PreMcpToolCallHookOutput, void>['metaToUse'] }).metaToUse };
+			if (afterMcpCommands.length) {
+				rememberMcpToolCall(input);
 			}
 			return undefined;
 		};
