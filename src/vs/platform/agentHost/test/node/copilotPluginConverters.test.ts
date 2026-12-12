@@ -1175,6 +1175,39 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(await hooks.onPreMcpToolCall!(input, { sessionId: 'test' }), expected);
 		});
 
+		test('BeforeMCPExecution maps Cursor permission deny onto PreToolUse', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'mcp blocked' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeMCPExecution', command)]);
+			const mcpInput = { toolCallId: 'mcp-deny-1', serverName: 'demo', toolName: 'search', arguments: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const toolInput = { toolCallId: 'mcp-deny-1', toolName: 'search', toolArgs: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.strictEqual(await hooks.onPreMcpToolCall!(mcpInput, { sessionId: 'test' }), undefined);
+			assert.ok(hooks.onPreToolUse);
+			assert.deepStrictEqual(await hooks.onPreToolUse!(toolInput, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'mcp blocked',
+			});
+		});
+
+		test('BeforeMCPExecution failClosed denies via PreToolUse when the hook crashes', async () => {
+			const hooks = toSdkHooks([{
+				type: 'BeforeMCPExecution',
+				commands: [{ command: 'node -e "process.exit(1)"', failClosed: true }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'BeforeMCPExecution',
+				customization: stubHookCustomization('BeforeMCPExecution'),
+			}]);
+			const mcpInput = { toolCallId: 'mcp-fail-1', serverName: 'demo', toolName: 'search', arguments: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const toolInput = { toolCallId: 'mcp-fail-1', toolName: 'search', toolArgs: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.strictEqual(await hooks.onPreMcpToolCall!(mcpInput, { sessionId: 'test' }), undefined);
+			const result = await hooks.onPreToolUse!(toolInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.length > 0);
+		});
+
 		test('AfterMCPExecution runs on PostToolUse only for tracked MCP tool calls', async () => {
 			const expected = { additionalContext: 'mcp audited' };
 			const { command, cleanup } = echoJsonCmd(expected);
