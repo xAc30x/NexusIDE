@@ -578,28 +578,41 @@ async function runHookCommands(
 }
 
 /**
- * Cursor {@code sessionStart} stdout → Copilot {@code additionalContext}.
+ * Cursor hook stdout / parsed object → Copilot {@code additionalContext}.
  * Accepts Cursor {@code additional_context} or Copilot {@code additionalContext}.
  */
-function cursorSessionStartAdditionalContext(stdout: string): string | undefined {
-	if (!stdout.trim()) {
+function cursorHookAdditionalContext(source: string | object | undefined): string | undefined {
+	if (source === undefined) {
 		return undefined;
 	}
-	try {
-		const parsed = JSON.parse(stdout) as {
-			additional_context?: unknown;
-			additionalContext?: unknown;
-		};
-		if (typeof parsed.additional_context === 'string' && parsed.additional_context.trim()) {
-			return parsed.additional_context;
+	let parsed: { additional_context?: unknown; additionalContext?: unknown };
+	if (typeof source === 'string') {
+		if (!source.trim()) {
+			return undefined;
 		}
-		if (typeof parsed.additionalContext === 'string' && parsed.additionalContext.trim()) {
-			return parsed.additionalContext;
+		try {
+			parsed = JSON.parse(source) as typeof parsed;
+		} catch {
+			// Non-JSON observational output is fine.
+			return undefined;
 		}
-	} catch {
-		// Non-JSON sessionStart output is fine — observational.
+	} else {
+		parsed = source as typeof parsed;
+	}
+	if (typeof parsed.additional_context === 'string' && parsed.additional_context.trim()) {
+		return parsed.additional_context;
+	}
+	if (typeof parsed.additionalContext === 'string' && parsed.additionalContext.trim()) {
+		return parsed.additionalContext;
 	}
 	return undefined;
+}
+
+/**
+ * Cursor {@code sessionStart} stdout → Copilot {@code additionalContext}.
+ */
+function cursorSessionStartAdditionalContext(stdout: string): string | undefined {
+	return cursorHookAdditionalContext(stdout);
 }
 
 /**
@@ -837,7 +850,9 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * {@code SubagentStop} maps to {@link SessionHooks.onSubagentStop} the same way;
  * {@code SubagentStart} deny maps onto PreToolUse for {@code task}/{@code execution_subagent}
  * (SDK {@code onSubagentStart} cannot deny);
- * {@code WorkspaceOpen} runs once at the start of {@link SessionHooks.onSessionStart}.
+ * {@code WorkspaceOpen} runs once at the start of {@link SessionHooks.onSessionStart};
+ * Cursor {@code postToolUseFailure} (ErrorOccurred + originalId) fires on
+ * {@link SessionHooks.onPostToolUseFailure} with Cursor stdin + {@code additional_context}.
  * Other hook types that don't map to SDK handler keys are silently ignored.
  *
  * The optional `editTrackingHooks` parameter provides internal callbacks from
@@ -867,7 +882,14 @@ export function toSdkHooks(
 	const subagentStopCommands: IParsedHookCommand[] = [];
 	const subagentStartCommands: IParsedHookCommand[] = [];
 	const workspaceOpenCommands: IParsedHookCommand[] = [];
+	const postToolFailureCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
+		// Cursor postToolUseFailure is scanned as ErrorOccurred; fire on
+		// onPostToolUseFailure instead of the generic onErrorOccurred path.
+		if (group.type === 'ErrorOccurred' && group.originalId === 'postToolUseFailure') {
+			postToolFailureCommands.push(...group.commands);
+			continue;
+		}
 		if (group.type === 'BeforeShellExecution') {
 			beforeShellCommands.push(...group.commands);
 			continue;
@@ -1083,10 +1105,32 @@ export function toSdkHooks(
 		};
 	}
 
-	// Post-tool-use-failure handler, which only the host uses
+	// Post-tool-use-failure: host edit-tracking + Cursor postToolUseFailure.
 	const onPostToolUseFailure = editTrackingHooks?.onPostToolUseFailure;
-	if (onPostToolUseFailure) {
-		hooks.onPostToolUseFailure = async (input: PostToolUseFailureHookInput) => onPostToolUseFailure(input);
+	if (onPostToolUseFailure || postToolFailureCommands.length) {
+		hooks.onPostToolUseFailure = async (input: PostToolUseFailureHookInput): Promise<PostToolUseFailureHookOutput | undefined> => {
+			const host = onPostToolUseFailure?.(input);
+			let plugin: PostToolUseFailureHookOutput | undefined;
+			if (postToolFailureCommands.length) {
+				const cursorInput = {
+					...input,
+					tool_name: input.toolName,
+					tool_input: input.toolArgs,
+					tool_use_id: input.toolCallId,
+					cwd: input.workingDirectory,
+					error_message: input.error,
+					// SDK only fires for resultType failure; Cursor also documents timeout/permission_denied.
+					failure_type: 'error',
+					is_interrupt: false,
+				};
+				const output = await runSessionHookCommands(postToolFailureCommands, cursorInput);
+				const context = cursorHookAdditionalContext(output);
+				if (context) {
+					plugin = { additionalContext: context };
+				}
+			}
+			return combinePostToolUseOutputs(host, plugin) as PostToolUseFailureHookOutput | undefined;
+		};
 	}
 
 	// Cursor beforeMCPExecution → Copilot onPreMcpToolCall; also tracks calls for afterMCPExecution.
