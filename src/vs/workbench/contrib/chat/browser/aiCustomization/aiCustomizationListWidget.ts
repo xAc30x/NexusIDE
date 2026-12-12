@@ -143,7 +143,7 @@ function getPromptTypeLabel(type: PromptsType): string {
 	switch (type) {
 		case PromptsType.agent: return localize('agent', "Agent");
 		case PromptsType.skill: return localize('skill', "Skill");
-		case PromptsType.instructions: return localize('instruction', "Instruction");
+		case PromptsType.instructions: return localize('rule', "Rule");
 		case PromptsType.hook: return localize('hook', "Hook");
 		case PromptsType.prompt: return localize('prompt', "Prompt");
 	}
@@ -446,8 +446,8 @@ class AICustomizationItemRenderer implements IListRenderer<IFileItemEntry, IAICu
 		const displayName = element.displayName ?? formatDisplayName(element.name);
 		templateData.nameLabel.set(displayName, element.nameMatches);
 
-		// Optional inline badge (e.g. "always added", "*.ts")
-		if (element.badge && element.promptType !== PromptsType.instructions) {
+		// Optional inline badge (e.g. Cursor "Always Apply", globs / applyTo)
+		if (element.badge) {
 			templateData.badge.textContent = element.badge;
 			templateData.badge.style.display = '';
 			if (element.badgeTooltip) {
@@ -675,7 +675,7 @@ export function getCustomizationSearchAriaLabel(section: AICustomizationManageme
 		case AICustomizationManagementSection.Skills:
 			return localize('searchSkillsAriaLabel', "Search skills...");
 		case AICustomizationManagementSection.Instructions:
-			return localize('searchInstructionsAriaLabel', "Search instructions...");
+			return localize('searchRulesAriaLabel', "Search rules...");
 		case AICustomizationManagementSection.Hooks:
 			return localize('searchHooksAriaLabel', "Search hooks...");
 		case AICustomizationManagementSection.Prompts:
@@ -720,13 +720,13 @@ export function getCountAnnouncement(section: AICustomizationManagementSection, 
 			return localize('countSkills', "{0} skills", count);
 		case AICustomizationManagementSection.Instructions:
 			if (isFiltering) {
-				if (count === 0) { return localize('countInstructionsNoResults', "No instructions found"); }
-				if (count === 1) { return localize('countInstructionsOneResult', "1 instruction file found"); }
-				return localize('countInstructionsResults', "{0} instruction files found", count);
+				if (count === 0) { return localize('countRulesNoResults', "No rules found"); }
+				if (count === 1) { return localize('countRulesOneResult', "1 rule found"); }
+				return localize('countRulesResults', "{0} rules found", count);
 			}
-			if (count === 0) { return localize('countInstructionsNone', "No instructions"); }
-			if (count === 1) { return localize('countInstructionsOne', "1 instruction file"); }
-			return localize('countInstructions', "{0} instruction files", count);
+			if (count === 0) { return localize('countRulesNone', "No rules"); }
+			if (count === 1) { return localize('countRulesOne', "1 rule"); }
+			return localize('countRules', "{0} rules", count);
 		case AICustomizationManagementSection.Hooks:
 			if (isFiltering) {
 				if (count === 0) { return localize('countHooksNoResults', "No hooks found"); }
@@ -1328,10 +1328,10 @@ export class AICustomizationListWidget extends Disposable {
 				learnMoreLabel = localize('learnMoreSkills', "Learn more about agent skills");
 				break;
 			case AICustomizationManagementSection.Instructions:
-				title = localize('instructions', "Instructions");
-				description = localize('instructionsDescription', "Define common guidelines and rules that automatically influence how AI generates code and handles development tasks.");
+				title = localize('rules', "Rules");
+				description = localize('rulesDescription', "Project and user rules (`.cursor/rules`, `.mdc`) that always apply or attach by glob when matching files are in context.");
 				docsUrl = 'https://code.visualstudio.com/docs/agent-customization/custom-instructions?referrer=in-product';
-				learnMoreLabel = localize('learnMoreInstructions', "Learn more about custom instructions");
+				learnMoreLabel = localize('learnMoreRules', "Learn more about rules");
 				break;
 			case AICustomizationManagementSection.Hooks:
 				title = localize('hooks', "Hooks");
@@ -2186,8 +2186,8 @@ export class AICustomizationListWidget extends Disposable {
 				};
 			case AICustomizationManagementSection.Instructions:
 				return {
-					title: localize('noInstructions', "No instructions yet"),
-					description: localize('createFirstInstructions', "Add instructions to teach Copilot about your codebase"),
+					title: localize('noRules', "No rules yet"),
+					description: localize('createFirstRules', "Add a Cursor rule under `.cursor/rules` to guide the agent"),
 				};
 			case AICustomizationManagementSection.Hooks:
 				return {
