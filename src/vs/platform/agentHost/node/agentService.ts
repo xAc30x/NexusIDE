@@ -9,6 +9,7 @@ import { readRuntimePluginEnablement } from '../common/meta/pluginEnablementMeta
 import { decodeBase64, VSBuffer } from '../../../base/common/buffer.js';
 import { Barrier, DeferredPromise, disposableTimeout, Limiter, raceTimeout, Sequencer, SequencerByKey, ThrottlerByKey } from '../../../base/common/async.js';
 import { IAgentHostWorktreeDiskUsageService } from './worktreeDiskUsage.js';
+import { IAgentHostInlineEditService } from './inlineEdit/inlineEditService.js';
 import { CancellationToken, CancellationTokenSource } from '../../../base/common/cancellation.js';
 import { toErrorMessage } from '../../../base/common/errorMessage.js';
 import { getErrorCode, isCancellationError } from '../../../base/common/errors.js';
@@ -1297,6 +1298,7 @@ export class AgentService extends Disposable implements IAgentService {
 		@IAgentHostTurnTracker private readonly _turnTracker: IAgentHostTurnTracker,
 		@IAgentHostResourceProviders private readonly _resourceProviders: IAgentHostResourceProviders,
 		@IAgentHostWorktreeDiskUsageService private readonly _worktreeDiskUsage: IAgentHostWorktreeDiskUsageService,
+		@IAgentHostInlineEditService private readonly _inlineEdits: IAgentHostInlineEditService,
 	) {
 		super();
 		this.artifactIntegrations = collaborators.artifactIntegrations;
@@ -2459,6 +2461,10 @@ export class AgentService extends Disposable implements IAgentService {
 				}
 			}
 		});
+	}
+
+	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {
+		return this._inlineEdits.edit(request, token);
 	}
 
 	readSavedChat(session: URI, chat?: URI): Promise<IAgentHostSavedChat> {
