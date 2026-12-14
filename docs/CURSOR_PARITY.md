@@ -39,7 +39,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Rules / AGENTS.md / CLAUDE.md | Partial | Rules discovery on stacked PR; slash commands + custom agents from `.cursor/*` |
 | Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
 | Cursor Agents (`.cursor/agents`) | Done | Default agent folders include `.cursor/agents` + `.nexuside/agents` |
-| Cursor Skills (`.cursor/skills`) | Done | Default skill folders include `.cursor/skills`, `.nexuside/skills`, `~/.cursor/skills` |
+| Cursor Skills (`.cursor/skills`) | Done | Project + user discovery; **New Cursor Skill...** creates `.cursor/skills/<name>/SKILL.md` |
 | MCP | Partial | Cursor MCP discovery default-on on stacked PR |
 | Tab autocomplete | Partial | On stacked PR |
 | Cloud agents | Missing | Planned slice 4 |
