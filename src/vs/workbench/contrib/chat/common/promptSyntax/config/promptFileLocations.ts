@@ -97,6 +97,16 @@ export const GITHUB_CONFIG_FOLDER = '.github';
 export const PROMPT_DEFAULT_SOURCE_FOLDER = '.github/prompts';
 
 /**
+ * Cursor project slash-command prompts (`/name` from `.cursor/commands/*.md`).
+ */
+export const CURSOR_COMMANDS_SOURCE_FOLDER = '.cursor/commands';
+
+/**
+ * NexusIDE project slash-command prompts (Cursor-compatible layout).
+ */
+export const NEXUS_COMMANDS_SOURCE_FOLDER = '.nexuside/commands';
+
+/**
  * Default reusable instructions files source folder.
  */
 export const INSTRUCTIONS_DEFAULT_SOURCE_FOLDER = '.github/instructions';
@@ -193,6 +203,8 @@ export const DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS: readonly IPromptSourceFolder[]
  */
 export const DEFAULT_PROMPT_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 	{ path: PROMPT_DEFAULT_SOURCE_FOLDER, source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
+	{ path: CURSOR_COMMANDS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
+	{ path: NEXUS_COMMANDS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 ];
 
 /**
@@ -251,6 +263,16 @@ export function isInClaudeRulesFolder(fileUri: URI): boolean {
 }
 
 /**
+ * True when the file lives under `.cursor/commands/` or `.nexuside/commands/`
+ * (Cursor-shaped slash-command prompts).
+ */
+export function isInCursorCommandsFolder(fileUri: URI): boolean {
+	const path = fileUri.path;
+	return path.includes('/' + CURSOR_COMMANDS_SOURCE_FOLDER + '/')
+		|| path.includes('/' + NEXUS_COMMANDS_SOURCE_FOLDER + '/');
+}
+
+/**
  * Gets the prompt file type from the provided path.
  *
  * Note: This function assumes the URI is already known to be a prompt file
@@ -287,6 +309,11 @@ export function getPromptFileType(fileUri: URI): PromptsType | undefined {
 	// These are treated as instruction files
 	if (filename.endsWith('.md') && filename !== 'README.md' && isInClaudeRulesFolder(fileUri)) {
 		return PromptsType.instructions;
+	}
+
+	// Cursor / NexusIDE slash commands: plain `.md` under `.cursor/commands` / `.nexuside/commands`
+	if (filename.endsWith('.md') && filename !== 'README.md' && isInCursorCommandsFolder(fileUri)) {
+		return PromptsType.prompt;
 	}
 
 	// Any .json file is treated as a hook file.
@@ -379,6 +406,11 @@ export function getCleanPromptName(fileUri: URI): string {
 
 	// For .md files in .claude/rules/ folder, treat them as instruction files
 	if (fileName.endsWith('.md') && fileName !== 'README.md' && isInClaudeRulesFolder(fileUri)) {
+		return basename(fileUri, '.md');
+	}
+
+	// For .md files in Cursor / NexusIDE command folders, treat them as slash prompts
+	if (fileName.endsWith('.md') && fileName !== 'README.md' && isInCursorCommandsFolder(fileUri)) {
 		return basename(fileUri, '.md');
 	}
 
