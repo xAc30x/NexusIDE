@@ -70,6 +70,56 @@ export function buildTabCompletionUserPrompt(prefix: string, suffix: string): st
 	].join('\n');
 }
 
+/** Cursor afterTabFileEdit edit entry (1-based range columns/lines). */
+export interface ITabAcceptedEdit {
+	readonly old_string: string;
+	readonly new_string: string;
+	readonly range: {
+		readonly start_line_number: number;
+		readonly start_column: number;
+		readonly end_line_number: number;
+		readonly end_column: number;
+	};
+	readonly old_line: string;
+	readonly new_line: string;
+}
+
+/**
+ * Build a Cursor-shaped afterTabFileEdit entry for an accepted Tab insert.
+ * Monaco ranges are 1-based; `replacedText` is the text that occupied `range` before accept.
+ */
+export function buildTabAcceptedEdit(input: {
+	readonly insertText: string;
+	readonly startLineNumber: number;
+	readonly startColumn: number;
+	readonly endLineNumber: number;
+	readonly endColumn: number;
+	readonly replacedText: string;
+	readonly oldLine: string;
+}): ITabAcceptedEdit {
+	const insertLines = input.insertText.split(/\r?\n/);
+	const firstInserted = insertLines[0] ?? '';
+	const prefix = input.oldLine.slice(0, Math.max(0, input.startColumn - 1));
+	const suffix = input.startLineNumber === input.endLineNumber
+		? input.oldLine.slice(Math.max(0, input.endColumn - 1))
+		: '';
+	const new_line = insertLines.length === 1
+		? prefix + firstInserted + suffix
+		: prefix + firstInserted;
+	return {
+		old_string: input.replacedText,
+		new_string: input.insertText,
+		range: {
+			start_line_number: input.startLineNumber,
+			start_column: input.startColumn,
+			end_line_number: input.endLineNumber,
+			end_column: input.endColumn,
+		},
+		old_line: input.oldLine,
+		new_line,
+	};
+}
+
 /** Strip fences / leading labels models sometimes add. */
 export function normalizeTabCompletionText(raw: string): string {
 	let text = raw.trim();

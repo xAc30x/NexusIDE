@@ -67,6 +67,22 @@ export class NullAgentHostService implements IAgentHostService {
 	async createSession(_config?: IAgentCreateSessionConfig): Promise<URI> { return notSupported(); }
 	async removeSessionArtifact(_session: URI, _artifactId: string): Promise<void> { return notSupported(); }
 	async requestTabCompletion(_request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }): Promise<{ readonly insertText?: string }> { return {}; }
+	async reportTabFileEdit(_request: {
+		readonly resource: string;
+		readonly workspaceFolder?: string;
+		readonly edits: readonly {
+			readonly old_string: string;
+			readonly new_string: string;
+			readonly range: {
+				readonly start_line_number: number;
+				readonly start_column: number;
+				readonly end_line_number: number;
+				readonly end_column: number;
+			};
+			readonly old_line: string;
+			readonly new_line: string;
+		}[];
+	}): Promise<void> { }
 	async stopBackgroundWork(_chat: URI, _id: string): Promise<boolean> { return notSupported(); }
 	async answerShellAuthentication(_chat: URI, _requestId: string, _answer: string | undefined): Promise<boolean> { return notSupported(); }
 	async importSession(_session: URI): Promise<void> { return notSupported(); }

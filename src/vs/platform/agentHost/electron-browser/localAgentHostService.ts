@@ -555,6 +555,25 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		return this._requireClient().requestTabCompletion?.(request, token) ?? Promise.resolve({});
 	}
 
+	reportTabFileEdit(request: {
+		readonly resource: string;
+		readonly workspaceFolder?: string;
+		readonly edits: readonly {
+			readonly old_string: string;
+			readonly new_string: string;
+			readonly range: {
+				readonly start_line_number: number;
+				readonly start_column: number;
+				readonly end_line_number: number;
+				readonly end_column: number;
+			};
+			readonly old_line: string;
+			readonly new_line: string;
+		}[];
+	}): Promise<void> {
+		return this._requireClient().reportTabFileEdit?.(request) ?? Promise.resolve();
+	}
+
 	stopBackgroundWork(chat: URI, id: string): Promise<boolean> {
 		return this._requireClient().stopBackgroundWork(chat, id);
 	}
