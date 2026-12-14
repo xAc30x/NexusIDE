@@ -21,6 +21,10 @@ export enum HookType {
 	SubagentStop = 'SubagentStop',
 	Stop = 'Stop',
 	ErrorOccurred = 'ErrorOccurred',
+	/** Cursor beforeShellExecution — before a shell/terminal command runs. */
+	BeforeShellExecution = 'BeforeShellExecution',
+	/** Cursor afterShellExecution — after a shell/terminal command finishes. */
+	AfterShellExecution = 'AfterShellExecution',
 }
 
 /**
@@ -134,6 +138,14 @@ export const HOOK_METADATA: { [key in HookType]: IHookTypeMeta } = {
 	[HookType.ErrorOccurred]: {
 		label: nls.localize('hookType.errorOccurred.label', "Error Occurred"),
 		description: nls.localize('hookType.errorOccurred.description', "Executed when an error occurs during the agent session.")
+	},
+	[HookType.BeforeShellExecution]: {
+		label: nls.localize('hookType.beforeShellExecution.label', "Before Shell Execution"),
+		description: nls.localize('hookType.beforeShellExecution.description', "Executed before the agent runs a shell or terminal command.")
+	},
+	[HookType.AfterShellExecution]: {
+		label: nls.localize('hookType.afterShellExecution.label', "After Shell Execution"),
+		description: nls.localize('hookType.afterShellExecution.description', "Executed after a shell or terminal command finishes.")
 	}
 };
 
