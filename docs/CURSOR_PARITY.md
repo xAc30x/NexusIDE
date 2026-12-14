@@ -48,6 +48,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Tab autocomplete | Partial | Provider + Agent Host RPC; Anthropic/Copilot utility; trust + ignore |
+| Terminal tools (shell profile) | Done | Agent Host shell init script default-on (profile PATH / Python env) |
 | Cloud agents | Missing | Planned slice 4 |
 | Worktree isolation | Done | Isolate Chat in Worktree |
 | Background / Automations | Partial | Upstream sessions automations; Cursor cloud UX TBD |
