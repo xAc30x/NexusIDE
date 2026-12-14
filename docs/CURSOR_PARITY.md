@@ -18,12 +18,16 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |
 | Shift+Tab mode cycle | Partial | Upstream mode cycling; verify Debug is included |
 | Mode-specific context | Partial | Plan/Debug use host seams; Cursor isolates context per mode |
+| Ctrl/Cmd+L open chat | Done | NexusIDE keybinding; beats Expand Line Selection and in-session New Chat |
+| Ctrl/Cmd+I open Agent | Done | NexusIDE keybinding (Composer); beats Inline Chat; yields chat-input dictation |
+| Ctrl/Cmd+Shift+L add selection | Done | NexusIDE keybinding; beats Select All Occurrences while editor text focused |
 
 ## Inline edit and Composer
 
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Cmd/Ctrl+K inline edit | Partial | Agent Host RPC + Anthropic/Copilot; Claude CLI fallback until host always available |
+| Composer via Ctrl/Cmd+I | Done | Opens Agent chat; same chord as Cursor Composer |
 | Multi-file Agent edits | Done | Agent Host tools + review |
 | Apply / Accept / Reject diffs | Done | Inline and agent review paths |
 
