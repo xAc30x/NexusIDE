@@ -1062,6 +1062,8 @@ export interface IAgentService {
 	importSession?(session: URI, options?: IAgentImportSessionOptions): Promise<URI | void>;
 	/** Removes a recorded artifact or reference, awaiting host metadata persistence, and resolves to the entry it removed, if any. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<ISessionArtifact | undefined>;
+	/** One-shot Tab ghost-text completion (prefix/suffix → insertText). */
+	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
 	/** Stops a chat's background work entry. Resolves false when it had already finished or is not tracked. */
 	stopBackgroundWork?(chat: URI, id: string): Promise<boolean>;
 	/** Answers a chat's pending shell authentication prompt; `undefined` cancels it. Resolves false when it had already ended. */
@@ -1514,6 +1516,8 @@ export interface IAgentConnection {
 	moveChat(chat: URI, destination: AgentChatMoveDestination): Promise<URI>;
 	/** Requires the VS Code artifact removal capability advertised by initialize. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<void>;
+	/** Requires the VS Code Tab completion capability advertised by initialize. */
+	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
 	/** Only for background work whose `_meta` the host marked stoppable. Resolves false when it had already finished. */
 	stopBackgroundWork?(chat: URI, id: string): Promise<boolean>;
 	/** Only for shell authentication prompts. `undefined` cancels the prompt. Resolves false when it had already ended. */

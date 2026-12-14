@@ -9,6 +9,7 @@ import { readRuntimePluginEnablement } from '../common/meta/pluginEnablementMeta
 import { decodeBase64, VSBuffer } from '../../../base/common/buffer.js';
 import { Barrier, DeferredPromise, disposableTimeout, Limiter, raceTimeout, Sequencer, SequencerByKey, ThrottlerByKey } from '../../../base/common/async.js';
 import { IAgentHostWorktreeDiskUsageService } from './worktreeDiskUsage.js';
+import { IAgentHostTabCompletionService } from './tabCompletion/tabCompletionService.js';
 import { CancellationToken, CancellationTokenSource } from '../../../base/common/cancellation.js';
 import { toErrorMessage } from '../../../base/common/errorMessage.js';
 import { getErrorCode, isCancellationError } from '../../../base/common/errors.js';
@@ -1297,6 +1298,7 @@ export class AgentService extends Disposable implements IAgentService {
 		@IAgentHostTurnTracker private readonly _turnTracker: IAgentHostTurnTracker,
 		@IAgentHostResourceProviders private readonly _resourceProviders: IAgentHostResourceProviders,
 		@IAgentHostWorktreeDiskUsageService private readonly _worktreeDiskUsage: IAgentHostWorktreeDiskUsageService,
+		@IAgentHostTabCompletionService private readonly _tabCompletions: IAgentHostTabCompletionService,
 	) {
 		super();
 		this.artifactIntegrations = collaborators.artifactIntegrations;
@@ -2459,6 +2461,10 @@ export class AgentService extends Disposable implements IAgentService {
 				}
 			}
 		});
+	}
+
+	requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }> {
+		return this._tabCompletions.complete(request, token);
 	}
 
 	readSavedChat(session: URI, chat?: URI): Promise<IAgentHostSavedChat> {

@@ -839,6 +839,7 @@ suite('ProtocolServerHandler', () => {
 				'vscode.debugLogsCancellation': true,
 				'vscode.getAgentHostSessionStateFile.chat': true,
 				'vscode.removeSessionArtifact': true,
+				'vscode.tabCompletion': true,
 				'vscode.importSession': true,
 				'vscode.automationHistory': true,
 				'vscode.automationHistoryReceipts': true,
