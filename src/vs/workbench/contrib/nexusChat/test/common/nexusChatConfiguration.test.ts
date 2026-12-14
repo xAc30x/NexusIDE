@@ -28,11 +28,17 @@ suite('NexusChatConfiguration', () => {
 			welcomePageSignIn: describe(ChatConfiguration.WelcomePageSignInEnabled),
 			onboarding: describe('workbench.welcomePage.experimentalOnboarding'),
 			disableAIFeatures: describe(ChatAIDisabledSettingId),
+			colorTheme: describe('workbench.colorTheme'),
+			preferredDarkTheme: describe('workbench.preferredDarkColorTheme'),
+			secondarySideBar: describe('workbench.secondarySideBar.defaultVisibility'),
 		}, {
 			titleBarSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			welcomePageSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			onboarding: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			disableAIFeatures: undefined,
+			colorTheme: { value: 'Nexus Dark', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			preferredDarkTheme: { value: 'Nexus Dark', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			secondarySideBar: { value: 'visible', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 		});
 	});
 
