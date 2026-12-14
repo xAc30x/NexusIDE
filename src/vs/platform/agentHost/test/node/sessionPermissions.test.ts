@@ -1646,6 +1646,15 @@ suite('SessionPermissionManager', () => {
 		assert.strictEqual(result, ToolCallConfirmationReason.NotNeeded);
 	});
 
+	test('auto-approves writes when the working directory itself is a symlink', async () => {
+		const link = join(outsideDir, 'wd-link');
+		symlinkSync(workDir, link, directoryLinkType);
+		const linkedSession = URI.from({ scheme: 'copilot', path: '/linked-wd' }).toString();
+		manager.createSession(makeSummary(linkedSession, URI.file(link).toString()));
+		const result = await permissions.getAutoApproval(writeEvent(join(link, 'src', 'app.ts')), linkedSession);
+		assert.strictEqual(result, ToolCallConfirmationReason.NotNeeded);
+	});
+
 	test('shell redirects use canonical containment for symlink ancestors', async () => {
 		mkdirSync(join(workDir, 'shell-real'));
 		symlinkSync(join(workDir, 'shell-real'), join(workDir, 'shell-link-in'), directoryLinkType);
