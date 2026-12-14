@@ -38,7 +38,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | `.cursorignore` / `.nexusignore` | Done | Index and Instant Grep |
 | Rules / AGENTS.md / CLAUDE.md | Partial | Rules discovery on stacked PR; slash commands + custom agents from `.cursor/*` |
 | Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
-| Cursor Agents (`.cursor/agents`) | Done | Project + user discovery; **New Cursor Agent...** / **New Cursor User Agent...** / **`/create-agent`**; Customizations → Agents create prefers Cursor agent commands |
+| Cursor Agents (`.cursor/agents`) | Done | Project + user discovery; **New Cursor Agent...** / **New Cursor User Agent...** / **`/create-agent`**; Customizations → Agents create prefers Cursor agent commands; welcome card copy uses `.cursor/agents` |
 | MCP | Partial | Cursor MCP discovery default-on on stacked PR |
 | Tab autocomplete | Partial | On stacked PR |
 | Cloud agents | Missing | Planned slice 4 |
