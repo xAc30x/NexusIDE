@@ -1323,7 +1323,7 @@ export class AICustomizationListWidget extends Disposable {
 				break;
 			case AICustomizationManagementSection.Skills:
 				title = localize('skills', "Skills");
-				description = localize('skillsDescription', "Folders of instructions, scripts, and resources that Copilot loads when relevant to perform specialized tasks.");
+				description = localize('skillsDescription', "Folders of instructions, scripts, and resources under `.cursor/skills` (and `~/.cursor/skills`) loaded when relevant.");
 				docsUrl = 'https://code.visualstudio.com/docs/agent-customization/agent-skills?referrer=in-product';
 				learnMoreLabel = localize('learnMoreSkills', "Learn more about agent skills");
 				break;
@@ -2182,7 +2182,7 @@ export class AICustomizationListWidget extends Disposable {
 			case AICustomizationManagementSection.Skills:
 				return {
 					title: localize('noSkills', "No skills yet"),
-					description: localize('createFirstSkill', "Create your first skill to extend agent capabilities"),
+					description: localize('createFirstSkill', "Add a Cursor skill under `.cursor/skills` to extend agent capabilities"),
 				};
 			case AICustomizationManagementSection.Instructions:
 				return {

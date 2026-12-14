@@ -267,6 +267,11 @@ export const NEW_CURSOR_SKILL_COMMAND_ID = 'workbench.command.new.cursorSkill';
 /** Cursor-shaped user skill (`~/.cursor/skills/<name>/SKILL.md`). */
 export const NEW_CURSOR_USER_SKILL_COMMAND_ID = 'workbench.command.new.cursorUserSkill';
 
+/** Customizations → Skills create prefers Cursor project/user skill commands. */
+export function getCursorSkillCreateCommandId(isUser: boolean): string {
+	return isUser ? NEW_CURSOR_USER_SKILL_COMMAND_ID : NEW_CURSOR_SKILL_COMMAND_ID;
+}
+
 class NewPromptFileAction extends AbstractNewPromptFileAction {
 	constructor() {
 		super(NEW_PROMPT_COMMAND_ID, localize('commands.new.prompt.local.title', "New Prompt File..."), PromptsType.prompt);
