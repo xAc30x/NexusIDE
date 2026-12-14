@@ -571,7 +571,15 @@ export class AgentHostGitStateService extends Disposable implements IAgentHostGi
 		if (inFlight) {
 			return inFlight;
 		}
-		const read = this._computeGitState(workingDirectory, baseBranchFullName);
+		// Register the in-flight promise before starting the async probe so concurrent
+		// callers (especially forced refreshes of many chats) share one read instead of
+		// racing past an empty map and launching duplicate Git lookups.
+		let settle!: (value: ISessionGitState | undefined) => void;
+		let fail!: (reason: unknown) => void;
+		const read = new Promise<ISessionGitState | undefined>((resolve, reject) => {
+			settle = resolve;
+			fail = reject;
+		});
 		const readKey = fresh ? freshKey : key;
 		this._gitStateReads.set(readKey, read);
 		const clear = () => {
@@ -580,6 +588,7 @@ export class AgentHostGitStateService extends Disposable implements IAgentHostGi
 			}
 		};
 		read.then(clear, clear);
+		this._computeGitState(workingDirectory, baseBranchFullName).then(settle, fail);
 		return read;
 	}
 

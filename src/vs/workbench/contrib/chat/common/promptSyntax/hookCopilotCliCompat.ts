@@ -32,6 +32,24 @@ export function resolveCopilotCliHookType(name: string): HookType | undefined {
 }
 
 /**
+ * Cursor `.cursor/hooks.json` event names that overlap Copilot CLI lifecycle hooks but
+ * use different identifiers. Kept out of {@link HOOKS_BY_TARGET} so reverse lookup still
+ * exports Copilot CLI names (`agentStop`, `userPromptSubmitted`).
+ *
+ * @see https://cursor.com/docs/hooks
+ */
+export function resolveCursorHookType(name: string): HookType | undefined {
+	switch (name) {
+		case 'stop':
+			return HookType.Stop;
+		case 'beforeSubmitPrompt':
+			return HookType.UserPromptSubmit;
+		default:
+			return undefined;
+	}
+}
+
+/**
  * Gets the Copilot CLI hook type name for a given abstract HookType.
  * Returns undefined if the hook type is not supported in Copilot CLI.
  */

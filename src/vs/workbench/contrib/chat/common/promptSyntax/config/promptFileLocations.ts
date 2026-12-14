@@ -206,14 +206,32 @@ export const DEFAULT_AGENT_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 ];
 
 /**
+ * Cursor project hooks (`/.cursor/hooks.json`).
+ */
+export const CURSOR_HOOKS_FILE = '.cursor/hooks.json';
+
+/**
+ * NexusIDE project hooks (Cursor-compatible layout).
+ */
+export const NEXUS_HOOKS_FILE = '.nexuside/hooks.json';
+
+/**
+ * Cursor user-home hooks.
+ */
+export const CURSOR_USER_HOOKS_FILE = '~/.cursor/hooks.json';
+
+/**
  * Default hook file paths.
  * Entries can be either a directory or a specific file path (.json)
  */
 export const DEFAULT_HOOK_FILE_PATHS: readonly IPromptSourceFolder[] = [
 	{ path: '.github/hooks', source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
+	{ path: CURSOR_HOOKS_FILE, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
+	{ path: NEXUS_HOOKS_FILE, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: '.claude/settings.local.json', source: PromptFileSource.ClaudeWorkspaceLocal, storage: PromptsStorage.local },
 	{ path: '.claude/settings.json', source: PromptFileSource.ClaudeWorkspace, storage: PromptsStorage.local },
 	{ path: '~/.copilot/hooks', source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
+	{ path: CURSOR_USER_HOOKS_FILE, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 	{ path: '~/.claude/settings.json', source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
 ];
 
