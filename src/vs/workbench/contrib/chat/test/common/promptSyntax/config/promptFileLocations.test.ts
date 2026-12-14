@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { CURSOR_COMMANDS_SOURCE_FOLDER, DEFAULT_PROMPT_SOURCE_FOLDERS, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_COMMANDS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_PROMPT_SOURCE_FOLDERS, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
@@ -95,6 +95,14 @@ suite('promptFileLocations', function () {
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/other/review.md')), undefined);
 		});
 
+		test('.md files in .cursor/agents/ are Cursor custom agents', () => {
+			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/agents/reviewer.md')), PromptsType.agent);
+			assert.strictEqual(getPromptFileType(URI.file('/workspace/.nexuside/agents/shipper.md')), PromptsType.agent);
+			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/agents/README.md')), undefined);
+			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/agents/nested/reviewer.md')), undefined);
+			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/other/reviewer.md')), undefined);
+		});
+
 		test('copilot-instructions.md should be recognized as instructions', () => {
 			const uri = URI.file('/workspace/.github/copilot-instructions.md');
 			assert.strictEqual(getPromptFileType(uri), PromptsType.instructions);
@@ -170,6 +178,11 @@ suite('promptFileLocations', function () {
 		test('removes .md extension for Cursor / NexusIDE command files', () => {
 			assert.strictEqual(getCleanPromptName(URI.file('/workspace/.cursor/commands/review.md')), 'review');
 			assert.strictEqual(getCleanPromptName(URI.file('/workspace/.nexuside/commands/ship.md')), 'ship');
+		});
+
+		test('removes .md extension for Cursor / NexusIDE agent files', () => {
+			assert.strictEqual(getCleanPromptName(URI.file('/workspace/.cursor/agents/reviewer.md')), 'reviewer');
+			assert.strictEqual(getCleanPromptName(URI.file('/workspace/.nexuside/agents/shipper.md')), 'shipper');
 		});
 
 		test('removes .md extension for files in .claude/agents/', () => {
@@ -271,6 +284,19 @@ suite('promptFileLocations', function () {
 				PROMPT_DEFAULT_SOURCE_FOLDER,
 				CURSOR_COMMANDS_SOURCE_FOLDER,
 				NEXUS_COMMANDS_SOURCE_FOLDER,
+			]);
+		});
+	});
+
+	suite('DEFAULT_AGENT_SOURCE_FOLDERS', () => {
+		test('includes Cursor and NexusIDE agent paths by default', () => {
+			assert.deepStrictEqual(DEFAULT_AGENT_SOURCE_FOLDERS.map(folder => folder.path), [
+				AGENTS_SOURCE_FOLDER,
+				CLAUDE_AGENTS_SOURCE_FOLDER,
+				CURSOR_AGENTS_SOURCE_FOLDER,
+				NEXUS_AGENTS_SOURCE_FOLDER,
+				COPILOT_USER_AGENTS_SOURCE_FOLDER,
+				'~/' + CLAUDE_AGENTS_SOURCE_FOLDER,
 			]);
 		});
 	});
