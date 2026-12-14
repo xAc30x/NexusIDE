@@ -34,6 +34,8 @@ suite('NexusChatConfiguration', () => {
 			activityBarCompact: describe('workbench.activityBar.compact'),
 			secondarySideBarLabels: describe('workbench.secondarySideBar.showLabels'),
 			layoutControl: describe('workbench.layoutControl.enabled'),
+			editorTabHeight: describe('window.density.editorTabHeight'),
+			layoutDensity: describe('window.density.layout'),
 		}, {
 			titleBarSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			welcomePageSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
@@ -45,6 +47,8 @@ suite('NexusChatConfiguration', () => {
 			activityBarCompact: { value: true, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			secondarySideBarLabels: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			layoutControl: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			editorTabHeight: { value: 'compact', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			layoutDensity: { value: 'compact', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 		});
 	});
 
