@@ -14,13 +14,17 @@ import { ChatConfiguration } from '../../chat/common/constants.js';
  * user who is signed out of GitHub is not asked to sign in to Copilot; the Welcome page
  * offers the Agents window instead. The first-run onboarding, which opens on a GitHub Copilot
  * sign-in step, is turned off too, so a new user lands on the Welcome page.
- * `chat.disableAIFeatures` is left at its upstream default:
- * it also turns off the Agent Host and the Agents window, which NexusIDE runs Claude on
- * (docs/adr/0003-one-engine-upstream-windows.md).
+ * Copilot chrome that would otherwise nag for GitHub (status bar entry, Accounts menu
+ * "Sign in to use GitHub Copilot...", walkthrough Copilot step) is off by default via
+ * narrow settings — never `chat.disableAIFeatures` / `Setup.hidden`, which also hide the
+ * Agents window (docs/adr/0003-one-engine-upstream-windows.md).
  */
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS: Readonly<Record<string, unknown>> = {
 	[ChatConfiguration.TitleBarSignInEnabled]: false,
 	[ChatConfiguration.WelcomePageSignInEnabled]: false,
+	[ChatConfiguration.StatusBarEntryEnabled]: false,
+	[ChatConfiguration.SetupFromAccountsEnabled]: false,
+	[ChatConfiguration.WelcomePageCopilotSetupEnabled]: false,
 	'workbench.welcomePage.experimentalOnboarding': false,
 };
 

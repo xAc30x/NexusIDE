@@ -166,6 +166,19 @@ export enum ChatConfiguration {
 	ChatClosedPromoNotification = 'chat.closedPromoNotification',
 	TitleBarSignInEnabled = 'chat.titleBar.signIn.enabled',
 	WelcomePageSignInEnabled = 'chat.welcomePage.signIn.enabled',
+	/**
+	 * Controls the Copilot status-bar entry (icon / Sign In). Narrower than
+	 * {@link ChatEntitlementContextKeys.Setup.hidden}, which also hides the Agents window.
+	 */
+	StatusBarEntryEnabled = 'chat.statusBarEntry.enabled',
+	/**
+	 * Controls "Sign in to use GitHub Copilot..." in the Accounts menu.
+	 */
+	SetupFromAccountsEnabled = 'chat.setupFromAccounts.enabled',
+	/**
+	 * Controls the Welcome walkthrough "Use AI features with Copilot for free" step.
+	 */
+	WelcomePageCopilotSetupEnabled = 'chat.welcomePage.copilotSetup.enabled',
 	WelcomePageAgentsWindowGraphic = 'chat.welcomePage.agentsWindowGraphic',
 	WelcomePageAgentsWindowSectionStyle = 'chat.welcomePage.agentsWindowSectionStyle',
 	TitleBarOpenInAgentsWindowEnabled = 'chat.titleBar.openInAgentsWindow.enabled',

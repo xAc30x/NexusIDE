@@ -2458,6 +2458,21 @@ configurationRegistry.registerConfiguration({
 			tags: ['experimental'],
 			experiment: { mode: 'auto' },
 		},
+		[ChatConfiguration.StatusBarEntryEnabled]: {
+			type: 'boolean',
+			description: nls.localize('chat.statusBarEntry.enabled', "Controls whether the Copilot status bar entry is shown. Disabling this does not turn off the Agents window or other AI features."),
+			default: true,
+		},
+		[ChatConfiguration.SetupFromAccountsEnabled]: {
+			type: 'boolean',
+			description: nls.localize('chat.setupFromAccounts.enabled', "Controls whether the Accounts menu offers \"Sign in to use GitHub Copilot...\"."),
+			default: true,
+		},
+		[ChatConfiguration.WelcomePageCopilotSetupEnabled]: {
+			type: 'boolean',
+			description: nls.localize('chat.welcomePage.copilotSetup.enabled', "Controls whether the Get Started walkthrough includes the \"Use AI features with Copilot for free\" step."),
+			default: true,
+		},
 		[ChatConfiguration.WelcomePageAgentsWindowGraphic]: {
 			type: 'string',
 			enum: [AgentsWindowGraphicVariant.None, AgentsWindowGraphicVariant.WindowComparison, AgentsWindowGraphicVariant.ManyWindowsToOne, AgentsWindowGraphicVariant.Auto],

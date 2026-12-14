@@ -191,7 +191,8 @@ export class ChatStatusBarEntry extends Disposable implements IWorkbenchContribu
 
 	private update(): void {
 		const sentiment = this.chatEntitlementService.sentiment;
-		if (!sentiment.hidden) {
+		const statusBarEntryEnabled = this.configurationService.getValue<boolean>(ChatConfiguration.StatusBarEntryEnabled) !== false;
+		if (!sentiment.hidden && statusBarEntryEnabled) {
 			const props = this.getEntryProps();
 			if (this.entry) {
 				this.entry.update(props);
@@ -220,7 +221,9 @@ export class ChatStatusBarEntry extends Disposable implements IWorkbenchContribu
 		this._register(this.editorService.onDidActiveEditorChange(() => this.onDidActiveEditorChange()));
 
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
-			if (e.affectsConfiguration(product.defaultChatAgent?.completionsEnablementSetting) || e.affectsConfiguration(ChatConfiguration.TitleBarSignInEnabled)) {
+			if (e.affectsConfiguration(product.defaultChatAgent?.completionsEnablementSetting)
+				|| e.affectsConfiguration(ChatConfiguration.TitleBarSignInEnabled)
+				|| e.affectsConfiguration(ChatConfiguration.StatusBarEntryEnabled)) {
 				this.update();
 			}
 		}));

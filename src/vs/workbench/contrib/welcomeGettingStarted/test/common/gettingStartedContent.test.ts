@@ -53,4 +53,18 @@ suite('Getting started content branding', () => {
 		assert.ok(extensions.description.startsWith(`Extensions are ${product.nameShort}'s power-ups.`), extensions.description);
 		assert.ok(!/\{\d\}/.test(extensions.description), 'description still contains an unfilled placeholder');
 	});
+
+	test('Copilot setup walkthrough steps require the narrow copilotSetup setting', () => {
+		const setup = walkthroughs.find(walkthrough => walkthrough.id === 'Setup');
+		assert.ok(setup, 'Setup walkthrough is missing');
+		const copilotSteps = setup.content.steps.filter(step => step.id.startsWith('CopilotSetup'));
+		assert.ok(copilotSteps.length > 0, 'expected Copilot setup steps');
+		for (const step of copilotSteps) {
+			assert.ok(
+				step.when?.includes('config.chat.welcomePage.copilotSetup.enabled'),
+				`${step.id} when=${step.when}`,
+			);
+			assert.ok(!step.when?.includes('chatSetupHidden') || step.when.includes('!chatSetupHidden'), step.when);
+		}
+	});
 });
