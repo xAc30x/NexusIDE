@@ -2196,10 +2196,13 @@ suite('PromptFilesLocator', () => {
 					'.claude/skills': false,
 					'.cursor/skills': false,
 					'.nexuside/skills': false,
+					'.codex/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
 					'~/.cursor/skills': false,
+					'~/.nexuside/skills': false,
+					'~/.codex/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2222,10 +2225,13 @@ suite('PromptFilesLocator', () => {
 					'.claude/skills': false,
 					'.cursor/skills': false,
 					'.nexuside/skills': false,
+					'.codex/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
 					'~/.cursor/skills': false,
+					'~/.nexuside/skills': false,
+					'~/.codex/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2249,10 +2255,13 @@ suite('PromptFilesLocator', () => {
 					'.claude/skills': false,
 					'.cursor/skills': false,
 					'.nexuside/skills': false,
+					'.codex/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
 					'~/.cursor/skills': false,
+					'~/.nexuside/skills': false,
+					'~/.codex/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2278,10 +2287,13 @@ suite('PromptFilesLocator', () => {
 					'.claude/skills': false,
 					'.cursor/skills': false,
 					'.nexuside/skills': false,
+					'.codex/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
 					'~/.cursor/skills': false,
+					'~/.nexuside/skills': false,
+					'~/.codex/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2306,10 +2318,13 @@ suite('PromptFilesLocator', () => {
 					'.claude/skills': false,
 					'.cursor/skills': false,
 					'.nexuside/skills': false,
+					'.codex/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
 					'~/.cursor/skills': false,
+					'~/.nexuside/skills': false,
+					'~/.codex/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2336,10 +2351,13 @@ suite('PromptFilesLocator', () => {
 					'.agents/skills': false,
 					'.cursor/skills': false,
 					'.nexuside/skills': false,
+					'.codex/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
 					'~/.cursor/skills': false,
+					'~/.nexuside/skills': false,
+					'~/.codex/skills': false,
 				});
 				setWorkspaceFolders([
 					'/Users/legomushroom/repos/vscode',
@@ -2371,10 +2389,13 @@ suite('PromptFilesLocator', () => {
 					'.agents/skills': false,
 					'.cursor/skills': false,
 					'.nexuside/skills': false,
+					'.codex/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
 					'~/.cursor/skills': false,
+					'~/.nexuside/skills': false,
+					'~/.codex/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2408,10 +2429,13 @@ suite('PromptFilesLocator', () => {
 						'/Users/legomushroom/repos/vscode/.claude/skills',
 						'/Users/legomushroom/repos/vscode/.cursor/skills',
 						'/Users/legomushroom/repos/vscode/.nexuside/skills',
+						'/Users/legomushroom/repos/vscode/.codex/skills',
 						'/Users/legomushroom/.agents/skills',
 						'/Users/legomushroom/.copilot/skills',
 						'/Users/legomushroom/.claude/skills',
 						'/Users/legomushroom/.cursor/skills',
+						'/Users/legomushroom/.nexuside/skills',
+						'/Users/legomushroom/.codex/skills',
 						// custom
 						'/Users/legomushroom/repos/vscode/custom-skills',
 					],
