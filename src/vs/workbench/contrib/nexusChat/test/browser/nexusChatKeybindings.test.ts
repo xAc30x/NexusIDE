@@ -25,6 +25,8 @@ import {
 	NEXUS_OPEN_AGENT_KEYBINDING,
 	NEXUS_OPEN_CHAT_COMMAND_ID,
 	NEXUS_OPEN_CHAT_KEYBINDING,
+	NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID,
+	NEXUS_ACCEPT_ALL_EDITS_KEYBINDING,
 	NEXUS_CANCEL_CHAT_COMMAND_ID,
 	NEXUS_CANCEL_CHAT_KEYBINDING,
 	NEXUS_REJECT_ALL_EDITS_COMMAND_ID,
@@ -47,7 +49,7 @@ suite('NexusChatKeybindings', () => {
 		return USLayoutResolvedKeybinding.getDispatchStr(decoded.chords[0] as Parameters<typeof USLayoutResolvedKeybinding.getDispatchStr>[0])!;
 	}
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -105,6 +107,16 @@ suite('NexusChatKeybindings', () => {
 				ChatContextKeys.transcriptProgressActive.negate(),
 			),
 		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID,
+			primary: NEXUS_ACCEPT_ALL_EDITS_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				hasUndecidedChatEditingResourceContextKey,
+				ChatContextKeys.inChatSession,
+			),
+		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
 				id: 'expandLineSelection',
@@ -152,6 +164,14 @@ suite('NexusChatKeybindings', () => {
 				weight: KeybindingWeight.WorkbenchContrib,
 			}));
 		}
+		if (extra.submitWithCodebase) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.chat.submitWithCodebase',
+				primary: KeyMod.CtrlCmd | KeyCode.Enter,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('inChatInput'),
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
@@ -160,12 +180,14 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_SWITCH_MODEL_COMMAND_ID,
 			NEXUS_CANCEL_CHAT_COMMAND_ID,
 			NEXUS_REJECT_ALL_EDITS_COMMAND_ID,
+			NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
 			'workbench.action.chat.toggleSpeechToText',
 			'editor.action.selectHighlights',
 			'workbench.action.reloadWindow',
+			'workbench.action.chat.submitWithCodebase',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -347,5 +369,60 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_CANCEL_CHAT_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CANCEL_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Enter accepts all undecided edits inside a chat session', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				inChat: true,
+				inChatInput: false,
+			}),
+			[],
+			dispatch(NEXUS_ACCEPT_ALL_EDITS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Enter accepts all even when focus is in the chat input', () => {
+		const result = resolver({ submitWithCodebase: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				inChat: true,
+				inChatInput: true,
+			}),
+			[],
+			dispatch(NEXUS_ACCEPT_ALL_EDITS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Enter leaves submit-with-codebase when there are no undecided edits', () => {
+		const result = resolver({ submitWithCodebase: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: false,
+				inChat: true,
+				inChatInput: true,
+			}),
+			[],
+			dispatch(NEXUS_ACCEPT_ALL_EDITS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.chat.submitWithCodebase');
+	});
+
+	test('Ctrl/Cmd+Enter does not accept all outside a chat session', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				inChat: false,
+			}),
+			[],
+			dispatch(NEXUS_ACCEPT_ALL_EDITS_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID);
 	});
 });

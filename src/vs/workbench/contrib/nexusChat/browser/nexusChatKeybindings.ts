@@ -34,6 +34,9 @@ export const NEXUS_CANCEL_CHAT_COMMAND_ID = 'workbench.action.chat.cancel';
 /** Same id as upstream Undo All Edits (`chatEditing.discardAllFiles`). */
 export const NEXUS_REJECT_ALL_EDITS_COMMAND_ID = 'chatEditing.discardAllFiles';
 
+/** Same id as upstream Keep All Edits (`chatEditing.acceptAllFiles`). */
+export const NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID = 'chatEditing.acceptAllFiles';
+
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
  * including while an editor has text focus. Upstream Code-OSS binds that chord
@@ -82,6 +85,14 @@ export const NEXUS_CANCEL_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyC
 
 /** Same chord as {@link NEXUS_CANCEL_CHAT_KEYBINDING}; reject-all when edits are pending. */
 export const NEXUS_REJECT_ALL_EDITS_KEYBINDING = NEXUS_CANCEL_CHAT_KEYBINDING;
+
+/**
+ * Cursor documents Ctrl/Cmd+Enter to accept all suggested changes. Upstream Keep
+ * All already uses that chord only while the chat input has focus. Bind it for
+ * the whole chat session so review focus outside the input still matches Cursor;
+ * without undecided edits the chord stays free for submit / codebase send.
+ */
+export const NEXUS_ACCEPT_ALL_EDITS_KEYBINDING = KeyMod.CtrlCmd | KeyCode.Enter;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -148,5 +159,16 @@ KeybindingsRegistry.registerKeybindingRule({
 		hasUndecidedChatEditingResourceContextKey,
 		ChatContextKeys.hasActiveRequest.negate(),
 		ChatContextKeys.transcriptProgressActive.negate(),
+	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_ACCEPT_ALL_EDITS_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		hasUndecidedChatEditingResourceContextKey,
+		ChatContextKeys.inChatSession,
 	),
 });
