@@ -24,6 +24,8 @@ import {
 	NEXUS_OPEN_AGENT_KEYBINDING,
 	NEXUS_OPEN_CHAT_COMMAND_ID,
 	NEXUS_OPEN_CHAT_KEYBINDING,
+	NEXUS_SWITCH_MODEL_COMMAND_ID,
+	NEXUS_SWITCH_MODEL_KEYBINDING,
 } from '../../browser/nexusChatKeybindings.js';
 
 suite('NexusChatKeybindings', () => {
@@ -70,6 +72,12 @@ suite('NexusChatKeybindings', () => {
 				ChatContextKeys.inChatSession,
 				ChatContextKeys.inChatEditor.negate(),
 			),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_SWITCH_MODEL_COMMAND_ID,
+			primary: NEXUS_SWITCH_MODEL_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
 		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -123,6 +131,7 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_OPEN_AGENT_COMMAND_ID,
 			NEXUS_ATTACH_SELECTION_COMMAND_ID,
 			NEXUS_NEW_CHAT_COMMAND_ID,
+			NEXUS_SWITCH_MODEL_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
@@ -238,5 +247,23 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_NEW_CHAT_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.reloadWindow');
+	});
+
+	test('Ctrl/Cmd+Alt+/ switches model inside a chat session', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: true }),
+			[],
+			dispatch(NEXUS_SWITCH_MODEL_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_SWITCH_MODEL_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Alt+/ does not switch model outside a chat session', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: false }),
+			[],
+			dispatch(NEXUS_SWITCH_MODEL_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_SWITCH_MODEL_COMMAND_ID);
 	});
 });
