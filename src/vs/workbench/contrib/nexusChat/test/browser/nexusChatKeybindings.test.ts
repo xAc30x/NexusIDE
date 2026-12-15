@@ -41,6 +41,8 @@ import {
 	NEXUS_SWITCH_MODEL_KEYBINDING,
 	NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
 	NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING,
+	NEXUS_MODE_MENU_COMMAND_ID,
+	NEXUS_MODE_MENU_KEYBINDING,
 } from '../../browser/nexusChatKeybindings.js';
 suite('NexusChatKeybindings', () => {
 
@@ -63,7 +65,7 @@ suite('NexusChatKeybindings', () => {
 		SessionHasMultipleOpenChatsContext,
 	);
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -153,6 +155,12 @@ suite('NexusChatKeybindings', () => {
 				ChatContextKeys.agentsViewActive.negate(),
 			),
 		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_MODE_MENU_COMMAND_ID,
+			primary: NEXUS_MODE_MENU_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
+		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
 				id: 'expandLineSelection',
@@ -224,6 +232,14 @@ suite('NexusChatKeybindings', () => {
 				when: ContextKeyExpr.has('editorTextFocus'),
 			}));
 		}
+		if (extra.quickFix) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'editor.action.quickFix',
+				primary: KeyMod.CtrlCmd | KeyCode.Period,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
@@ -236,6 +252,7 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_PREVIOUS_CHAT_COMMAND_ID,
 			NEXUS_NEXT_CHAT_COMMAND_ID,
 			NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
+			NEXUS_MODE_MENU_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
@@ -245,6 +262,7 @@ suite('NexusChatKeybindings', () => {
 			'workbench.action.chat.submitWithCodebase',
 			'editor.action.outdentLines',
 			'actions.findWithSelection',
+			'editor.action.quickFix',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -579,5 +597,44 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'actions.findWithSelection');
+	});
+
+	test('Ctrl/Cmd+. opens Mode Menu inside a chat session', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				inChatInput: false,
+			}),
+			[],
+			dispatch(NEXUS_MODE_MENU_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_MODE_MENU_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+. beats Quick Fix inside a chat session', () => {
+		const result = resolver({ quickFix: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_MODE_MENU_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_MODE_MENU_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+. leaves Quick Fix outside a chat session', () => {
+		const result = resolver({ quickFix: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: false,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_MODE_MENU_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'editor.action.quickFix');
 	});
 });
