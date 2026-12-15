@@ -21,6 +21,9 @@ export const NEXUS_OPEN_AGENT_COMMAND_ID = 'workbench.action.chat.openAgent';
 /** Same id as upstream Add Selection to Chat. */
 export const NEXUS_ATTACH_SELECTION_COMMAND_ID = 'workbench.action.chat.attachSelection';
 
+/** Same id as upstream New Chat (`ACTION_ID_NEW_CHAT`). */
+export const NEXUS_NEW_CHAT_COMMAND_ID = 'workbench.action.chat.newChat';
+
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
  * including while an editor has text focus. Upstream Code-OSS binds that chord
@@ -44,6 +47,14 @@ export const NEXUS_OPEN_AGENT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyI;
  * weight; win with a higher weight while the editor has text focus.
  */
 export const NEXUS_ATTACH_SELECTION_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL;
+
+/**
+ * Cursor documents Ctrl/Cmd+R (alongside Ctrl/Cmd+N) for New Chat while a chat
+ * session has focus. Upstream already binds Ctrl/Cmd+N; Ctrl/Cmd+R reloads the
+ * window at WorkbenchContrib weight, so register New Chat on that chord when
+ * inside a chat session (panel, not chat editor).
+ */
+export const NEXUS_NEW_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyR;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -69,4 +80,15 @@ KeybindingsRegistry.registerKeybindingRule({
 	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	primary: NEXUS_ATTACH_SELECTION_KEYBINDING,
 	when: ContextKeyExpr.and(ChatContextKeys.enabled, EditorContextKeys.editorTextFocus),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_NEW_CHAT_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_NEW_CHAT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatSession,
+		ChatContextKeys.inChatEditor.negate(),
+	),
 });
