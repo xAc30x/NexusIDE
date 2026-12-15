@@ -27,6 +27,9 @@ export const NEXUS_NEW_CHAT_COMMAND_ID = 'workbench.action.chat.newChat';
 /** Same id as upstream Switch to Next Model. */
 export const NEXUS_SWITCH_MODEL_COMMAND_ID = 'workbench.action.chat.switchToNextModel';
 
+/** Same id as upstream Cancel chat request (`CancelChatActionId`). */
+export const NEXUS_CANCEL_CHAT_COMMAND_ID = 'workbench.action.chat.cancel';
+
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
  * including while an editor has text focus. Upstream Code-OSS binds that chord
@@ -65,6 +68,13 @@ export const NEXUS_NEW_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyR;
  * action on Cursor's chord while a chat session has focus.
  */
 export const NEXUS_SWITCH_MODEL_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.Slash;
+
+/**
+ * Cursor documents Ctrl/Cmd+Shift+Backspace to cancel generation (and reject
+ * pending edits in a later slice). Upstream Cancel uses Escape / Alt+Backspace;
+ * bind Cancel on Cursor's chord while a request or transcript prep is active.
+ */
+export const NEXUS_CANCEL_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Backspace;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -108,4 +118,15 @@ KeybindingsRegistry.registerKeybindingRule({
 	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	primary: NEXUS_SWITCH_MODEL_KEYBINDING,
 	when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_CANCEL_CHAT_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_CANCEL_CHAT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ContextKeyExpr.or(ChatContextKeys.hasActiveRequest, ChatContextKeys.transcriptProgressActive),
+		ChatContextKeys.remoteJobCreating.negate(),
+	),
 });

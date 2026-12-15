@@ -24,6 +24,8 @@ import {
 	NEXUS_OPEN_AGENT_KEYBINDING,
 	NEXUS_OPEN_CHAT_COMMAND_ID,
 	NEXUS_OPEN_CHAT_KEYBINDING,
+	NEXUS_CANCEL_CHAT_COMMAND_ID,
+	NEXUS_CANCEL_CHAT_KEYBINDING,
 	NEXUS_SWITCH_MODEL_COMMAND_ID,
 	NEXUS_SWITCH_MODEL_KEYBINDING,
 } from '../../browser/nexusChatKeybindings.js';
@@ -79,6 +81,16 @@ suite('NexusChatKeybindings', () => {
 			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
 		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_CANCEL_CHAT_COMMAND_ID,
+			primary: NEXUS_CANCEL_CHAT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ContextKeyExpr.or(ChatContextKeys.hasActiveRequest, ChatContextKeys.transcriptProgressActive),
+				ChatContextKeys.remoteJobCreating.negate(),
+			),
+		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
 				id: 'expandLineSelection',
@@ -132,6 +144,7 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_ATTACH_SELECTION_COMMAND_ID,
 			NEXUS_NEW_CHAT_COMMAND_ID,
 			NEXUS_SWITCH_MODEL_COMMAND_ID,
+			NEXUS_CANCEL_CHAT_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
@@ -265,5 +278,31 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_SWITCH_MODEL_KEYBINDING),
 		);
 		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_SWITCH_MODEL_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Backspace cancels an active chat request', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[ChatContextKeys.hasActiveRequest.key]: true,
+				[ChatContextKeys.remoteJobCreating.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_CANCEL_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CANCEL_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Backspace does not cancel when no request is active', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[ChatContextKeys.hasActiveRequest.key]: false,
+				[ChatContextKeys.transcriptProgressActive.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_CANCEL_CHAT_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_CANCEL_CHAT_COMMAND_ID);
 	});
 });
