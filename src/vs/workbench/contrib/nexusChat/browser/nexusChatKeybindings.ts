@@ -7,8 +7,10 @@ import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
+import { EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../common/contextkeys.js';
 import { ChatContextKeys } from '../../chat/common/actions/chatContextKeys.js';
 import { hasUndecidedChatEditingResourceContextKey } from '../../chat/common/editing/chatEditingService.js';
+import { SessionHasMultipleOpenChatsContext } from '../../sessions/common/contextkeys.js';
 
 /** Same id as upstream `CHAT_OPEN_ACTION_ID` — keep as a string to avoid pulling chatActions. */
 export const NEXUS_OPEN_CHAT_COMMAND_ID = 'workbench.action.chat.open';
@@ -36,6 +38,12 @@ export const NEXUS_REJECT_ALL_EDITS_COMMAND_ID = 'chatEditing.discardAllFiles';
 
 /** Same id as upstream Keep All Edits (`chatEditing.acceptAllFiles`). */
 export const NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID = 'chatEditing.acceptAllFiles';
+
+/** Same id as upstream Go to Previous Chat (Agents window chat tabs). */
+export const NEXUS_PREVIOUS_CHAT_COMMAND_ID = 'sessions.chatCompositeBar.navigatePreviousChat';
+
+/** Same id as upstream Go to Next Chat (Agents window chat tabs). */
+export const NEXUS_NEXT_CHAT_COMMAND_ID = 'sessions.chatCompositeBar.navigateNextChat';
 
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
@@ -93,6 +101,15 @@ export const NEXUS_REJECT_ALL_EDITS_KEYBINDING = NEXUS_CANCEL_CHAT_KEYBINDING;
  * without undecided edits the chord stays free for submit / codebase send.
  */
 export const NEXUS_ACCEPT_ALL_EDITS_KEYBINDING = KeyMod.CtrlCmd | KeyCode.Enter;
+
+/**
+ * Cursor documents Ctrl/Cmd+[ and Ctrl/Cmd+] for Previous / Next chat. Upstream
+ * Agents window uses those actions on Ctrl/Cmd+Shift+[ / ]; bind Cursor's chords
+ * while multiple chats are open and the editor area is not focused, so indent /
+ * outdent keep the brackets in the editor.
+ */
+export const NEXUS_PREVIOUS_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.BracketLeft;
+export const NEXUS_NEXT_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.BracketRight;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -171,4 +188,25 @@ KeybindingsRegistry.registerKeybindingRule({
 		hasUndecidedChatEditingResourceContextKey,
 		ChatContextKeys.inChatSession,
 	),
+});
+
+const nexusPreviousNextChatWhen = ContextKeyExpr.and(
+	IsSessionsWindowContext,
+	IsAuxiliaryWindowContext.toNegated(),
+	EditorAreaFocusContext.toNegated(),
+	SessionHasMultipleOpenChatsContext,
+);
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_PREVIOUS_CHAT_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_PREVIOUS_CHAT_KEYBINDING,
+	when: nexusPreviousNextChatWhen,
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_NEXT_CHAT_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_NEXT_CHAT_KEYBINDING,
+	when: nexusPreviousNextChatWhen,
 });
