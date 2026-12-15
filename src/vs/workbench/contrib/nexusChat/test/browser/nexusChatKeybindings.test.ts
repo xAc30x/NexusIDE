@@ -39,8 +39,9 @@ import {
 	NEXUS_REJECT_ALL_EDITS_KEYBINDING,
 	NEXUS_SWITCH_MODEL_COMMAND_ID,
 	NEXUS_SWITCH_MODEL_KEYBINDING,
+	NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
+	NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING,
 } from '../../browser/nexusChatKeybindings.js';
-
 suite('NexusChatKeybindings', () => {
 
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -62,7 +63,7 @@ suite('NexusChatKeybindings', () => {
 		SessionHasMultipleOpenChatsContext,
 	);
 
-	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean } = {}): KeybindingResolver {
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean } = {}): KeybindingResolver {
 		// Importing nexusChatKeybindings registers the rules. Re-register under the same
 		// ids/weights so the suite stays hermetic if load order differs.
 		store.add(KeybindingsRegistry.registerKeybindingRule({
@@ -142,6 +143,16 @@ suite('NexusChatKeybindings', () => {
 			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 			when: previousNextChatWhen,
 		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
+			primary: NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatSession,
+				ChatContextKeys.agentsViewActive.negate(),
+			),
+		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
 				id: 'expandLineSelection',
@@ -205,6 +216,14 @@ suite('NexusChatKeybindings', () => {
 				when: ContextKeyExpr.has('editorTextFocus'),
 			}));
 		}
+		if (extra.findWithSelection) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'actions.findWithSelection',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyE,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
 		const commands = new Set([
 			NEXUS_OPEN_CHAT_COMMAND_ID,
 			NEXUS_OPEN_AGENT_COMMAND_ID,
@@ -216,6 +235,7 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID,
 			NEXUS_PREVIOUS_CHAT_COMMAND_ID,
 			NEXUS_NEXT_CHAT_COMMAND_ID,
+			NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
@@ -224,6 +244,7 @@ suite('NexusChatKeybindings', () => {
 			'workbench.action.reloadWindow',
 			'workbench.action.chat.submitWithCodebase',
 			'editor.action.outdentLines',
+			'actions.findWithSelection',
 		]);
 		const items = KeybindingsRegistry.getDefaultKeybindings()
 			.filter(item => item.command !== null && commands.has(item.command))
@@ -517,5 +538,46 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_PREVIOUS_CHAT_KEYBINDING),
 		);
 		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_PREVIOUS_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+E toggles Agent layout inside a chat session', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				[ChatContextKeys.agentsViewActive.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+E beats Find with Selection inside a chat session', () => {
+		const result = resolver({ findWithSelection: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				[ChatContextKeys.agentsViewActive.key]: false,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+E does not toggle Agent layout outside a chat session', () => {
+		const result = resolver({ findWithSelection: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: false,
+				[ChatContextKeys.agentsViewActive.key]: false,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'actions.findWithSelection');
 	});
 });
