@@ -21,6 +21,10 @@ import { ChatConfiguration } from '../../chat/common/constants.js';
  *
  * Shell tool init scripts are on by default so Agent Host shell commands see the same
  * profile PATH / Python env as the user's terminal (Cursor-shaped terminal tools).
+ *
+ * Nested `AGENTS.md` (`chat.useNestedAgentsMdFiles`) is turned on via the schema default in
+ * `chat.shared.contribution.ts` (Cursor discovers nested AGENTS.md). That setting sets
+ * `disallowConfigurationDefault`, so it cannot be listed here.
  */
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS: Readonly<Record<string, unknown>> = {
 	[ChatConfiguration.TitleBarSignInEnabled]: false,
