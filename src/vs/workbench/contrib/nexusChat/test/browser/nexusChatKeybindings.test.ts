@@ -14,6 +14,7 @@ import { KeybindingsRegistry, KeybindingWeight } from '../../../../../platform/k
 import { ResolvedKeybindingItem } from '../../../../../platform/keybinding/common/resolvedKeybindingItem.js';
 import { USLayoutResolvedKeybinding } from '../../../../../platform/keybinding/common/usLayoutResolvedKeybinding.js';
 import { ChatContextKeys } from '../../../chat/common/actions/chatContextKeys.js';
+import { hasUndecidedChatEditingResourceContextKey } from '../../../chat/common/editing/chatEditingService.js';
 import {
 	NEXUS_ATTACH_SELECTION_COMMAND_ID,
 	NEXUS_ATTACH_SELECTION_KEYBINDING,
@@ -26,6 +27,8 @@ import {
 	NEXUS_OPEN_CHAT_KEYBINDING,
 	NEXUS_CANCEL_CHAT_COMMAND_ID,
 	NEXUS_CANCEL_CHAT_KEYBINDING,
+	NEXUS_REJECT_ALL_EDITS_COMMAND_ID,
+	NEXUS_REJECT_ALL_EDITS_KEYBINDING,
 	NEXUS_SWITCH_MODEL_COMMAND_ID,
 	NEXUS_SWITCH_MODEL_KEYBINDING,
 } from '../../browser/nexusChatKeybindings.js';
@@ -91,6 +94,17 @@ suite('NexusChatKeybindings', () => {
 				ChatContextKeys.remoteJobCreating.negate(),
 			),
 		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_REJECT_ALL_EDITS_COMMAND_ID,
+			primary: NEXUS_REJECT_ALL_EDITS_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				hasUndecidedChatEditingResourceContextKey,
+				ChatContextKeys.hasActiveRequest.negate(),
+				ChatContextKeys.transcriptProgressActive.negate(),
+			),
+		}));
 		if (extra.expandLine) {
 			store.add(KeybindingsRegistry.registerKeybindingRule({
 				id: 'expandLineSelection',
@@ -145,6 +159,7 @@ suite('NexusChatKeybindings', () => {
 			NEXUS_NEW_CHAT_COMMAND_ID,
 			NEXUS_SWITCH_MODEL_COMMAND_ID,
 			NEXUS_CANCEL_CHAT_COMMAND_ID,
+			NEXUS_REJECT_ALL_EDITS_COMMAND_ID,
 			'expandLineSelection',
 			'workbench.action.chat.newChat',
 			'inlineChat.start',
@@ -304,5 +319,33 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_CANCEL_CHAT_KEYBINDING),
 		);
 		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_CANCEL_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Backspace rejects all undecided edits when idle', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				[ChatContextKeys.hasActiveRequest.key]: false,
+				[ChatContextKeys.transcriptProgressActive.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_REJECT_ALL_EDITS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_REJECT_ALL_EDITS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Backspace prefers Cancel over reject-all while a request is active', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				[ChatContextKeys.hasActiveRequest.key]: true,
+				[ChatContextKeys.remoteJobCreating.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_CANCEL_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CANCEL_CHAT_COMMAND_ID);
 	});
 });
