@@ -31,6 +31,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Ctrl/Cmd+. Mode Menu | Done | Opens Agent / mode picker while a chat session has focus (not only chat input) |
 | Ctrl/Cmd+Shift+J chat settings | Done | Opens Chat Settings (`@feature:chat`); beats search Toggle Query Details while AI chat is enabled |
 | Ctrl/Cmd+Shift+Space Voice Mode | Done | Upstream Voice Mode when entitled; otherwise Dictate (speech-to-text) while a chat session has focus; leaves Trigger Parameter Hints outside chat |
+| Ctrl/Cmd+T new chat tab | Done | Main-window chat session opens New Chat Editor; Agents window keeps New Nested Session; leaves Go to Symbol outside chat |
 
 ## Inline edit and Composer
 
