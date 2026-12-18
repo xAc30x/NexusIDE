@@ -257,7 +257,7 @@ suite('PromptsConfig', () => {
 			test('empty', () => {
 				assert.deepStrictEqual(
 					getPaths(PromptsConfig.promptSourceFolders(createMock({}), PromptsType.prompt)),
-					['.github/prompts'],
+					['.github/prompts', '.cursor/commands', '.nexuside/commands'],
 					'Must read correct value.',
 				);
 			});
@@ -281,6 +281,8 @@ suite('PromptsConfig', () => {
 					}), PromptsType.prompt)),
 					[
 						'.github/prompts',
+						'.cursor/commands',
+						'.nexuside/commands',
 						'/root/.bashrc',
 						'../../folder/.hidden-folder/config.xml',
 						'/srv/www/Public_html/.htaccess',
@@ -329,6 +331,8 @@ suite('PromptsConfig', () => {
 					}), PromptsType.prompt)),
 					[
 						'.github/prompts',
+						'.cursor/commands',
+						'.nexuside/commands',
 						'../assets/img/logo.v2.png',
 						'../.local/bin/script.sh',
 						'../../development/branch.name/some.test',
@@ -357,6 +361,8 @@ suite('PromptsConfig', () => {
 					}), PromptsType.prompt)),
 					[
 						'.github/prompts',
+						'.cursor/commands',
+						'.nexuside/commands',
 					],
 					'Must read correct value.',
 				);
@@ -391,6 +397,8 @@ suite('PromptsConfig', () => {
 						'/dev/shm/.shared_resource': 853,
 					}), PromptsType.prompt)),
 					[
+						'.cursor/commands',
+						'.nexuside/commands',
 						'../assets/img/logo.v2.png',
 						'../.local/bin/script.sh',
 						'../../development/branch.name/some.test',
