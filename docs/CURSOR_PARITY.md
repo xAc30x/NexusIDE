@@ -50,6 +50,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Instant Grep / fast search | Done | Shared host service |
 | `.cursorignore` / `.nexusignore` | Done | Index and Instant Grep |
 | Rules / AGENTS.md / CLAUDE.md | Partial | Nested `AGENTS.md` default-on; root AGENTS.md/CLAUDE.md on; Cursor Rules UX polish TBD |
+| Cursor Skills (`.cursor/skills`) | Done | Default skill folders include `.cursor/skills`, `.nexuside/skills`, `~/.cursor/skills` |
 | MCP | Partial | Cursor `.cursor/mcp.json` discovery on by default; Claude host scans Cursor/Nexus MCP; gallery polish TBD |
 
 ## Autocomplete and agents
