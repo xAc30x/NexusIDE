@@ -8,6 +8,7 @@ import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.j
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../common/contextkeys.js';
+import { AGENTS_VOICE_ENABLED } from '../../agentsVoice/common/agentsVoice.js';
 import { ChatContextKeys } from '../../chat/common/actions/chatContextKeys.js';
 import { hasUndecidedChatEditingResourceContextKey } from '../../chat/common/editing/chatEditingService.js';
 import { SessionHasMultipleOpenChatsContext } from '../../sessions/common/contextkeys.js';
@@ -53,6 +54,9 @@ export const NEXUS_MODE_MENU_COMMAND_ID = 'workbench.action.chat.openModePicker'
 
 /** Same id as upstream Chat Settings (`openFeatureSettings`). */
 export const NEXUS_CHAT_SETTINGS_COMMAND_ID = 'workbench.action.chat.openFeatureSettings';
+
+/** Same id as upstream Dictate (Speech to Text) toggle. */
+export const NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID = 'workbench.action.chat.toggleSpeechToText';
 
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
@@ -148,6 +152,14 @@ export const NEXUS_MODE_MENU_KEYBINDING = KeyMod.CtrlCmd | KeyCode.Period;
  * the chat feature settings page.
  */
 export const NEXUS_CHAT_SETTINGS_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyJ;
+
+/**
+ * Cursor documents Ctrl/Cmd+Shift+Space as Toggle Voice Mode. Upstream Voice Mode
+ * already owns that chord when entitled. When Voice Mode is unavailable, bind the
+ * same chord to Dictate (speech-to-text) while a chat session has focus so NexusIDE
+ * still matches Cursor's shortcut; leave Trigger Parameter Hints outside chat.
+ */
+export const NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Space;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -283,4 +295,15 @@ KeybindingsRegistry.registerKeybindingRule({
 	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	primary: NEXUS_CHAT_SETTINGS_KEYBINDING,
 	when: ChatContextKeys.enabled,
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatSession,
+		AGENTS_VOICE_ENABLED.negate(),
+	),
 });
