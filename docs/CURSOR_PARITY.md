@@ -17,14 +17,27 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Plan mode | Done | Builtin `plan`; Claude `permissionMode: plan`; plan card accept |
 | Save Plan to Workspace | Done | Plan review **Save to Workspace** copies into `.cursor/plans`; command palette action |
 | Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |
-| Shift+Tab mode cycle | Done | Shift+Tab in chat input cycles Agent → Plan → Debug → Ask |
-| Mode-specific context | Done | Debug keeps its own transcript; Plan shares Agent transcript for Cursor-style handoff |
+| Shift+Tab mode cycle | Partial | Upstream mode cycling; verify Debug is included |
+| Mode-specific context | Partial | Plan/Debug use host seams; Cursor isolates context per mode |
+| Ctrl/Cmd+L open chat | Done | NexusIDE keybinding; beats Expand Line Selection and in-session New Chat |
+| Ctrl/Cmd+I open Agent | Done | NexusIDE keybinding (Composer); beats Inline Chat; yields chat-input dictation |
+| Ctrl/Cmd+Shift+L add selection | Done | NexusIDE keybinding; beats Select All Occurrences while editor text focused |
+| Ctrl/Cmd+R new chat | Done | NexusIDE keybinding in chat session; beats Reload Window; Ctrl/Cmd+N remains upstream |
+| Ctrl/Cmd+Alt+/ model toggle | Done | NexusIDE keybinding switches to next model while a chat session has focus |
+| Ctrl/Cmd+/ loop AI models | Done | Same next-model action while a chat session has focus; leaves Toggle Line Comment when the editor has text focus |
+| Ctrl/Cmd+Shift+Backspace cancel / reject | Done | Cancels active generation; rejects undecided edits when idle |
+| Ctrl/Cmd+Enter accept all | Done | Keeps all undecided edits while a chat session has focus; leaves Ctrl/Cmd+Enter free for send when idle |
+| Ctrl/Cmd+[ / ] previous / next chat | Done | Agents window: Cursor chords on open chat tabs; editor indent/outdent unchanged when the editor area is focused |
+| Ctrl/Cmd+E toggle Agent layout | Done | Toggles chat sessions sidebar stacked ↔ side-by-side while a chat session has focus |
+| Ctrl/Cmd+. Mode Menu | Done | Opens Agent / mode picker while a chat session has focus (not only chat input) |
+| Ctrl/Cmd+Shift+J chat settings | Done | Opens Chat Settings (`@feature:chat`); beats search Toggle Query Details while AI chat is enabled |
 
 ## Inline edit and Composer
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Cmd/Ctrl+K inline edit | Partial | Agent Host RPC / host-only on stacked PRs |
+| Cmd/Ctrl+K inline edit | Partial | Agent Host RPC + Anthropic/Copilot; Claude CLI fallback until host always available |
+| Composer via Ctrl/Cmd+I | Done | Opens Agent chat; same chord as Cursor Composer |
 | Multi-file Agent edits | Done | Agent Host tools + review |
 | Apply / Accept / Reject diffs | Done | Inline and agent review paths |
 
@@ -33,22 +46,34 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Feature | Status | Notes |
 | --- | --- | --- |
 | `@` mentions / attachments | Done | Upstream chat attachments |
-| Codebase index (lexical) | Done | Tree-sitter + TF-IDF + SQLite |
-| Codebase index (embeddings) | Partial | Mixed embeddings on stacked PR |
+| Codebase index (lexical) | Done | Tree-sitter + TF-IDF + SQLite; trust + ignore rules |
+| Codebase index (embeddings) | Partial | Mix TF-IDF + `/v1/embeddings` when `chat.agentHost.codebaseIndex.embeddingsUrl` (or `NEXUS_CODEBASE_EMBEDDINGS_URL`) is set; lexical-only otherwise |
 | Instant Grep / fast search | Done | Shared host service |
 | `.cursorignore` / `.nexusignore` | Done | Index and Instant Grep |
-| Rules / AGENTS.md / CLAUDE.md | Partial | Rules discovery on stacked PR; slash commands + custom agents from `.cursor/*` |
-| Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
-| Cursor Agents (`.cursor/agents`) | Done | Default agent folders include `.cursor/agents` + `.nexuside/agents` |
-| Cursor Skills (`.cursor/skills`) | Done | Project + user discovery; **New Cursor Skill...** creates `.cursor/skills/<name>/SKILL.md`; also `.codex/skills` + `~/.nexuside/skills` |
-| MCP | Partial | Cursor MCP discovery default-on on stacked PR |
-| Tab autocomplete | Partial | On stacked PR |
+| Rules / AGENTS.md / CLAUDE.md | Partial | Nested `AGENTS.md` default-on; root AGENTS.md/CLAUDE.md on; Cursor Rules UX polish TBD |
+| MCP | Partial | Cursor `.cursor/mcp.json` discovery on by default; Claude host scans Cursor/Nexus MCP; gallery polish TBD |
+
+## Autocomplete and agents
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Tab autocomplete | Partial | Provider + Agent Host RPC; Anthropic/Copilot utility; trust + ignore |
+| Terminal tools (shell profile) | Done | Agent Host shell init script default-on (profile PATH / Python env) |
 | Cloud agents | Missing | Planned slice 4 |
 | Worktree isolation | Done | Isolate Chat in Worktree |
-| Background / Automations | Partial | Upstream sessions automations |
-| Cursor-like dark chrome | Partial | Nexus Dark on stacked PR |
-| Packaged public download | Partial | Pass 0 gate exists |
+| Background / Automations | Partial | Upstream sessions automations; Cursor cloud UX TBD |
+
+## Chrome and polish
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Agents window + editor window | Done | Upstream windows; one Agent Host (ADR 0003) |
+| Hide Copilot setup prompts | Done | Narrow settings + Claude skips Agents sign-in dialog (ADR 0003) |
+| Stage 4 branding (Agent/IDE switch copy) | Partial | Permission picker uses agent-neutral copy; full Cursor chrome TBD |
+| Cursor-like dark chrome | Partial | Product rename; visual system not Cursor-identical |
+| Packaged public download | Partial | Pass 0 gate exists; packaging in progress |
 
 ## Verification gates
 
 - `pnpm run check` — typecheck, layers, build tests, test-node, NexusIDE Electron tests
+- Feature slices need targeted unit tests plus a manual or Playwright walkthrough when UI-visible

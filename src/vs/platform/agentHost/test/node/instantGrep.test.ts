@@ -279,7 +279,7 @@ suite('Instant Grep', function () {
 		const rebuilt = await host.search(request(repo, 'grep', 'PaymentService'));
 		assert.deepStrictEqual(rebuilt, { source: 'index', text: 'src/pay.ts:1:export class PaymentService { amended = 1; }' });
 		host.dispose();
-	});
+	}).timeout(60000); // Index rebuild under contention: ~0.2–6 s alone, can exceed the suite's 20 s late in a full `pnpm run test-node` run.
 
 	test('the service decides from the setting and the trust snapshot', async () => {
 		const requests: Omit<IInstantGrepRequest, 'pattern' | 'kind'>[] = [];
