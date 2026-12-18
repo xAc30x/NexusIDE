@@ -1,0 +1,744 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { KeyCode, KeyMod } from '../../../../../base/common/keyCodes.js';
+import { decodeKeybinding } from '../../../../../base/common/keybindings.js';
+import { OS } from '../../../../../base/common/platform.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { ContextKeyExpr, IContext } from '../../../../../platform/contextkey/common/contextkey.js';
+import { KeybindingResolver, ResultKind } from '../../../../../platform/keybinding/common/keybindingResolver.js';
+import { KeybindingsRegistry, KeybindingWeight } from '../../../../../platform/keybinding/common/keybindingsRegistry.js';
+import { ResolvedKeybindingItem } from '../../../../../platform/keybinding/common/resolvedKeybindingItem.js';
+import { USLayoutResolvedKeybinding } from '../../../../../platform/keybinding/common/usLayoutResolvedKeybinding.js';
+import { EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../../common/contextkeys.js';
+import { ChatContextKeys } from '../../../chat/common/actions/chatContextKeys.js';
+import { hasUndecidedChatEditingResourceContextKey } from '../../../chat/common/editing/chatEditingService.js';
+import { SessionHasMultipleOpenChatsContext } from '../../../sessions/common/contextkeys.js';
+import {
+	NEXUS_ATTACH_SELECTION_COMMAND_ID,
+	NEXUS_ATTACH_SELECTION_KEYBINDING,
+	NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	NEXUS_NEW_CHAT_COMMAND_ID,
+	NEXUS_NEW_CHAT_KEYBINDING,
+	NEXUS_NEXT_CHAT_COMMAND_ID,
+	NEXUS_NEXT_CHAT_KEYBINDING,
+	NEXUS_OPEN_AGENT_COMMAND_ID,
+	NEXUS_OPEN_AGENT_KEYBINDING,
+	NEXUS_OPEN_CHAT_COMMAND_ID,
+	NEXUS_OPEN_CHAT_KEYBINDING,
+	NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID,
+	NEXUS_ACCEPT_ALL_EDITS_KEYBINDING,
+	NEXUS_CANCEL_CHAT_COMMAND_ID,
+	NEXUS_CANCEL_CHAT_KEYBINDING,
+	NEXUS_PREVIOUS_CHAT_COMMAND_ID,
+	NEXUS_PREVIOUS_CHAT_KEYBINDING,
+	NEXUS_REJECT_ALL_EDITS_COMMAND_ID,
+	NEXUS_REJECT_ALL_EDITS_KEYBINDING,
+	NEXUS_SWITCH_MODEL_COMMAND_ID,
+	NEXUS_SWITCH_MODEL_KEYBINDING,
+	NEXUS_MODEL_LOOP_KEYBINDING,
+	NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
+	NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING,
+	NEXUS_MODE_MENU_COMMAND_ID,
+	NEXUS_MODE_MENU_KEYBINDING,
+	NEXUS_CHAT_SETTINGS_COMMAND_ID,
+	NEXUS_CHAT_SETTINGS_KEYBINDING,
+} from '../../browser/nexusChatKeybindings.js';
+suite('NexusChatKeybindings', () => {
+
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	function context(values: Record<string, unknown>): IContext {
+		return { getValue: <T>(key: string) => values[key] as T };
+	}
+
+	function dispatch(keybinding: number): string {
+		const decoded = decodeKeybinding(keybinding, OS);
+		assert.ok(decoded);
+		return USLayoutResolvedKeybinding.getDispatchStr(decoded.chords[0] as Parameters<typeof USLayoutResolvedKeybinding.getDispatchStr>[0])!;
+	}
+
+	const previousNextChatWhen = ContextKeyExpr.and(
+		IsSessionsWindowContext,
+		IsAuxiliaryWindowContext.toNegated(),
+		EditorAreaFocusContext.toNegated(),
+		SessionHasMultipleOpenChatsContext,
+	);
+
+	function resolver(extra: { expandLine?: boolean; newChat?: boolean; inlineChat?: boolean; dictation?: boolean; selectHighlights?: boolean; reloadWindow?: boolean; submitWithCodebase?: boolean; outdent?: boolean; findWithSelection?: boolean; quickFix?: boolean; commentLine?: boolean; toggleQueryDetails?: boolean } = {}): KeybindingResolver {
+		// Importing nexusChatKeybindings registers the rules. Re-register under the same
+		// ids/weights so the suite stays hermetic if load order differs.
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_OPEN_CHAT_COMMAND_ID,
+			primary: NEXUS_OPEN_CHAT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ChatContextKeys.enabled,
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_OPEN_AGENT_COMMAND_ID,
+			primary: NEXUS_OPEN_AGENT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatInput.negate()),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_ATTACH_SELECTION_COMMAND_ID,
+			primary: NEXUS_ATTACH_SELECTION_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(ChatContextKeys.enabled, ContextKeyExpr.has('editorTextFocus')),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_NEW_CHAT_COMMAND_ID,
+			primary: NEXUS_NEW_CHAT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatSession,
+				ChatContextKeys.inChatEditor.negate(),
+			),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_SWITCH_MODEL_COMMAND_ID,
+			primary: NEXUS_SWITCH_MODEL_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_SWITCH_MODEL_COMMAND_ID,
+			primary: NEXUS_MODEL_LOOP_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatSession,
+				ContextKeyExpr.has('editorTextFocus').negate(),
+			),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_CANCEL_CHAT_COMMAND_ID,
+			primary: NEXUS_CANCEL_CHAT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ContextKeyExpr.or(ChatContextKeys.hasActiveRequest, ChatContextKeys.transcriptProgressActive),
+				ChatContextKeys.remoteJobCreating.negate(),
+			),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_REJECT_ALL_EDITS_COMMAND_ID,
+			primary: NEXUS_REJECT_ALL_EDITS_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				hasUndecidedChatEditingResourceContextKey,
+				ChatContextKeys.hasActiveRequest.negate(),
+				ChatContextKeys.transcriptProgressActive.negate(),
+			),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID,
+			primary: NEXUS_ACCEPT_ALL_EDITS_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				hasUndecidedChatEditingResourceContextKey,
+				ChatContextKeys.inChatSession,
+			),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_PREVIOUS_CHAT_COMMAND_ID,
+			primary: NEXUS_PREVIOUS_CHAT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: previousNextChatWhen,
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_NEXT_CHAT_COMMAND_ID,
+			primary: NEXUS_NEXT_CHAT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: previousNextChatWhen,
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
+			primary: NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(
+				ChatContextKeys.enabled,
+				ChatContextKeys.inChatSession,
+				ChatContextKeys.agentsViewActive.negate(),
+			),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_MODE_MENU_COMMAND_ID,
+			primary: NEXUS_MODE_MENU_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession),
+		}));
+		store.add(KeybindingsRegistry.registerKeybindingRule({
+			id: NEXUS_CHAT_SETTINGS_COMMAND_ID,
+			primary: NEXUS_CHAT_SETTINGS_KEYBINDING,
+			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+			when: ChatContextKeys.enabled,
+		}));
+		if (extra.expandLine) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'expandLineSelection',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyL,
+				weight: KeybindingWeight.EditorCore,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
+		if (extra.newChat) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.chat.newChat',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyL,
+				weight: KeybindingWeight.WorkbenchContrib + 1,
+				when: ContextKeyExpr.has('inChat'),
+			}));
+		}
+		if (extra.inlineChat) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'inlineChat.start',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyI,
+				weight: KeybindingWeight.WorkbenchContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
+		if (extra.dictation) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.chat.toggleSpeechToText',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyI,
+				weight: KeybindingWeight.WorkbenchContrib + 1,
+				when: ContextKeyExpr.has('inChatInput'),
+			}));
+		}
+		if (extra.selectHighlights) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'editor.action.selectHighlights',
+				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorFocus'),
+			}));
+		}
+		if (extra.reloadWindow) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.reloadWindow',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyR,
+				weight: KeybindingWeight.WorkbenchContrib,
+			}));
+		}
+		if (extra.submitWithCodebase) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.chat.submitWithCodebase',
+				primary: KeyMod.CtrlCmd | KeyCode.Enter,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('inChatInput'),
+			}));
+		}
+		if (extra.outdent) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'editor.action.outdentLines',
+				primary: KeyMod.CtrlCmd | KeyCode.BracketLeft,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
+		if (extra.findWithSelection) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'actions.findWithSelection',
+				primary: KeyMod.CtrlCmd | KeyCode.KeyE,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
+		if (extra.quickFix) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'editor.action.quickFix',
+				primary: KeyMod.CtrlCmd | KeyCode.Period,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
+		if (extra.commentLine) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'editor.action.commentLine',
+				primary: KeyMod.CtrlCmd | KeyCode.Slash,
+				weight: KeybindingWeight.EditorContrib,
+				when: ContextKeyExpr.has('editorTextFocus'),
+			}));
+		}
+		if (extra.toggleQueryDetails) {
+			store.add(KeybindingsRegistry.registerKeybindingRule({
+				id: 'workbench.action.search.toggleQueryDetails',
+				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyJ,
+				weight: KeybindingWeight.WorkbenchContrib,
+				when: ContextKeyExpr.has('searchViewletFocus'),
+			}));
+		}
+		const commands = new Set([
+			NEXUS_OPEN_CHAT_COMMAND_ID,
+			NEXUS_OPEN_AGENT_COMMAND_ID,
+			NEXUS_ATTACH_SELECTION_COMMAND_ID,
+			NEXUS_NEW_CHAT_COMMAND_ID,
+			NEXUS_SWITCH_MODEL_COMMAND_ID,
+			NEXUS_CANCEL_CHAT_COMMAND_ID,
+			NEXUS_REJECT_ALL_EDITS_COMMAND_ID,
+			NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID,
+			NEXUS_PREVIOUS_CHAT_COMMAND_ID,
+			NEXUS_NEXT_CHAT_COMMAND_ID,
+			NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID,
+			NEXUS_MODE_MENU_COMMAND_ID,
+			NEXUS_CHAT_SETTINGS_COMMAND_ID,
+			'expandLineSelection',
+			'workbench.action.chat.newChat',
+			'inlineChat.start',
+			'workbench.action.chat.toggleSpeechToText',
+			'editor.action.selectHighlights',
+			'workbench.action.reloadWindow',
+			'workbench.action.chat.submitWithCodebase',
+			'editor.action.outdentLines',
+			'actions.findWithSelection',
+			'editor.action.quickFix',
+			'editor.action.commentLine',
+			'workbench.action.search.toggleQueryDetails',
+		]);
+		const items = KeybindingsRegistry.getDefaultKeybindings()
+			.filter(item => item.command !== null && commands.has(item.command))
+			.map(item => new ResolvedKeybindingItem(
+				item.keybinding ? USLayoutResolvedKeybinding.resolveKeybinding(item.keybinding, OS)[0] : undefined,
+				item.command, item.commandArgs, item.when ?? undefined, true, null, false
+			));
+		return new KeybindingResolver(items, [], () => { });
+	}
+
+	test('Ctrl/Cmd+L opens chat when AI chat is enabled', () => {
+		const result = resolver().resolve(context({ [ChatContextKeys.enabled.key]: true }), [], dispatch(NEXUS_OPEN_CHAT_KEYBINDING));
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+L does not open chat when AI chat is disabled', () => {
+		const result = resolver().resolve(context({ [ChatContextKeys.enabled.key]: false }), [], dispatch(NEXUS_OPEN_CHAT_KEYBINDING));
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_OPEN_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+L beats Expand Line Selection while the editor has text focus', () => {
+		const result = resolver({ expandLine: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, editorTextFocus: true }),
+			[],
+			dispatch(NEXUS_OPEN_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+L beats New Chat inside a chat session', () => {
+		const result = resolver({ newChat: true }).resolve(
+			// ChatContextKeys.inChatSession is keyed as `inChat`.
+			context({ [ChatContextKeys.enabled.key]: true, inChat: true }),
+			[],
+			dispatch(NEXUS_OPEN_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+I opens Agent when AI chat is enabled and focus is not in the chat input', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChatInput: false }),
+			[],
+			dispatch(NEXUS_OPEN_AGENT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_AGENT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+I beats Inline Chat while the editor has text focus', () => {
+		const result = resolver({ inlineChat: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChatInput: false, editorTextFocus: true }),
+			[],
+			dispatch(NEXUS_OPEN_AGENT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_AGENT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+I leaves the chat-input chord for dictation', () => {
+		const result = resolver({ dictation: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChatInput: true }),
+			[],
+			dispatch(NEXUS_OPEN_AGENT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.chat.toggleSpeechToText');
+	});
+
+	test('Ctrl/Cmd+Shift+L attaches the selection to chat while the editor has text focus', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, editorTextFocus: true }),
+			[],
+			dispatch(NEXUS_ATTACH_SELECTION_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_ATTACH_SELECTION_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+L beats Select All Occurrences while the editor has text focus', () => {
+		const result = resolver({ selectHighlights: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, editorTextFocus: true, editorFocus: true }),
+			[],
+			dispatch(NEXUS_ATTACH_SELECTION_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_ATTACH_SELECTION_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+R starts a new chat inside a chat session', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: true, inChatEditor: false }),
+			[],
+			dispatch(NEXUS_NEW_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_NEW_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+R beats Reload Window inside a chat session', () => {
+		const result = resolver({ reloadWindow: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: true, inChatEditor: false }),
+			[],
+			dispatch(NEXUS_NEW_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_NEW_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+R does not start a new chat outside a chat session', () => {
+		const result = resolver({ reloadWindow: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: false }),
+			[],
+			dispatch(NEXUS_NEW_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.reloadWindow');
+	});
+
+	test('Ctrl/Cmd+Alt+/ switches model inside a chat session', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: true }),
+			[],
+			dispatch(NEXUS_SWITCH_MODEL_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_SWITCH_MODEL_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Alt+/ does not switch model outside a chat session', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: false }),
+			[],
+			dispatch(NEXUS_SWITCH_MODEL_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_SWITCH_MODEL_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Backspace cancels an active chat request', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[ChatContextKeys.hasActiveRequest.key]: true,
+				[ChatContextKeys.remoteJobCreating.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_CANCEL_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CANCEL_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Backspace does not cancel when no request is active', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[ChatContextKeys.hasActiveRequest.key]: false,
+				[ChatContextKeys.transcriptProgressActive.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_CANCEL_CHAT_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_CANCEL_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Backspace rejects all undecided edits when idle', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				[ChatContextKeys.hasActiveRequest.key]: false,
+				[ChatContextKeys.transcriptProgressActive.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_REJECT_ALL_EDITS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_REJECT_ALL_EDITS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+Backspace prefers Cancel over reject-all while a request is active', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				[ChatContextKeys.hasActiveRequest.key]: true,
+				[ChatContextKeys.remoteJobCreating.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_CANCEL_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CANCEL_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Enter accepts all undecided edits inside a chat session', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				inChat: true,
+				inChatInput: false,
+			}),
+			[],
+			dispatch(NEXUS_ACCEPT_ALL_EDITS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Enter accepts all even when focus is in the chat input', () => {
+		const result = resolver({ submitWithCodebase: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				inChat: true,
+				inChatInput: true,
+			}),
+			[],
+			dispatch(NEXUS_ACCEPT_ALL_EDITS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Enter leaves submit-with-codebase when there are no undecided edits', () => {
+		const result = resolver({ submitWithCodebase: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: false,
+				inChat: true,
+				inChatInput: true,
+			}),
+			[],
+			dispatch(NEXUS_ACCEPT_ALL_EDITS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.chat.submitWithCodebase');
+	});
+
+	test('Ctrl/Cmd+Enter does not accept all outside a chat session', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				[hasUndecidedChatEditingResourceContextKey.key]: true,
+				inChat: false,
+			}),
+			[],
+			dispatch(NEXUS_ACCEPT_ALL_EDITS_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_ACCEPT_ALL_EDITS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+[ goes to the previous chat in the Agents window', () => {
+		const result = resolver().resolve(
+			context({
+				[IsSessionsWindowContext.key]: true,
+				[IsAuxiliaryWindowContext.key]: false,
+				[EditorAreaFocusContext.key]: false,
+				[SessionHasMultipleOpenChatsContext.key]: true,
+			}),
+			[],
+			dispatch(NEXUS_PREVIOUS_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_PREVIOUS_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+] goes to the next chat in the Agents window', () => {
+		const result = resolver().resolve(
+			context({
+				[IsSessionsWindowContext.key]: true,
+				[IsAuxiliaryWindowContext.key]: false,
+				[EditorAreaFocusContext.key]: false,
+				[SessionHasMultipleOpenChatsContext.key]: true,
+			}),
+			[],
+			dispatch(NEXUS_NEXT_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_NEXT_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+[ leaves editor outdent when the editor area is focused', () => {
+		const result = resolver({ outdent: true }).resolve(
+			context({
+				[IsSessionsWindowContext.key]: true,
+				[IsAuxiliaryWindowContext.key]: false,
+				[EditorAreaFocusContext.key]: true,
+				[SessionHasMultipleOpenChatsContext.key]: true,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_PREVIOUS_CHAT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'editor.action.outdentLines');
+	});
+
+	test('Ctrl/Cmd+[ does not navigate chats outside the Agents window', () => {
+		const result = resolver().resolve(
+			context({
+				[IsSessionsWindowContext.key]: false,
+				[IsAuxiliaryWindowContext.key]: false,
+				[EditorAreaFocusContext.key]: false,
+				[SessionHasMultipleOpenChatsContext.key]: true,
+			}),
+			[],
+			dispatch(NEXUS_PREVIOUS_CHAT_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_PREVIOUS_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+E toggles Agent layout inside a chat session', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				[ChatContextKeys.agentsViewActive.key]: false,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+E beats Find with Selection inside a chat session', () => {
+		const result = resolver({ findWithSelection: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				[ChatContextKeys.agentsViewActive.key]: false,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_TOGGLE_AGENT_LAYOUT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+E does not toggle Agent layout outside a chat session', () => {
+		const result = resolver({ findWithSelection: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: false,
+				[ChatContextKeys.agentsViewActive.key]: false,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_TOGGLE_AGENT_LAYOUT_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'actions.findWithSelection');
+	});
+
+	test('Ctrl/Cmd+. opens Mode Menu inside a chat session', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				inChatInput: false,
+			}),
+			[],
+			dispatch(NEXUS_MODE_MENU_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_MODE_MENU_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+. beats Quick Fix inside a chat session', () => {
+		const result = resolver({ quickFix: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_MODE_MENU_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_MODE_MENU_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+. leaves Quick Fix outside a chat session', () => {
+		const result = resolver({ quickFix: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: false,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_MODE_MENU_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'editor.action.quickFix');
+	});
+
+	test('Ctrl/Cmd+/ loops AI models inside a chat session when the editor is not focused', () => {
+		const result = resolver().resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				editorTextFocus: false,
+			}),
+			[],
+			dispatch(NEXUS_MODEL_LOOP_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_SWITCH_MODEL_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+/ leaves Toggle Line Comment when the editor has text focus', () => {
+		const result = resolver({ commentLine: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: true,
+				editorTextFocus: true,
+			}),
+			[],
+			dispatch(NEXUS_MODEL_LOOP_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'editor.action.commentLine');
+	});
+
+	test('Ctrl/Cmd+/ does not loop models outside a chat session', () => {
+		const result = resolver({ commentLine: true }).resolve(
+			context({
+				[ChatContextKeys.enabled.key]: true,
+				inChat: false,
+				editorTextFocus: false,
+			}),
+			[],
+			dispatch(NEXUS_MODEL_LOOP_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_SWITCH_MODEL_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+J opens Chat Settings when AI chat is enabled', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true }),
+			[],
+			dispatch(NEXUS_CHAT_SETTINGS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CHAT_SETTINGS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+J beats search Toggle Query Details when AI chat is enabled', () => {
+		const result = resolver({ toggleQueryDetails: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: true, searchViewletFocus: true }),
+			[],
+			dispatch(NEXUS_CHAT_SETTINGS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_CHAT_SETTINGS_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+Shift+J does not open Chat Settings when AI chat is disabled', () => {
+		const result = resolver({ toggleQueryDetails: true }).resolve(
+			context({ [ChatContextKeys.enabled.key]: false, searchViewletFocus: true }),
+			[],
+			dispatch(NEXUS_CHAT_SETTINGS_KEYBINDING),
+		);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.search.toggleQueryDetails');
+	});
+});
