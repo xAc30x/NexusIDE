@@ -18,7 +18,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |
 | Shift+Tab mode cycle | Partial | Upstream mode cycling; verify Debug is included |
 | Mode-specific context | Partial | Plan/Debug use host seams; Cursor isolates context per mode |
-| Ctrl/Cmd+L open chat | Done | NexusIDE keybinding; beats Expand Line Selection and in-session New Chat |
+| Ctrl/Cmd+L open chat | Done | NexusIDE keybinding outside a chat session; beats Expand Line Selection; inside the chat, upstream New Chat keeps Ctrl/Cmd+L (DEV-14) |
 | Ctrl/Cmd+I open Agent | Done | NexusIDE keybinding (Composer); beats Inline Chat; yields chat-input dictation |
 | Ctrl/Cmd+Shift+L add selection | Done | NexusIDE keybinding; beats Select All Occurrences while editor text focused |
 | Ctrl/Cmd+R new chat | Done | NexusIDE keybinding in chat session; beats Reload Window; Ctrl/Cmd+N remains upstream |

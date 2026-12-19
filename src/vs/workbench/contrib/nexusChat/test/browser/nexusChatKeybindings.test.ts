@@ -85,7 +85,7 @@ suite('NexusChatKeybindings', () => {
 			id: NEXUS_OPEN_CHAT_COMMAND_ID,
 			primary: NEXUS_OPEN_CHAT_KEYBINDING,
 			weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
-			when: ChatContextKeys.enabled,
+			when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession.negate()),
 		}));
 		store.add(KeybindingsRegistry.registerKeybindingRule({
 			id: NEXUS_OPEN_AGENT_COMMAND_ID,
@@ -255,11 +255,12 @@ suite('NexusChatKeybindings', () => {
 			}));
 		}
 		if (extra.newChat) {
+			// Mirrors upstream New Chat's Ctrl/Cmd+L secondary in chatNewActions.ts.
 			store.add(KeybindingsRegistry.registerKeybindingRule({
 				id: 'workbench.action.chat.newChat',
 				primary: KeyMod.CtrlCmd | KeyCode.KeyL,
 				weight: KeybindingWeight.WorkbenchContrib + 1,
-				when: ContextKeyExpr.has('inChat'),
+				when: ContextKeyExpr.and(ContextKeyExpr.has('inChat'), ContextKeyExpr.has('inChatEditor').negate()),
 			}));
 		}
 		if (extra.inlineChat) {
@@ -483,14 +484,23 @@ suite('NexusChatKeybindings', () => {
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_CHAT_COMMAND_ID);
 	});
 
-	test('Ctrl/Cmd+L beats New Chat inside a chat session', () => {
+	test('Ctrl/Cmd+L leaves upstream New Chat in place inside a chat session', () => {
 		const result = resolver({ newChat: true }).resolve(
 			// ChatContextKeys.inChatSession is keyed as `inChat`.
 			context({ [ChatContextKeys.enabled.key]: true, inChat: true }),
 			[],
 			dispatch(NEXUS_OPEN_CHAT_KEYBINDING),
 		);
-		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_CHAT_COMMAND_ID);
+		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, 'workbench.action.chat.newChat');
+	});
+
+	test('Ctrl/Cmd+L does not open chat inside a chat session', () => {
+		const result = resolver().resolve(
+			context({ [ChatContextKeys.enabled.key]: true, inChat: true }),
+			[],
+			dispatch(NEXUS_OPEN_CHAT_KEYBINDING),
+		);
+		assert.notStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : undefined, NEXUS_OPEN_CHAT_COMMAND_ID);
 	});
 
 	test('Ctrl/Cmd+I opens Agent when AI chat is enabled and focus is not in the chat input', () => {
