@@ -25,6 +25,7 @@ import { apiProposalNamesSource, checkApiProposalNames, generateApiProposalNames
 
 
 import { extractExtensionPointNamesFromFile } from './extractExtensionPoints.ts';
+import { copyCodicons } from './codicons.ts';
 
 
 // --- gulp-tsb: compile and transpile --------------------------------
@@ -369,20 +370,11 @@ export const watchApiProposalNamesTask = task.define('watch-api-proposal-names',
 });
 
 // Codicons
-const root = path.dirname(path.dirname(import.meta.dirname));
-const codiconSource = path.join(root, 'node_modules', '@vscode', 'codicons', 'dist', 'codicon.ttf');
-const codiconDest = path.join(root, 'src', 'vs', 'base', 'browser', 'ui', 'codicons', 'codicon', 'codicon.ttf');
-
 function copyCodiconsImpl() {
 	try {
-		if (fs.existsSync(codiconSource)) {
-			fs.mkdirSync(path.dirname(codiconDest), { recursive: true });
-			fs.copyFileSync(codiconSource, codiconDest);
-		} else {
-			fancyLog(ansiColors.red('[codicons]'), `codicon.ttf not found in node_modules. Please run 'pnpm install' to install dependencies.`);
-		}
+		copyCodicons();
 	} catch (e) {
-		fancyLog(ansiColors.red('[codicons]'), `Error copying codicon.ttf: ${e}`);
+		fancyLog(ansiColors.red('[codicons]'), `Error copying codicon.ttf: ${e instanceof Error ? e.message : e}`);
 	}
 }
 
