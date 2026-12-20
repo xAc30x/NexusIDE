@@ -55,7 +55,7 @@ import { ISCMService } from '../../../scm/common/scm.js';
 import { IChatAgentResult, IChatAgentService } from '../../common/participants/chatAgents.js';
 import { ChatContextKeys } from '../../common/actions/chatContextKeys.js';
 import { IChatInputNoticeHubService } from '../widget/input/chatInputNoticeHub.js';
-import { ModifiedFileEntryState } from '../../common/editing/chatEditingService.js';
+import { IChatEditingSession, ModifiedFileEntryState } from '../../common/editing/chatEditingService.js';
 import { IChatModel, IChatResponseModel } from '../../common/model/chatModel.js';
 import { ChatMode, IChatMode } from '../../common/chatModes.js';
 import { needsDebugModeContextIsolation } from '../../common/nexusDebugMode.js';
@@ -1916,14 +1916,41 @@ export async function handleModeSwitch(
 	if (fromMode === toMode && !(fromModeId && toModeId && fromModeId !== toModeId)) {
 		return { needToClearSession: false };
 	}
+	// A switch that starts while another one waits for its confirmation was computed from the
+	// mode the chat is leaving, and the dialog service would queue its own dialog behind the
+	// open one, to show once that is answered. Refuse it: the open dialog decides the switch.
+	if (chatsAwaitingModeSwitchConfirmation.has(model)) {
+		return false;
+	}
 
 	const dialogService = accessor.get(IDialogService);
+	chatsAwaitingModeSwitchConfirmation.add(model);
+	try {
+		return await confirmModeSwitch(dialogService, fromMode, toMode, requestCount, model, model.editingSession, fromModeId, toModeId);
+	} finally {
+		chatsAwaitingModeSwitchConfirmation.delete(model);
+	}
+}
+
+/** Chats whose mode switch waits for the user to answer a confirmation dialog. */
+const chatsAwaitingModeSwitchConfirmation = new WeakSet<IChatModel>();
+
+async function confirmModeSwitch(
+	dialogService: IDialogService,
+	fromMode: ChatModeKind,
+	toMode: ChatModeKind,
+	requestCount: number,
+	model: IChatModel,
+	editingSession: IChatEditingSession,
+	fromModeId: string | undefined,
+	toModeId: string | undefined,
+): Promise<false | { needToClearSession: boolean }> {
 	const needToClearEdits = (fromMode === ChatModeKind.Edit || toMode === ChatModeKind.Edit) && requestCount > 0;
 	if (needToClearEdits) {
 		// Switching into or out of edit mode, ask to discard the session
 		const phrase = localize('switchMode.confirmPhrase', "Switching agents will end your current edit session.");
 
-		const currentEdits = model.editingSession.entries.get();
+		const currentEdits = editingSession.entries.get();
 		const undecidedEdits = currentEdits.filter((edit) => edit.state.get() === ModifiedFileEntryState.Modified);
 		if (undecidedEdits.length > 0) {
 			if (!await handleCurrentEditingSession(model, phrase, dialogService)) {
