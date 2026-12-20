@@ -15,6 +15,8 @@ import { ServicesAccessor } from '../../../../../editor/browser/editorExtensions
 import { EditorContextKeys } from '../../../../../editor/common/editorContextKeys.js';
 import { pasteWidgetVisibleCtx } from '../../../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.js';
 import { dropWidgetVisibleCtx } from '../../../../../editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.js';
+import { SnippetController2 } from '../../../../../editor/contrib/snippet/browser/snippetController2.js';
+import { Context as SuggestContext } from '../../../../../editor/contrib/suggest/browser/suggest.js';
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2, MenuId, registerAction2 } from '../../../../../platform/actions/common/actions.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
@@ -280,7 +282,7 @@ export interface IToggleChatModeArgs {
 	sessionResource: URI | undefined;
 }
 
-class ToggleChatModeAction extends Action2 {
+export class ToggleChatModeAction extends Action2 {
 
 	static readonly ID = ToggleAgentModeActionId;
 
@@ -294,9 +296,13 @@ class ToggleChatModeAction extends Action2 {
 				ChatContextKeys.enabled,
 				ChatContextKeys.requestInProgress.negate()),
 			// Cursor-shaped Shift+Tab mode cycle while typing in the chat input (Agent → Plan → Debug → Ask).
+			// Shift+Tab belongs to an open suggestion list (`/` commands, `@` mentions) and to snippet
+			// tab stops, so the cycle yields to both.
 			keybinding: {
 				when: ContextKeyExpr.and(
 					ChatContextKeys.inChatInput,
+					SuggestContext.Visible.negate(),
+					SnippetController2.InSnippetMode.negate(),
 					EditorContextKeys.hoverFocused.negate(),
 					pasteWidgetVisibleCtx.negate(),
 					dropWidgetVisibleCtx.negate(),
