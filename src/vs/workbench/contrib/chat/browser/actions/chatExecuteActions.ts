@@ -40,6 +40,7 @@ import { ILanguageModelChatMetadata } from '../../common/languageModels.js';
 import { ILanguageModelToolsService } from '../../common/tools/languageModelToolsService.js';
 import { getAgentHostProviderForTelemetry, IChatSessionsService } from '../../common/chatSessionsService.js';
 import { getChatSessionType } from '../../common/model/chatUri.js';
+import { Target } from '../../common/promptSyntax/promptTypes.js';
 import { type IChatAcceptInputOptions, IChatWidget, IChatWidgetService } from '../chat.js';
 import { getAgentSessionProvider, AgentSessionProviders, AgentSessionTarget } from '../agentSessions/agentSessions.js';
 import { getEditingSessionContext } from '../chatEditing/chatEditingActions.js';
@@ -335,7 +336,8 @@ export class ToggleChatModeAction extends Action2 {
 		const chatSession = widget.viewModel?.model;
 		const requestCount = chatSession?.getRequests().length ?? 0;
 		const modes = widget.input.currentChatModesObs.get();
-		const switchToMode = (arg && (modes.findModeById(arg.modeId) || modes.findModeByName(arg.modeId))) ?? this.getNextMode(widget, requestCount, modes);
+		const customAgentTarget = (chatSession && chatSessionsService.getCustomAgentTargetForSessionType(getChatSessionType(chatSession.sessionResource))) ?? Target.Undefined;
+		const switchToMode = (arg && (modes.findModeById(arg.modeId) || modes.findModeByName(arg.modeId))) ?? this.getNextMode(widget, requestCount, modes, customAgentTarget);
 
 		const currentMode = widget.input.currentModeObs.get();
 		if (switchToMode.id === currentMode.id) {
@@ -356,8 +358,8 @@ export class ToggleChatModeAction extends Action2 {
 		}
 	}
 
-	private getNextMode(chatWidget: IChatWidget, requestCount: number, modes: IChatModes): IChatMode {
-		return getNextChatModeInCycle(modes, chatWidget.input.currentModeObs.get().id, requestCount);
+	private getNextMode(chatWidget: IChatWidget, requestCount: number, modes: IChatModes, customAgentTarget: Target): IChatMode {
+		return getNextChatModeInCycle(modes, chatWidget.input.currentModeObs.get().id, requestCount, customAgentTarget);
 	}
 }
 

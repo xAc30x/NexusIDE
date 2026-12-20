@@ -101,7 +101,7 @@ import { getSimpleCodeEditorWidgetOptions, getSimpleEditorOptions, setupSimpleEd
 import { IChatViewTitleActionContext } from '../../../common/actions/chatActions.js';
 import { ChatContextKeys } from '../../../common/actions/chatContextKeys.js';
 import { ChatRequestVariableSet, getImageAttachmentLimit, IChatRequestVariableEntry, isPastedTextArtifact, isAgentHostCompletionVariableEntry, isBrowserViewVariableEntry, isElementVariableEntry, isExplicitFileOrImageVariableEntry, isImageVariableEntry, isNotebookOutputVariableEntry, isPasteVariableEntry, isPromptFileVariableEntry, isPromptTextVariableEntry, isSCMHistoryItemChangeRangeVariableEntry, isSCMHistoryItemChangeVariableEntry, isSCMHistoryItemVariableEntry, OmittedState } from '../../../common/attachments/chatVariableEntries.js';
-import { ChatMode, getModeNameForTelemetry, IChatMode, IChatModes, IChatModeService } from '../../../common/chatModes.js';
+import { ChatMode, getModeNameForTelemetry, IChatMode, IChatModes, IChatModeService, isModeAvailableForCustomAgentTarget } from '../../../common/chatModes.js';
 import { IChatFollowup, IChatPlanReview, IChatQuestionCarousel, IChatService, IChatToolInvocation } from '../../../common/chatService/chatService.js';
 import { getAgentHostProviderForTelemetry, IChatSessionProviderOptionGroup, IChatSessionProviderOptionItem, IChatSessionsService, isAgentHostTarget, localChatSessionType, SessionType } from '../../../common/chatSessionsService.js';
 import { getStoredSelectedModel, storeSelectedModel } from '../../../common/chatSelectedModel.js';
@@ -2570,13 +2570,7 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 		if (!customAgentTarget || customAgentTarget === Target.Undefined) {
 			return;
 		}
-		if (currentMode.isBuiltin) {
-			this.setChatMode(ChatModeKind.Agent, false);
-			return;
-		}
-
-		const modeTarget = currentMode.target.get();
-		if (modeTarget !== customAgentTarget && modeTarget !== Target.Undefined) {
+		if (!isModeAvailableForCustomAgentTarget(currentMode, customAgentTarget)) {
 			this.setChatMode(ChatModeKind.Agent, false);
 		}
 	}
