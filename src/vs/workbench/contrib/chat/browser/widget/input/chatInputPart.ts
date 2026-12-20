@@ -1058,6 +1058,7 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 		return {
 			kind: this.currentModeKind,
 			isBuiltin: mode.isBuiltin,
+			modeId: mode.id,
 			modeInstructions: modeInstructions ? {
 				uri: mode.uri?.get(),
 				name: mode.name.get(),
