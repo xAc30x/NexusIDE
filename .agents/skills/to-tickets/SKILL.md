@@ -47,11 +47,11 @@ Present the proposed breakdown as a numbered list. For each ticket, show:
 - **Blocked by**: which other tickets (if any) must complete first
 - **What it delivers**: the end-to-end behaviour this ticket makes work
 
-Ask the user:
+Ask the user with one `AskQuestion` form, following the `ask-question` skill:
 
-- Does the granularity feel right? (too coarse / too fine)
-- Are the blocking edges correct: does each ticket only depend on tickets that genuinely gate it?
-- Should any tickets be merged or split further?
+- **Granularity**: Too coarse / Right / Too fine. Put your recommendation first.
+- **Blocking edges**: Correct / Some edges are wrong.
+- **Merge or split**: Ship this breakdown / Merge some / Split some.
 
 Iterate until the user approves the breakdown.
 
