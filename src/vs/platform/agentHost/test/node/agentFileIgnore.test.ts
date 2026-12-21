@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
-import { AGENT_FILE_IGNORE_DENY_MESSAGE, agentFileIgnoreRelativePath, isAgentFileToolPathIgnored, isIgnoredByAgentIgnoreTexts } from '../../node/agentFileIgnore.js';
+import { AGENT_FILE_IGNORE_DENY_MESSAGE, agentFileIgnoreRelativePath, isAgentFileToolPathIgnored, isAgentFileToolPathIgnoredInAnyRoot, isIgnoredByAgentIgnoreTexts } from '../../node/agentFileIgnore.js';
 
 suite('agentFileIgnore', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -48,4 +48,16 @@ suite('agentFileIgnore', () => {
 	test('deny message is Cursor-shaped', () => {
 		assert.ok(AGENT_FILE_IGNORE_DENY_MESSAGE.includes('.cursorignore'));
 	});
+
+	test('isAgentFileToolPathIgnoredInAnyRoot checks every workspace folder', async () => {
+		const first = mkdtempSync(join(tmpdir(), 'agent-file-ignore-a-'));
+		const second = mkdtempSync(join(tmpdir(), 'agent-file-ignore-b-'));
+		mkdirSync(join(second, 'secrets'));
+		writeFileSync(join(second, '.nexusignore'), 'secrets/\n');
+		writeFileSync(join(second, 'secrets', 'a.env'), 'x=1\n');
+
+		assert.strictEqual(await isAgentFileToolPathIgnoredInAnyRoot([first, second], join(second, 'secrets', 'a.env')), true);
+		assert.strictEqual(await isAgentFileToolPathIgnoredInAnyRoot([first], join(second, 'secrets', 'a.env')), false);
+	});
 });
+

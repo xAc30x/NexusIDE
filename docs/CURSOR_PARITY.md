@@ -15,12 +15,12 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Ask mode (read-only) | Done | Upstream + Agent Host |
 | Agent mode (edit/tools) | Done | Default doer; Claude first |
 | Plan mode | Done | Builtin `plan`; Claude `permissionMode: plan`; plan card accept |
-| Save Plan to Workspace | Done | Plan review **Save to Workspace** copies into `.cursor/plans`; command palette action |
+| Save Plan to Workspace | Done | Plan review **Save to Workspace** copies into `.cursor/plans` without overwriting (`plan-2.md`); command palette finds the current plan or says there is none |
 | Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |
 | Shift+Tab mode cycle | Done | Shift+Tab in chat input cycles Agent → Plan → Debug → Ask; Debug is a builtin mode |
 | Mode-specific context | Partial | Debug: new chat when crossing Debug with history (host debug-loop + logs stay isolated); Plan isolation TBD |
 | Ctrl/Cmd+L open chat | Done | NexusIDE keybinding; beats Expand Line Selection and in-session New Chat |
-| Ctrl/Cmd+I open Agent | Done | NexusIDE keybinding (Composer); beats Inline Chat; yields chat-input dictation |
+| Ctrl/Cmd+I open Agent | Done | Binds registered `workbench.action.chat.openagent`; beats Inline Chat; yields chat-input dictation |
 | Ctrl/Cmd+Shift+L add selection | Done | NexusIDE keybinding; beats Select All Occurrences while editor text focused |
 | Ctrl/Cmd+R new chat | Done | NexusIDE keybinding in chat session; beats Reload Window; Ctrl/Cmd+N remains upstream |
 | Ctrl/Cmd+Alt+/ model toggle | Done | NexusIDE keybinding switches to next model while a chat session has focus |
@@ -41,7 +41,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Cmd/Ctrl+K inline edit | Partial | Agent Host RPC + Anthropic/Copilot; Claude CLI fallback until host always available |
-| Composer via Ctrl/Cmd+I | Done | Opens Agent chat; same chord as Cursor Composer |
+| Composer via Ctrl/Cmd+I | Done | Opens Agent chat via registered `workbench.action.chat.openagent`; same chord as Cursor Composer |
 | Multi-file Agent edits | Done | Agent Host tools + review |
 | Apply / Accept / Reject diffs | Done | Inline and agent review paths |
 
@@ -53,7 +53,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Codebase index (lexical) | Done | Tree-sitter + TF-IDF + SQLite; trust + ignore rules |
 | Codebase index (embeddings) | Partial | Mix TF-IDF + `/v1/embeddings` when `chat.agentHost.codebaseIndex.embeddingsUrl` (or `NEXUS_CODEBASE_EMBEDDINGS_URL`) is set; lexical-only otherwise |
 | Instant Grep / fast search | Done | Shared host service |
-| `.cursorignore` / `.nexusignore` | Done | Index, Instant Grep, and agent path tools (Read/Write/Edit/Glob/Grep/LS; not shell/MCP) |
+| `.cursorignore` / `.nexusignore` | Done | Index, Instant Grep (including search with no path), every multi-root folder, and Claude PreToolUse for auto-approved path tools; not shell/other MCP |
 | Rules / AGENTS.md / CLAUDE.md | Partial | Nested `AGENTS.md` default-on; root AGENTS.md/CLAUDE.md on; Cursor Rules UX polish TBD |
 | MCP | Partial | Cursor `.cursor/mcp.json` discovery on by default; Claude host scans Cursor/Nexus MCP; gallery polish TBD |
 

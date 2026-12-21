@@ -9,7 +9,7 @@ import { URI } from '../../../../../base/common/uri.js';
 import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { createInMemoryFileService } from '../../../../../platform/files/test/common/inMemoryFileService.js';
-import { CURSOR_PLANS_SOURCE_FOLDER, getWorkspacePlanUri, isInWorkspacePlansFolder, NEXUS_PLANS_SOURCE_FOLDER, savePlanToWorkspace } from '../../common/cursorPlans.js';
+import { CURSOR_PLANS_SOURCE_FOLDER, findLatestPlanUriFromResponseParts, getWorkspacePlanUri, isInWorkspacePlansFolder, NEXUS_PLANS_SOURCE_FOLDER, savePlanToWorkspace } from '../../common/cursorPlans.js';
 
 suite('cursorPlans', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -52,4 +52,32 @@ suite('cursorPlans', () => {
 		const saved = await savePlanToWorkspace(fileService, existing, URI.file('/workspace'));
 		assert.strictEqual(saved.toString(), existing.toString());
 	});
+
+	test('savePlanToWorkspace never overwrites an existing plan of the same name', async () => {
+		const fileService = createInMemoryFileService(store, Schemas.file);
+		const workspace = URI.file('/workspace');
+		const existing = URI.file('/workspace/.cursor/plans/plan.md');
+		await fileService.writeFile(existing, VSBuffer.fromString('# Existing plan\n'));
+		const source = URI.file('/tmp/session/plan.md');
+		await fileService.writeFile(source, VSBuffer.fromString('# New plan\n'));
+
+		const saved = await savePlanToWorkspace(fileService, source, workspace, CURSOR_PLANS_SOURCE_FOLDER);
+		assert.strictEqual(saved.toString(), URI.file('/workspace/.cursor/plans/plan-2.md').toString());
+		assert.strictEqual((await fileService.readFile(existing)).value.toString(), '# Existing plan\n');
+		assert.strictEqual((await fileService.readFile(saved)).value.toString(), '# New plan\n');
+	});
+
+	test('findLatestPlanUriFromResponseParts returns the newest plan review URI', () => {
+		const older = URI.file('/tmp/old-plan.md');
+		const newer = URI.file('/tmp/new-plan.md');
+		assert.strictEqual(
+			findLatestPlanUriFromResponseParts([
+				[{ kind: 'planReview', planUri: older }],
+				[{ kind: 'markdownContent' }, { kind: 'planReview', planUri: newer }],
+			])?.toString(),
+			newer.toString(),
+		);
+		assert.strictEqual(findLatestPlanUriFromResponseParts([[{ kind: 'markdownContent' }]]), undefined);
+	});
 });
+

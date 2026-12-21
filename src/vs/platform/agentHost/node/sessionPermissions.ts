@@ -42,7 +42,7 @@ import {
 	type URI as ProtocolURI,
 } from '../common/state/sessionState.js';
 import { getEffectiveWorkingDirectories, IAgentConfigurationService, type IAgentChatConfigurationTarget } from './agentConfigurationService.js';
-import { isAgentFileToolPathIgnored } from './agentFileIgnore.js';
+import { isAgentFileToolPathIgnoredInAnyRoot } from './agentFileIgnore.js';
 import { AgentHostStateManager } from './agentHostStateManager.js';
 import { CommandAutoApprover, type CommandApprovalResult, type IShouldAutoApproveOptions } from './commandAutoApprover.js';
 import { resolveAgentHostSession } from '../common/agentHostSubscriptionService.js';
@@ -445,11 +445,10 @@ export class SessionPermissionManager extends Disposable {
 
 	private async _isDeniedByAgentFileIgnore(permissionPath: string, sessionKey: ProtocolURI): Promise<boolean> {
 		const workDirs = getEffectiveWorkingDirectories(this._stateManager, sessionKey);
-		const primary = workDirs?.[0];
-		if (!primary) {
+		if (!workDirs?.length) {
 			return false;
 		}
-		return isAgentFileToolPathIgnored(URI.parse(primary).fsPath, permissionPath);
+		return isAgentFileToolPathIgnoredInAnyRoot(workDirs.map(directory => URI.parse(directory).fsPath), permissionPath);
 	}
 
 	private async _isPathDeniedByPermissions(request: IPermissionRequest, rules: readonly string[], context: IPermissionRuleContext): Promise<boolean> {

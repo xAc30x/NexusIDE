@@ -16,24 +16,9 @@ import { extractServerToolName } from './claudeServerToolMcpServer.js';
 import { buildAskUserSessionInputQuestions, buildExitPlanModeConfirmationState, flattenAskUserAnswers, parseAskUserQuestionInput } from './claudeInteractiveTools.js';
 import { CLAUDE_PLAN_DECLINED_MESSAGE, CLAUDE_QUESTION_CANCELLED_MESSAGE, CLAUDE_USER_DECLINED_MESSAGE } from './claudeToolDenial.js';
 import { claudeConfigTarget } from './claudeSessionPermissionMode.js';
-import { AGENT_FILE_IGNORE_DENY_MESSAGE, agentFileIgnoreRelativePath, isAgentFileToolPathIgnored } from '../agentFileIgnore.js';
+import { AGENT_FILE_IGNORE_DENY_MESSAGE } from '../agentFileIgnore.js';
+import { getClaudeFileIgnorePath, isClaudeFileIgnorePathInWorkspace, isClaudeToolCallDeniedByFileIgnore } from './claudeFileIgnore.js';
 import { getClaudeConfirmationTitle, getClaudeInvocationMessage, getClaudePermissionKind, getClaudeToolDisplayName, getClaudeToolInputString, getClaudeToolPath, INTERACTIVE_CLAUDE_TOOLS, buildClaudeToolMeta } from './claudeToolDisplay.js';
-
-/**
- * Claude tools that take a filesystem path Cursor would block via
- * `.cursorignore` (content + search/list). Bash and MCP stay unrestricted.
- */
-const CLAUDE_FILE_PATH_TOOLS = new Set([
-	'Read',
-	'Write',
-	'Edit',
-	'MultiEdit',
-	'NotebookRead',
-	'NotebookEdit',
-	'Glob',
-	'Grep',
-	'LS',
-]);
 
 /**
  * Dependencies for {@link handleCanUseTool}. Kept narrow: a session
@@ -168,16 +153,17 @@ async function dispatchCanUseTool(
 	const permissionUrl = permissionKind === AgentPermissionKind.Url ? target : undefined;
 
 	// Cursor parity: hard-deny path tools on `.cursorignore` / `.nexusignore`.
-	// Shell and MCP stay unrestricted. Skip the async ignore read when the
-	// path is outside the workspace — those calls must stay sync through
+	// Shell and other MCP stay unrestricted. The SDK only invokes `canUseTool`
+	// for tools it decides the host needs to surface, so the same deny also
+	// runs in the PreToolUse hook. Skip the async ignore read when the path
+	// is outside every workspace folder — those calls must stay sync through
 	// `requestPermission` so host auto-approve / tests that respond on the
 	// same turn still see a registered pending id.
-	if (CLAUDE_FILE_PATH_TOOLS.has(toolName) && permissionPath) {
-		const cwd = session.workingDirectory?.fsPath;
-		if (cwd && agentFileIgnoreRelativePath(cwd, permissionPath) !== undefined
-			&& await isAgentFileToolPathIgnored(cwd, permissionPath)) {
-			return { behavior: 'deny', message: AGENT_FILE_IGNORE_DENY_MESSAGE };
-		}
+	const ignorePath = getClaudeFileIgnorePath(toolName, input, permissionPath);
+	const workingDirectories = session.workingDirectories?.map(directory => directory.fsPath) ?? [];
+	if (ignorePath && isClaudeFileIgnorePathInWorkspace(workingDirectories, ignorePath)
+		&& await isClaudeToolCallDeniedByFileIgnore(workingDirectories, toolName, input, permissionPath)) {
+		return { behavior: 'deny', message: AGENT_FILE_IGNORE_DENY_MESSAGE };
 	}
 
 	const serverDisplay = serverToolName ? serverToolHost?.getConfirmationDisplay(serverToolName, input) ?? getServerToolDisplay(serverToolName, input) : undefined;
