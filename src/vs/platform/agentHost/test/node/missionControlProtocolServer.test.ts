@@ -3738,11 +3738,12 @@ suite('Mission Control WPS', () => {
 		});
 	});
 
-	function createIdentityService(userData: string, computeIds: string[], names?: string[]): MissionControlEnvironment {
+	function createIdentityService(userData: string, computeIds: string[], names?: string[], readIdentityFile?: (path: string) => Promise<string>): MissionControlEnvironment {
 		const { key } = signingFixture();
 		return store.add(new MissionControlEnvironment({
 			userDataPath: userData,
 			name: 'VS Code OSS',
+			readFile: readIdentityFile,
 			fetch: async (input, init) => {
 				const url = new URL(input.toString());
 				if (url.pathname.endsWith('/register')) {
@@ -3877,6 +3878,96 @@ suite('Mission Control WPS', () => {
 			}
 		});
 	}
+
+	test('a read that races another host deleting the staging record treats it as missing', async () => {
+		const path = await mkdtemp(join(process.cwd(), '.build', 'mission-control-read-race-'));
+		try {
+			const filename = join(path, 'agent-host-mission-control-id');
+			const directory = realpathSync(path);
+			const initializationPath = `${filename}.${createHash('sha256').update(directory).digest('hex')}.init`;
+			const otherHostId = randomUUID();
+			const record = JSON.stringify({ version: 1, id: otherHostId, userDataDirectory: directory });
+			// Another host has staged its record but not yet published it.
+			await writeFile(initializationPath, record);
+			const initializationReads: string[] = [];
+			const computeIds: string[] = [];
+			const service = createIdentityService(path, computeIds, undefined, async file => {
+				if (file !== initializationPath) {
+					return readFile(file, 'utf8');
+				}
+				if (initializationReads.length === 0) {
+					initializationReads.push('EPERM');
+					// The other host publishes and deletes the staging file while this read opens it;
+					// Windows reports the pending delete as EPERM rather than ENOENT.
+					await writeFile(filename, record);
+					await rm(initializationPath);
+					throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+				}
+				try {
+					const contents = await readFile(file, 'utf8');
+					initializationReads.push('read');
+					return contents;
+				} catch (error) {
+					initializationReads.push((error as NodeJS.ErrnoException).code ?? 'unknown');
+					throw error;
+				}
+			});
+			await service.configure({ baseUrl: 'http://127.0.0.1:9999/', accountId: 'owner', credential: 'fake-token', roots: [path] });
+			assert.deepStrictEqual({
+				initializationReads,
+				computeIds,
+				files: await readdir(path),
+			}, {
+				initializationReads: ['EPERM', 'ENOENT'],
+				computeIds: [otherHostId],
+				files: ['agent-host-mission-control-id'],
+			});
+		} finally {
+			await rm(path, { recursive: true });
+		}
+	});
+
+	for (const code of ['EPERM', 'EBUSY']) {
+		test(`a compute identity that still exists after ${code} retries fails check-in`, async () => {
+			const path = await mkdtemp(join(process.cwd(), '.build', 'mission-control-read-denied-'));
+			try {
+				const filename = join(path, 'agent-host-mission-control-id');
+				await writeFile(filename, randomUUID());
+				let reads = 0;
+				const computeIds: string[] = [];
+				const service = createIdentityService(path, computeIds, undefined, async () => {
+					reads++;
+					throw Object.assign(new Error('access denied'), { code });
+				});
+				await assert.rejects(
+					service.configure({ baseUrl: 'http://127.0.0.1:9999/', accountId: 'owner', credential: 'fake-token', roots: [path] }),
+					(error: Error) => /could not persist its compute identity/.test(error.message) && (error.cause as NodeJS.ErrnoException | undefined)?.code === code,
+				);
+				assert.deepStrictEqual({ retried: reads > 1, computeIds, files: await readdir(path) }, { retried: true, computeIds: [], files: ['agent-host-mission-control-id'] });
+			} finally {
+				await rm(path, { recursive: true });
+			}
+		});
+	}
+
+	test('other compute identity read errors fail check-in without retrying', async () => {
+		const path = await mkdtemp(join(process.cwd(), '.build', 'mission-control-read-error-'));
+		try {
+			let reads = 0;
+			const computeIds: string[] = [];
+			const service = createIdentityService(path, computeIds, undefined, async () => {
+				reads++;
+				throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+			});
+			await assert.rejects(
+				service.configure({ baseUrl: 'http://127.0.0.1:9999/', accountId: 'owner', credential: 'fake-token', roots: [path] }),
+				(error: Error) => (error.cause as NodeJS.ErrnoException | undefined)?.code === 'EACCES',
+			);
+			assert.deepStrictEqual({ reads, computeIds }, { reads: 1, computeIds: [] });
+		} finally {
+			await rm(path, { recursive: true });
+		}
+	});
 
 	test('copied identity records rotate only the copy and preserve both identities across restart', async () => {
 		const path = await mkdtemp(join(process.cwd(), '.build', 'mission-control-copy-'));

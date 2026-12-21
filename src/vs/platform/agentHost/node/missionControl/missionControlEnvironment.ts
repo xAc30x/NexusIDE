@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { createHash, randomUUID } from 'crypto';
-import { link, mkdir, open, readFile, realpath } from 'fs/promises';
+import { link, mkdir, open, readFile, realpath, stat } from 'fs/promises';
 import { join } from '../../../../base/common/path.js';
 import { disposableLongTimeout, raceTimeout, Sequencer, timeout } from '../../../../base/common/async.js';
 import { CancellationToken, cancelOnDispose } from '../../../../base/common/cancellation.js';
@@ -74,7 +74,17 @@ export interface IMissionControlEnvironmentHost {
 	/** Creates a lane-owned wire logger, independent of the desktop client's logging setting. */
 	readonly createAhpLogger?: (clientId: string, generation: number) => AhpJsonlLogger;
 	readonly onDidChangeRemoteControlPolicy?: Event<void>;
+	/** Reads a compute-identity record as UTF-8 text. Defaults to `fs/promises.readFile`; tests inject a reader to race reads against deletes. */
+	readonly readFile?: (path: string) => Promise<string>;
 }
+
+/**
+ * How long a compute-identity read keeps retrying `EPERM`/`EBUSY`. On Windows, opening a file
+ * that another host has marked for deletion fails with these codes until the last handle closes,
+ * which happens as soon as that host finishes its own short read or write.
+ */
+const COMPUTE_IDENTITY_READ_RETRY_MS = 1_000;
+const COMPUTE_IDENTITY_READ_MAX_DELAY_MS = 100;
 
 interface IEnvironmentCapabilities {
 	readonly ahp_version: string;
@@ -433,13 +443,8 @@ export class MissionControlEnvironment extends Disposable {
 	}
 
 	private async _readComputeIdentity(path: string): Promise<{ id: string; userDataDirectory?: string } | undefined> {
-		let contents: string;
-		try {
-			contents = (await readFile(path, 'utf8')).trim();
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-				throw error;
-			}
+		const contents = (await this._readComputeIdentityFile(path))?.trim();
+		if (contents === undefined) {
 			return undefined;
 		}
 		if (/^[0-9a-f-]{36}$/.test(contents)) {
@@ -460,6 +465,50 @@ export class MissionControlEnvironment extends Disposable {
 			throw new Error('Invalid persisted Mission Control compute identity');
 		}
 		return { id: record.id, userDataDirectory: record.userDataDirectory };
+	}
+
+	/**
+	 * Reads a record, or returns `undefined` when it does not exist. Concurrent hosts delete the
+	 * shared `.init` staging file and replace the identity file; on Windows a read that races that
+	 * delete fails with `EPERM`/`EBUSY` instead of `ENOENT`, so those codes are retried until the
+	 * file is gone. A file that still exists after the retries is a real failure and is rethrown.
+	 */
+	private async _readComputeIdentityFile(path: string): Promise<string | undefined> {
+		const read = this._host.readFile ?? ((path: string) => readFile(path, 'utf8'));
+		const stopWatch = StopWatch.create(false);
+		for (let attempt = 1; ; attempt++) {
+			try {
+				return await read(path);
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === 'ENOENT') {
+					return undefined;
+				}
+				if (code !== 'EPERM' && code !== 'EBUSY') {
+					throw error;
+				}
+				if (stopWatch.elapsed() >= COMPUTE_IDENTITY_READ_RETRY_MS) {
+					if (await this._isMissing(path)) {
+						return undefined;
+					}
+					throw error;
+				}
+				await timeout(Math.min(COMPUTE_IDENTITY_READ_MAX_DELAY_MS, attempt * 10));
+			}
+		}
+	}
+
+	private async _isMissing(path: string): Promise<boolean> {
+		try {
+			await stat(path);
+			return false;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+				return true;
+			}
+			// A file pending deletion can still deny `stat`; treat it as present so the read error surfaces.
+			return false;
+		}
 	}
 
 	private async _writeComputeIdentity(path: string, record: { id: string; userDataDirectory: string }, overwrite: boolean): Promise<void> {
