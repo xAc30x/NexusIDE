@@ -15,6 +15,10 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/
 import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { pasteWidgetVisibleCtx } from '../../../../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.js';
 import { dropWidgetVisibleCtx } from '../../../../../../editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.js';
+import { SnippetController2 } from '../../../../../../editor/contrib/snippet/browser/snippetController2.js';
+import { Context as SuggestContext } from '../../../../../../editor/contrib/suggest/browser/suggest.js';
+// Registers the upstream suggest widget keybindings that Shift+Tab must yield to.
+import '../../../../../../editor/contrib/suggest/browser/suggestController.js';
 import { CommandsRegistry } from '../../../../../../platform/commands/common/commands.js';
 import { MenuId, registerAction2 } from '../../../../../../platform/actions/common/actions.js';
 import { ContextKeyValue } from '../../../../../../platform/contextkey/common/contextkey.js';
@@ -29,7 +33,7 @@ import { ILogService, NullLogService } from '../../../../../../platform/log/comm
 import { IsSessionsWindowContext } from '../../../../../common/contextkeys.js';
 import { AGENT_HOST_EXISTING_SESSION_HARNESS_PICKER_ENABLED_CONTEXT_KEY } from '../../../../../../platform/agentHost/common/agentHostEnablementService.js';
 import { type IChatAcceptInputOptions, IChatWidget, IChatWidgetService } from '../../../browser/chat.js';
-import { CancelAction, ChatEditingSessionSubmitAction, ChatSubmitAction, createChatInputToolbarContext, ExecuteHandoffActionId, GetHandoffsActionId, OpenDelegationPickerAction, OpenModePickerAction, OpenSessionTargetPickerAction, registerChatExecuteActions } from '../../../browser/actions/chatExecuteActions.js';
+import { CancelAction, ChatEditingSessionSubmitAction, ChatSubmitAction, createChatInputToolbarContext, ExecuteHandoffActionId, GetHandoffsActionId, OpenDelegationPickerAction, OpenModePickerAction, OpenSessionTargetPickerAction, registerChatExecuteActions, ToggleChatModeAction } from '../../../browser/actions/chatExecuteActions.js';
 import { ChatQueueMessageAction, ChatSteerWithMessageAction } from '../../../browser/actions/chatQueueActions.js';
 import { AgentSessionProviders } from '../../../browser/agentSessions/agentSessions.js';
 import { isChatViewTitleActionContext } from '../../../common/actions/chatActions.js';
@@ -129,6 +133,73 @@ suite('OpenModePickerAction keybinding', () => {
 			const customChord = resolved.getDispatchChords()[0];
 			assert.ok(customChord);
 			assert.strictEqual(resolve(resolver, customChord, { [pasteWidgetVisibleCtx.key]: true }), OpenModePickerAction.ID);
+		});
+	}
+});
+
+suite('ToggleChatModeAction Shift+Tab keybinding', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	const acceptAlternativeSuggestionId = 'acceptAlternativeSelectedSuggestion';
+	const previousSnippetPlaceholderId = 'jumpToPrevSnippetPlaceholder';
+
+	setup(() => {
+		store.add(registerAction2(ToggleChatModeAction));
+	});
+
+	function shiftTabChord(os: OperatingSystem): string {
+		const keybinding = decodeKeybinding(KeyMod.Shift | KeyCode.Tab, os);
+		assert.ok(keybinding);
+		const chord = USLayoutResolvedKeybinding.resolveKeybinding(keybinding, os)[0].getDispatchChords()[0];
+		assert.ok(chord);
+		return chord;
+	}
+
+	// Resolves Shift+Tab against the real registered rules for the mode cycle and the
+	// upstream suggest widget and snippet commands that share the chord.
+	function resolveShiftTab(os: OperatingSystem, values: Record<string, ContextKeyValue> = {}): string | undefined {
+		const commands = new Set([ToggleChatModeAction.ID, acceptAlternativeSuggestionId, previousSnippetPlaceholderId]);
+		const items: ResolvedKeybindingItem[] = [];
+		for (const item of KeybindingsRegistry.getDefaultKeybindingsForOS(os)) {
+			if (item.command && commands.has(item.command) && item.keybinding) {
+				const resolved = USLayoutResolvedKeybinding.resolveKeybinding(item.keybinding, os)[0];
+				items.push(new ResolvedKeybindingItem(resolved, item.command, item.commandArgs, item.when ?? undefined, true, null, false));
+			}
+		}
+		const resolver = new KeybindingResolver(items, [], () => { });
+		const context: Record<string, ContextKeyValue> = {
+			[ChatContextKeys.enabled.key]: true,
+			[ChatContextKeys.inChatInput.key]: true,
+			textInputFocus: true,
+			...values,
+		};
+		const result = resolver.resolve({
+			getValue: <T extends ContextKeyValue = ContextKeyValue>(key: string) => context[key] as T,
+		}, [], shiftTabChord(os));
+		return result.kind === ResultKind.KbFound ? result.commandId ?? undefined : undefined;
+	}
+
+	for (const [os, platform] of [
+		[OperatingSystem.Windows, 'Windows'],
+		[OperatingSystem.Linux, 'Linux'],
+		[OperatingSystem.Macintosh, 'macOS'],
+	] as const) {
+		test(`cycles the mode only when no suggestion list or snippet owns Shift+Tab (${platform})`, () => {
+			assert.deepStrictEqual({
+				plainInput: resolveShiftTab(os),
+				suggestionFocused: resolveShiftTab(os, { [SuggestContext.Visible.key]: true, [SuggestContext.HasFocusedSuggestion.key]: true }),
+				suggestionVisible: resolveShiftTab(os, { [SuggestContext.Visible.key]: true }),
+				snippetWithPreviousStop: resolveShiftTab(os, { [SnippetController2.InSnippetMode.key]: true, [SnippetController2.HasPrevTabstop.key]: true }),
+				snippetAtFirstStop: resolveShiftTab(os, { [SnippetController2.InSnippetMode.key]: true }),
+				outsideChatInput: resolveShiftTab(os, { [ChatContextKeys.inChatInput.key]: false }),
+			}, {
+				plainInput: ToggleChatModeAction.ID,
+				suggestionFocused: acceptAlternativeSuggestionId,
+				suggestionVisible: undefined,
+				snippetWithPreviousStop: previousSnippetPlaceholderId,
+				snippetAtFirstStop: undefined,
+				outsideChatInput: undefined,
+			});
 		});
 	}
 });
