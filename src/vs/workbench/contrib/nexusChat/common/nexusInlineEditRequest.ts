@@ -5,29 +5,66 @@
 
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
+import { URI } from '../../../../base/common/uri.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { AIResult, IAIService } from '../../../../platform/ai/common/ai.js';
+import { IAgentHostService } from '../../../../platform/agentHost/common/agentService.js';
 
 /**
- * Provider used for inline edits. Matches CLAUDE_CLI_PROVIDER_ID in
- * platform/ai/node/claudeCliAdapter.ts, which this layer cannot import. Only
- * that provider has the tool-free `edit` mode.
+ * Legacy Claude CLI provider id. Kept for the IAIService fallback path until
+ * that stack is removed (ADR 0003: Ctrl+K runs on the Agent Host first).
  */
 export const INLINE_EDIT_PROVIDER_ID = 'claude-cli';
 
 /** Longest wait between stream reads when no event arrives. */
 const READ_FALLBACK_MS = 500;
 
+export interface IInlineEditHostRequest {
+	readonly resource: URI;
+	readonly languageId: string;
+	readonly prompt: string;
+}
+
+/**
+ * Prefers the Agent Host one-shot inline edit RPC. Falls back to Claude CLI
+ * through {@link IAIService} only when the host does not advertise the capability.
+ */
+export async function requestInlineEdit(
+	agentHost: IAgentHostService,
+	aiService: IAIService,
+	request: IInlineEditHostRequest,
+	token: CancellationToken,
+): Promise<AIResult<string>> {
+	if (agentHost.requestInlineEdit) {
+		const result = await agentHost.requestInlineEdit({
+			resource: request.resource.toString(),
+			languageId: request.languageId,
+			prompt: request.prompt,
+		}, token);
+		if (token.isCancellationRequested) {
+			return { ok: false, error: 'Cancelled.' };
+		}
+		if (result.error && !result.text) {
+			// Host missing capability → fall through to Claude CLI.
+			if (result.error.includes('does not support inline edit')) {
+				return requestInlineEditViaAIService(aiService, request.prompt, token);
+			}
+			return { ok: false, error: result.error };
+		}
+		if (result.text) {
+			return { ok: true, value: result.text };
+		}
+		return { ok: false, error: 'Empty reply.' };
+	}
+	return requestInlineEditViaAIService(aiService, request.prompt, token);
+}
+
 /**
  * Sends one inline edit request in `edit` mode and returns the whole reply
  * text once the run ends. Cancelling the token cancels the run and returns
  * at once.
- *
- * The reply is read with `readStream`, starting at cursor 0, so chunks that
- * were appended before this reader looked are not lost; stream events only
- * shorten the wait between reads.
  */
-export async function requestInlineEdit(aiService: IAIService, prompt: string, token: CancellationToken): Promise<AIResult<string>> {
+export async function requestInlineEditViaAIService(aiService: IAIService, prompt: string, token: CancellationToken): Promise<AIResult<string>> {
 	const providers = await aiService.listProviders();
 	if (!providers.ok) {
 		return providers;
@@ -61,7 +98,6 @@ export async function requestInlineEdit(aiService: IAIService, prompt: string, t
 		let cursor = 0;
 		while (true) {
 			if (token.isCancellationRequested) {
-				// The run's own end chunk is not awaited.
 				void aiService.cancelRun(threadId);
 				return { ok: false, error: 'Cancelled.' };
 			}

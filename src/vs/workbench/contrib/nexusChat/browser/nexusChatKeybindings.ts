@@ -5,9 +5,11 @@
 
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
+import { Context as SuggestContext } from '../../../../editor/contrib/suggest/browser/suggest.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
-import { EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../common/contextkeys.js';
+import { AuxiliaryBarVisibleContext, EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../common/contextkeys.js';
+import { AGENTS_VOICE_ENABLED } from '../../agentsVoice/common/agentsVoice.js';
 import { ChatContextKeys } from '../../chat/common/actions/chatContextKeys.js';
 import { hasUndecidedChatEditingResourceContextKey } from '../../chat/common/editing/chatEditingService.js';
 import { SessionHasMultipleOpenChatsContext } from '../../sessions/common/contextkeys.js';
@@ -17,9 +19,11 @@ export const NEXUS_OPEN_CHAT_COMMAND_ID = 'workbench.action.chat.open';
 
 /**
  * Same id as `getOpenChatActionIdForMode(ChatMode.Agent)` — Open Chat (Agent).
- * Cursor's Ctrl/Cmd+I opens Composer / Agent; NexusIDE maps it here.
+ * Builtin Agent's name is the kind `agent`, so the registered command is
+ * `workbench.action.chat.openagent`. Cursor's Ctrl/Cmd+I opens Composer /
+ * Agent; NexusIDE maps it here.
  */
-export const NEXUS_OPEN_AGENT_COMMAND_ID = 'workbench.action.chat.openAgent';
+export const NEXUS_OPEN_AGENT_COMMAND_ID = 'workbench.action.chat.openagent';
 
 /** Same id as upstream Add Selection to Chat. */
 export const NEXUS_ATTACH_SELECTION_COMMAND_ID = 'workbench.action.chat.attachSelection';
@@ -53,6 +57,21 @@ export const NEXUS_MODE_MENU_COMMAND_ID = 'workbench.action.chat.openModePicker'
 
 /** Same id as upstream Chat Settings (`openFeatureSettings`). */
 export const NEXUS_CHAT_SETTINGS_COMMAND_ID = 'workbench.action.chat.openFeatureSettings';
+
+/** Same id as upstream Dictate (Speech to Text) toggle. */
+export const NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID = 'workbench.action.chat.toggleSpeechToText';
+
+/** Same id as upstream New Chat Editor (`ACTION_ID_OPEN_CHAT`) — Cursor "New chat tab". */
+export const NEXUS_NEW_CHAT_TAB_COMMAND_ID = 'workbench.action.openChat';
+
+/** Same id as upstream Close Active Editor — Cursor "Close chat" for a chat editor tab. */
+export const NEXUS_CLOSE_CHAT_EDITOR_COMMAND_ID = 'workbench.action.closeActiveEditor';
+
+/** Same id as upstream Hide Secondary Side Bar — Cursor "Close chat" when the panel chat input has focus. */
+export const NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID = 'workbench.action.closeAuxiliaryBar';
+
+/** Same id as upstream Focus Chat List — Cursor Escape "Unfocus field" from the chat input. */
+export const NEXUS_UNFOCUS_CHAT_INPUT_COMMAND_ID = 'chat.action.focus';
 
 /**
  * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
@@ -148,6 +167,39 @@ export const NEXUS_MODE_MENU_KEYBINDING = KeyMod.CtrlCmd | KeyCode.Period;
  * the chat feature settings page.
  */
 export const NEXUS_CHAT_SETTINGS_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyJ;
+
+/**
+ * Cursor documents Ctrl/Cmd+Shift+Space as Toggle Voice Mode. Upstream Voice Mode
+ * already owns that chord when entitled. When Voice Mode is unavailable, bind the
+ * same chord to Dictate (speech-to-text) while a chat session has focus so NexusIDE
+ * still matches Cursor's shortcut; leave Trigger Parameter Hints outside chat.
+ */
+export const NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING = KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Space;
+
+/**
+ * Cursor documents Ctrl/Cmd+T as New chat tab. Upstream Agents window already binds
+ * that chord to New Nested Session; Go to Symbol in Workspace owns it elsewhere.
+ * Bind New Chat Editor while a main-window chat session has focus so the Cursor
+ * chord opens a chat editor tab without stealing the Agents-window or symbol jump.
+ */
+export const NEXUS_NEW_CHAT_TAB_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyT;
+
+/**
+ * Cursor documents Ctrl/Cmd+W as Close chat. Upstream Agents window / Agents chat
+ * part already close a chat tab on that chord. Bind Close Active Editor while a
+ * chat editor has focus, and Hide Secondary Side Bar while the panel chat input
+ * has focus in the main window, so Ctrl/Cmd+W does not close a background code
+ * tab the way stock VS Code would.
+ */
+export const NEXUS_CLOSE_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyW;
+
+/**
+ * Cursor documents Escape as Unfocus field in the chat input. Upstream Cancel
+ * Edit already owns Escape while editing a request. Bind Focus Chat List on
+ * Escape while the input has focus and no suggest / hover / find / edit overlay
+ * is open, so the chord leaves the input without cancelling a running request.
+ */
+export const NEXUS_UNFOCUS_CHAT_INPUT_KEYBINDING = KeyCode.Escape;
 
 /** Above WorkbenchContrib (Inline Chat / New Chat / speech) and EditorCore. */
 export const NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT = KeybindingWeight.WorkbenchContrib + 50;
@@ -283,4 +335,68 @@ KeybindingsRegistry.registerKeybindingRule({
 	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	primary: NEXUS_CHAT_SETTINGS_KEYBINDING,
 	when: ChatContextKeys.enabled,
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_TOGGLE_SPEECH_TO_TEXT_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_TOGGLE_SPEECH_TO_TEXT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatSession,
+		AGENTS_VOICE_ENABLED.negate(),
+	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_NEW_CHAT_TAB_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_NEW_CHAT_TAB_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatSession,
+		IsSessionsWindowContext.toNegated(),
+	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_CLOSE_CHAT_EDITOR_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_CLOSE_CHAT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatEditor,
+	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID,
+	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
+	primary: NEXUS_CLOSE_CHAT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatInput,
+		ChatContextKeys.inChatEditor.negate(),
+		IsSessionsWindowContext.toNegated(),
+		// Leave Agents chat-part Ctrl/Cmd+W (WorkbenchContrib+1) alone; that context
+		// is registered as `inAgentsChatPart` beside the editor area.
+		ContextKeyExpr.has('inAgentsChatPart').negate(),
+		AuxiliaryBarVisibleContext,
+	),
+});
+
+KeybindingsRegistry.registerKeybindingRule({
+	id: NEXUS_UNFOCUS_CHAT_INPUT_COMMAND_ID,
+	// Below Cancel Edit (EditorContrib - 5) and suggest/hover Escape handlers.
+	weight: KeybindingWeight.EditorContrib - 10,
+	primary: NEXUS_UNFOCUS_CHAT_INPUT_KEYBINDING,
+	when: ContextKeyExpr.and(
+		ChatContextKeys.enabled,
+		ChatContextKeys.inChatInput,
+		ChatContextKeys.currentlyEditing.negate(),
+		ChatContextKeys.currentlyEditingInput.negate(),
+		ChatContextKeys.findWidgetVisible.negate(),
+		SuggestContext.Visible.negate(),
+		EditorContextKeys.hoverVisible.negate(),
+	),
 });
