@@ -16,7 +16,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Agent mode (edit/tools) | Done | Default doer; Claude first |
 | Plan mode | Done | Builtin `plan`; Claude `permissionMode: plan`; plan card accept |
 | Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |
-| Shift+Tab mode cycle | Partial | Upstream mode cycling; verify Debug is included |
+| Shift+Tab mode cycle | Done | Shift+Tab in chat input cycles Agent → Plan → Debug → Ask; Debug is a builtin mode |
 | Mode-specific context | Partial | Plan/Debug use host seams; Cursor isolates context per mode |
 | Ctrl/Cmd+L open chat | Done | NexusIDE keybinding; beats Expand Line Selection and in-session New Chat |
 | Ctrl/Cmd+I open Agent | Done | NexusIDE keybinding (Composer); beats Inline Chat; yields chat-input dictation |
