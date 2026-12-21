@@ -17,6 +17,7 @@ import { ModelDecorationOptions } from '../../../../editor/common/model/textMode
 import { localize, localize2 } from '../../../../nls.js';
 import { registerAction2 } from '../../../../platform/actions/common/actions.js';
 import { IAIService } from '../../../../platform/ai/common/ai.js';
+import { IAgentHostService } from '../../../../platform/agentHost/common/agentService.js';
 import { ContextKeyExpr, IContextKey, IContextKeyService, RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
@@ -98,6 +99,7 @@ export class NexusInlineEditController extends Disposable implements IEditorCont
 		private readonly editor: ICodeEditor,
 		@IContextKeyService contextKeyService: IContextKeyService,
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
+		@IAgentHostService private readonly agentHostService: IAgentHostService,
 		@IAIService private readonly aiService: IAIService,
 		@INotificationService private readonly notificationService: INotificationService,
 		@IWorkspaceTrustManagementService private readonly workspaceTrustManagementService: IWorkspaceTrustManagementService,
@@ -175,7 +177,11 @@ export class NexusInlineEditController extends Disposable implements IEditorCont
 			return;
 		}
 		prompt.setBusy(localize('nexusInlineEdit.busy', "Asking Claude... (Escape to cancel)"));
-		const reply = await requestInlineEdit(this.aiService, buildInlineEditPrompt(target, instruction.instruction, model.getLanguageId()), cts.token);
+		const reply = await requestInlineEdit(this.agentHostService, this.aiService, {
+			resource: model.uri,
+			languageId: model.getLanguageId(),
+			prompt: buildInlineEditPrompt(target, instruction.instruction, model.getLanguageId()),
+		}, cts.token);
 		if (cts.token.isCancellationRequested || this.session.value !== store) {
 			return;
 		}
