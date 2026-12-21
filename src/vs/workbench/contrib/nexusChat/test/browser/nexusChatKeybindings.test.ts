@@ -16,6 +16,10 @@ import { USLayoutResolvedKeybinding } from '../../../../../platform/keybinding/c
 import { AuxiliaryBarVisibleContext, EditorAreaFocusContext, IsAuxiliaryWindowContext, IsSessionsWindowContext } from '../../../../common/contextkeys.js';
 import { AGENTS_VOICE_ENABLED } from '../../../agentsVoice/common/agentsVoice.js';
 import { ChatContextKeys } from '../../../chat/common/actions/chatContextKeys.js';
+import { getOpenChatActionIdForMode, ModeOpenChatGlobalAction } from '../../../chat/browser/actions/chatActions.js';
+import { ChatMode } from '../../../chat/common/chatModes.js';
+import { CommandsRegistry } from '../../../../../platform/commands/common/commands.js';
+import { registerAction2 } from '../../../../../platform/actions/common/actions.js';
 import { hasUndecidedChatEditingResourceContextKey } from '../../../chat/common/editing/chatEditingService.js';
 import { SessionHasMultipleOpenChatsContext } from '../../../sessions/common/contextkeys.js';
 import {
@@ -491,6 +495,20 @@ suite('NexusChatKeybindings', () => {
 			dispatch(NEXUS_OPEN_CHAT_KEYBINDING),
 		);
 		assert.deepStrictEqual(result.kind === ResultKind.KbFound ? result.commandId : result.kind, NEXUS_OPEN_CHAT_COMMAND_ID);
+	});
+
+	test('Ctrl/Cmd+I binds the registered Open Chat (Agent) command', () => {
+		const registeredId = getOpenChatActionIdForMode(ChatMode.Agent);
+		assert.strictEqual(NEXUS_OPEN_AGENT_COMMAND_ID, registeredId);
+		assert.strictEqual(registeredId, 'workbench.action.chat.openagent');
+		const disposable = registerAction2(class extends ModeOpenChatGlobalAction {
+			constructor() {
+				super(ChatMode.Agent);
+			}
+		});
+		store.add(disposable);
+		assert.ok(CommandsRegistry.getCommand(NEXUS_OPEN_AGENT_COMMAND_ID), 'Ctrl/Cmd+I must bind a command that is actually registered');
+		assert.strictEqual(CommandsRegistry.getCommand('workbench.action.chat.openAgent'), undefined);
 	});
 
 	test('Ctrl/Cmd+I opens Agent when AI chat is enabled and focus is not in the chat input', () => {

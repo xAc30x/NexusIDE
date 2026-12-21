@@ -50,6 +50,26 @@ export async function isAgentFileToolPathIgnored(workingDirectory: string, fileP
 	return ignore.ignores(relative) || ignore.ignores(relative, true);
 }
 
+/**
+ * Whether `filePath` is ignored by the root ignore files of any workspace
+ * folder that contains it. Relative paths resolve against the primary
+ * folder (`workingDirectories[0]`). A multi-root workspace must check every
+ * folder: a path in folder 2 is not governed by folder 1's ignore files.
+ */
+export async function isAgentFileToolPathIgnoredInAnyRoot(workingDirectories: readonly string[], filePath: string): Promise<boolean> {
+	if (workingDirectories.length === 0) {
+		return false;
+	}
+	const absolute = isAbsolute(filePath) ? filePath : resolve(workingDirectories[0], filePath);
+	for (const workingDirectory of workingDirectories) {
+		if (agentFileIgnoreRelativePath(workingDirectory, absolute) !== undefined
+			&& await isAgentFileToolPathIgnored(workingDirectory, absolute)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /** Sync helper for unit tests: match a `/`-separated path against ignore-file texts. */
 export function isIgnoredByAgentIgnoreTexts(relativePath: string, ignoreTexts: readonly string[], isDir = false): boolean {
 	return InstantGrepIgnore.fromTexts(ignoreTexts).ignores(relativePath, isDir);
