@@ -212,6 +212,8 @@ export const AgentHostCodebaseIndexEnabledSettingId = 'chat.agentHost.codebaseIn
 export const AgentHostCodebaseIndexGlobalIgnoreSettingId = 'chat.agentHost.codebaseIndex.globalIgnore';
 export const AgentHostCodebaseIndexMaxFilesSettingId = 'chat.agentHost.codebaseIndex.maxFiles';
 export const AgentHostCodebaseIndexMaxFileSizeSettingId = 'chat.agentHost.codebaseIndex.maxFileSize';
+export const AgentHostCodebaseIndexEmbeddingsUrlSettingId = 'chat.agentHost.codebaseIndex.embeddingsUrl';
+export const AgentHostCodebaseIndexEmbeddingsModelSettingId = 'chat.agentHost.codebaseIndex.embeddingsModel';
 
 // The Copilot-CLI-specific setting IDs (`customTerminalTool`, `opus48Prompt`,
 // `modelCapabilityOverrides`) live with their root-config keys in

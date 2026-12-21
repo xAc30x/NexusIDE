@@ -2194,9 +2194,12 @@ suite('PromptFilesLocator', () => {
 					'.github/skills': false,
 					'.agents/skills': false,
 					'.claude/skills': false,
+					'.cursor/skills': false,
+					'.nexuside/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
+					'~/.cursor/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2217,9 +2220,12 @@ suite('PromptFilesLocator', () => {
 					'.github/skills': false,
 					'.agents/skills': false,
 					'.claude/skills': false,
+					'.cursor/skills': false,
+					'.nexuside/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
+					'~/.cursor/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2241,9 +2247,12 @@ suite('PromptFilesLocator', () => {
 					'.github/skills': false,
 					'.agents/skills': false,
 					'.claude/skills': false,
+					'.cursor/skills': false,
+					'.nexuside/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
+					'~/.cursor/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2267,9 +2276,12 @@ suite('PromptFilesLocator', () => {
 					'.github/skills': false,
 					'.agents/skills': false,
 					'.claude/skills': false,
+					'.cursor/skills': false,
+					'.nexuside/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
+					'~/.cursor/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2292,9 +2304,12 @@ suite('PromptFilesLocator', () => {
 					'.github/skills': false,
 					'.agents/skills': false,
 					'.claude/skills': false,
+					'.cursor/skills': false,
+					'.nexuside/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
+					'~/.cursor/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2319,9 +2334,12 @@ suite('PromptFilesLocator', () => {
 					// explicitly disable other defaults we don't want for this test
 					'.github/skills': false,
 					'.agents/skills': false,
+					'.cursor/skills': false,
+					'.nexuside/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
+					'~/.cursor/skills': false,
 				});
 				setWorkspaceFolders([
 					'/Users/legomushroom/repos/vscode',
@@ -2351,9 +2369,12 @@ suite('PromptFilesLocator', () => {
 					// explicitly disable other defaults we don't want for this test
 					'.github/skills': false,
 					'.agents/skills': false,
+					'.cursor/skills': false,
+					'.nexuside/skills': false,
 					'~/.copilot/skills': false,
 					'~/.agents/skills': false,
 					'~/.claude/skills': false,
+					'~/.cursor/skills': false,
 				});
 				setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 				await mockFiles(fileService, []);
@@ -2385,9 +2406,12 @@ suite('PromptFilesLocator', () => {
 						'/Users/legomushroom/repos/vscode/.agents/skills',
 						'/Users/legomushroom/repos/vscode/.github/skills',
 						'/Users/legomushroom/repos/vscode/.claude/skills',
+						'/Users/legomushroom/repos/vscode/.cursor/skills',
+						'/Users/legomushroom/repos/vscode/.nexuside/skills',
 						'/Users/legomushroom/.agents/skills',
 						'/Users/legomushroom/.copilot/skills',
 						'/Users/legomushroom/.claude/skills',
+						'/Users/legomushroom/.cursor/skills',
 						// custom
 						'/Users/legomushroom/repos/vscode/custom-skills',
 					],
@@ -2719,6 +2743,10 @@ suite('PromptFilesLocator', () => {
 				[
 					'/Users/legomushroom/repos/vscode/.github/prompts',
 					'/Users/legomushroom/repos/prompts/.github/prompts',
+					'/Users/legomushroom/repos/vscode/.cursor/commands',
+					'/Users/legomushroom/repos/prompts/.cursor/commands',
+					'/Users/legomushroom/repos/vscode/.nexuside/commands',
+					'/Users/legomushroom/repos/prompts/.nexuside/commands',
 					'/Users/legomushroom/repos/vscode/gen/text/nested',
 					'/Users/legomushroom/repos/prompts/gen/text/nested',
 					'/Users/legomushroom/repos/vscode/general',
@@ -2745,6 +2773,8 @@ suite('PromptFilesLocator', () => {
 				await locator.getConfigBasedSourceFolders(PromptsType.prompt),
 				[
 					'/Users/legomushroom/repos/Game [URP] {v2}/.github/prompts',
+					'/Users/legomushroom/repos/Game [URP] {v2}/.cursor/commands',
+					'/Users/legomushroom/repos/Game [URP] {v2}/.nexuside/commands',
 					'/Users/legomushroom/repos/Game [URP] {v2}/general',
 				],
 				'Must find correct prompts.',

@@ -771,6 +771,9 @@ export const AgentHostCodebaseIndexEnabledConfigKey = 'codebaseIndexEnabled';
 export const AgentHostCodebaseIndexGlobalIgnoreConfigKey = 'codebaseIndexGlobalIgnore';
 export const AgentHostCodebaseIndexMaxFilesConfigKey = 'codebaseIndexMaxFiles';
 export const AgentHostCodebaseIndexMaxFileSizeConfigKey = 'codebaseIndexMaxFileSize';
+/** OpenAI-compatible embeddings base URL (llama.cpp `/v1/embeddings`). Empty disables index v2. */
+export const AgentHostCodebaseIndexEmbeddingsUrlConfigKey = 'codebaseIndexEmbeddingsUrl';
+export const AgentHostCodebaseIndexEmbeddingsModelConfigKey = 'codebaseIndexEmbeddingsModel';
 
 export { ChatExternalSessionsMode as AgentHostExternalSessionsMode };
 
@@ -1232,6 +1235,18 @@ export const platformRootSchema = createSchema({
 		title: localize('agentHost.config.codebaseIndexMaxFileSize.title', "Codebase Index File Size Limit"),
 		description: localize('agentHost.config.codebaseIndexMaxFileSize.description', "The largest file, in bytes, that the codebase index reads. Larger files are skipped."),
 		default: 1_048_576,
+	}),
+	[AgentHostCodebaseIndexEmbeddingsUrlConfigKey]: schemaProperty<string>({
+		type: 'string',
+		title: localize('agentHost.config.codebaseIndexEmbeddingsUrl.title', "Codebase Index Embeddings URL"),
+		description: localize('agentHost.config.codebaseIndexEmbeddingsUrl.description', "Base URL of an OpenAI-compatible embeddings server (for example a llama.cpp server). When set, the codebase index mixes dense embeddings with TF-IDF. Leave empty for lexical search only."),
+		default: '',
+	}),
+	[AgentHostCodebaseIndexEmbeddingsModelConfigKey]: schemaProperty<string>({
+		type: 'string',
+		title: localize('agentHost.config.codebaseIndexEmbeddingsModel.title', "Codebase Index Embeddings Model"),
+		description: localize('agentHost.config.codebaseIndexEmbeddingsModel.description', "Model id sent to the embeddings server's /v1/embeddings endpoint."),
+		default: 'nomic-embed-text-v1.5',
 	}),
 	[AgentHostKeepAwakeConfigKey]: schemaProperty<AgentHostKeepAwakeMode>({
 		...agentHostKeepAwakeConfiguration,
