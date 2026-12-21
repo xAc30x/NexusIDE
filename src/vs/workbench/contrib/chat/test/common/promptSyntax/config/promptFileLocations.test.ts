@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { CURSOR_COMMANDS_SOURCE_FOLDER, DEFAULT_PROMPT_SOURCE_FOLDERS, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_COMMANDS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_SKILLS_SOURCE_FOLDER, DEFAULT_PROMPT_SOURCE_FOLDERS, DEFAULT_SKILL_SOURCE_FOLDERS, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_SKILLS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
@@ -272,6 +272,15 @@ suite('promptFileLocations', function () {
 				CURSOR_COMMANDS_SOURCE_FOLDER,
 				NEXUS_COMMANDS_SOURCE_FOLDER,
 			]);
+		});
+	});
+
+	suite('DEFAULT_SKILL_SOURCE_FOLDERS', () => {
+		test('includes Cursor and NexusIDE skill paths by default', () => {
+			const paths = DEFAULT_SKILL_SOURCE_FOLDERS.map(folder => folder.path);
+			assert.ok(paths.includes(CURSOR_SKILLS_SOURCE_FOLDER));
+			assert.ok(paths.includes(NEXUS_SKILLS_SOURCE_FOLDER));
+			assert.ok(paths.includes(CURSOR_USER_SKILLS_SOURCE_FOLDER));
 		});
 	});
 });
