@@ -86,7 +86,7 @@ suite('ChatInputPart mode validation', () => {
 		store.add(testConfigurationService.onDidChangeConfigurationEmitter);
 		const configurationService = services?.configurationService ?? testConfigurationService;
 		let gateInfo = initialGate;
-		let availableModes = [ChatMode.Agent, ChatMode.Ask, ChatMode.Edit, customMode];
+		let availableModes = [ChatMode.Agent, ChatMode.Plan, ChatMode.Debug, ChatMode.Ask, ChatMode.Edit, customMode];
 		const modes: IChatModes = {
 			onDidChange: modeChanges.event,
 			get builtin() { return availableModes.filter(mode => mode.isBuiltin); },
@@ -205,6 +205,23 @@ suite('ChatInputPart mode validation', () => {
 			persistedMode: 'test-custom-agent',
 			agentEnabled: true,
 			writes: [],
+		});
+	});
+
+	test('keeps Plan and Debug in a session type with a custom agent target, and resets Ask and Edit to Agent', () => {
+		const checkModeInSessionPool = Reflect.get(ChatInputPart.prototype, 'checkModeInSessionPool') as (this: ChatInputPart, sessionType: string) => void;
+		const modeAfterCheck: Record<string, string> = {};
+		for (const mode of [ChatMode.Plan, ChatMode.Debug, ChatMode.Ask, ChatMode.Edit]) {
+			const harness = createInput(mode);
+			checkModeInSessionPool.call(harness.input, 'agent-host-copilotcli');
+			modeAfterCheck[mode.id] = harness.snapshot().currentMode;
+		}
+
+		assert.deepStrictEqual(modeAfterCheck, {
+			[ChatMode.Plan.id]: ChatMode.Plan.id,
+			[ChatMode.Debug.id]: ChatMode.Debug.id,
+			[ChatMode.Ask.id]: ChatMode.Agent.id,
+			[ChatMode.Edit.id]: ChatMode.Agent.id,
 		});
 	});
 
