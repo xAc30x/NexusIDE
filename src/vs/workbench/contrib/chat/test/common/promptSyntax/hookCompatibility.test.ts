@@ -317,6 +317,10 @@ suite('HookCompatibility', () => {
 						postToolUseFailure: [{ command: '.cursor/hooks/on-tool-fail.sh' }],
 						beforeShellExecution: [{ command: '.cursor/hooks/approve-network.sh' }],
 						afterShellExecution: [{ command: '.cursor/hooks/audit-shell.sh' }],
+						beforeMCPExecution: [{ command: '.cursor/hooks/guard-mcp.sh' }],
+						afterMCPExecution: [{ command: '.cursor/hooks/audit-mcp.sh' }],
+						beforeReadFile: [{ command: '.cursor/hooks/guard-read.sh' }],
+						afterFileEdit: [{ command: '.cursor/hooks/format.sh' }],
 					}
 				},
 				workspaceRoot,
@@ -330,8 +334,12 @@ suite('HookCompatibility', () => {
 			assert.strictEqual(result.hooks.get(HookType.ErrorOccurred)?.hooks[0].command, '.cursor/hooks/on-tool-fail.sh');
 			assert.strictEqual(result.hooks.get(HookType.BeforeShellExecution)?.hooks[0].command, '.cursor/hooks/approve-network.sh');
 			assert.strictEqual(result.hooks.get(HookType.AfterShellExecution)?.hooks[0].command, '.cursor/hooks/audit-shell.sh');
+			assert.strictEqual(result.hooks.get(HookType.BeforeMCPExecution)?.hooks[0].command, '.cursor/hooks/guard-mcp.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterMCPExecution)?.hooks[0].command, '.cursor/hooks/audit-mcp.sh');
+			assert.strictEqual(result.hooks.get(HookType.BeforeReadFile)?.hooks[0].command, '.cursor/hooks/guard-read.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterFileEdit)?.hooks[0].command, '.cursor/hooks/format.sh');
 			assert.strictEqual(result.hooks.has(HookType.PreToolUse), false);
-			assert.strictEqual(result.hooks.size, 6);
+			assert.strictEqual(result.hooks.size, 10);
 		});
 	});
 });
