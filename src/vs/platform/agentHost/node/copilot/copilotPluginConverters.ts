@@ -374,20 +374,26 @@ function resolveEffectiveCommand(hook: IParsedHookCommand, os: OperatingSystem):
 	return hook.command;
 }
 
+interface IHookCommandResult {
+	readonly code: number | null;
+	readonly stdout: string;
+	readonly stderr: string;
+}
+
 /**
- * Executes a hook command as a shell process. Returns the stdout on success,
- * or throws on non-zero exit code or timeout.
+ * Executes a hook command as a shell process and returns exit code + streams.
+ * Rejects only on spawn/OS errors (not on non-zero exit).
  */
-function executeHookCommand(hook: IParsedHookCommand, stdin?: string): Promise<string> {
+function executeHookCommandResult(hook: IParsedHookCommand, stdin?: string): Promise<IHookCommandResult> {
 	const command = resolveEffectiveCommand(hook, OS);
 	if (!command) {
-		return Promise.resolve('');
+		return Promise.resolve({ code: 0, stdout: '', stderr: '' });
 	}
 
 	const timeout = (hook.timeout ?? 30) * 1000;
 	const cwd = hook.cwd?.fsPath;
 
-	return new Promise<string>((resolve, reject) => {
+	return new Promise<IHookCommandResult>((resolve, reject) => {
 		const isWindows = OS === OperatingSystem.Windows;
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
@@ -418,13 +424,63 @@ function executeHookCommand(hook: IParsedHookCommand, stdin?: string): Promise<s
 
 		child.on('error', reject);
 		child.on('close', (code) => {
-			if (code === 0) {
-				resolve(stdout);
-			} else {
-				reject(new Error(`Hook command exited with code ${code}: ${stderr || stdout}`));
-			}
+			resolve({ code, stdout, stderr });
 		});
 	});
+}
+
+/**
+ * Executes a hook command as a shell process. Returns the stdout on success,
+ * or throws on non-zero exit code or timeout.
+ */
+async function executeHookCommand(hook: IParsedHookCommand, stdin?: string): Promise<string> {
+	const result = await executeHookCommandResult(hook, stdin);
+	if (result.code === 0) {
+		return result.stdout;
+	}
+	throw new Error(`Hook command exited with code ${result.code}: ${result.stderr || result.stdout}`);
+}
+
+/**
+ * Cursor {@code beforeSubmitPrompt} / Copilot {@code UserPromptSubmit}: map
+ * `{ continue: false, user_message }` (or exit code 2) onto SDK
+ * {@code decision: "block"}. Fail-open on other failures.
+ */
+async function runBeforeSubmitPromptCommands(
+	commands: readonly IParsedHookCommand[],
+	input: UserPromptSubmittedHookInput,
+): Promise<{ readonly decision: 'block'; readonly reason?: string } | undefined> {
+	// Cursor stdin shape; keep SDK fields for native Copilot hooks.
+	const stdin = JSON.stringify({ ...input, attachments: [] });
+	for (const cmd of commands) {
+		try {
+			const result = await executeHookCommandResult(cmd, stdin);
+			if (result.code === 2) {
+				const reason = result.stdout.trim() || result.stderr.trim();
+				return { decision: 'block', ...(reason ? { reason } : {}) };
+			}
+			if (result.code !== 0) {
+				continue;
+			}
+			if (!result.stdout.trim()) {
+				continue;
+			}
+			try {
+				const parsed = JSON.parse(result.stdout) as { continue?: unknown; user_message?: unknown };
+				if (parsed && typeof parsed === 'object' && parsed.continue === false) {
+					return {
+						decision: 'block',
+						...(typeof parsed.user_message === 'string' ? { reason: parsed.user_message } : {}),
+					};
+				}
+			} catch {
+				// Non-JSON stdout is fine — do not block.
+			}
+		} catch {
+			// Spawn failures are non-fatal.
+		}
+	}
+	return undefined;
 }
 
 /**
@@ -710,17 +766,13 @@ export function toSdkHooks(
 		};
 	}
 
-	// User-prompt-submitted handler
+	// User-prompt-submitted handler (Cursor beforeSubmitPrompt → decision: block)
 	const promptCommands = commandsByKey.get('onUserPromptSubmitted');
 	if (promptCommands?.length || editTrackingHooks?.onUserPromptSubmitted) {
 		hooks.onUserPromptSubmitted = async (input: UserPromptSubmittedHookInput) => {
-			const stdin = JSON.stringify(input);
-			for (const cmd of promptCommands ?? []) {
-				try {
-					await executeHookCommand(cmd, stdin);
-				} catch {
-					// Hook failures are non-fatal
-				}
+			const blocked = await runBeforeSubmitPromptCommands(promptCommands ?? [], input);
+			if (blocked) {
+				return blocked;
 			}
 			return editTrackingHooks?.onUserPromptSubmitted?.();
 		};

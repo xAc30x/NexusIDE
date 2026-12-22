@@ -1057,6 +1057,50 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(result, { additionalContext: 'Rename with exact casing' });
 		});
 
+		test('UserPromptSubmit / beforeSubmitPrompt blocks on continue false', async () => {
+			const { command, cleanup } = echoJsonCmd({
+				continue: false,
+				user_message: 'Prompt looks like a secret',
+			});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('UserPromptSubmit', command)]);
+			const input = { prompt: 'sk-live-secret', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'Prompt looks like a secret',
+			});
+		});
+
+		test('UserPromptSubmit allows when continue is true and keeps host context', async () => {
+			const { command, cleanup } = echoJsonCmd({ continue: true });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('UserPromptSubmit', command)], {
+				onPreToolUse: async () => { },
+				onPostToolUse: async () => undefined,
+				onUserPromptSubmitted: () => ({ additionalContext: 'ok' }),
+			});
+			const input = { prompt: 'hello', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), {
+				additionalContext: 'ok',
+			});
+		});
+
+		test('UserPromptSubmit blocks on exit code 2', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const filePath = `${dir}/vscode-test-hook-exit2-${Date.now()}.js`;
+			writeFileSync(filePath, `process.stdout.write('blocked by exit');\nprocess.exit(2);\n`);
+			disposables.add(toDisposable(() => { try { unlinkSync(filePath); } catch { /* ignore */ } }));
+			const hooks = toSdkHooks([makeHookGroup('UserPromptSubmit', `node ${filePath}`)]);
+			const input = { prompt: 'nope', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'blocked by exit',
+			});
+		});
+
 		test('BeforeShellExecution runs only for shell tools', async () => {
 			const expected = { permissionDecision: 'deny' as const, permissionDecisionReason: 'blocked' };
 			const { command, cleanup } = echoJsonCmd(expected);
