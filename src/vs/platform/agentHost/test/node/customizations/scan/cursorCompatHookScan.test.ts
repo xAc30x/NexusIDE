@@ -40,6 +40,7 @@ suite('cursorCompatHookScan', () => {
 				beforeReadFile: [{ command: '.cursor/hooks/guard-read.sh' }],
 				afterFileEdit: [{ command: '.cursor/hooks/format.sh' }],
 				afterAgentResponse: [{ command: '.cursor/hooks/log-response.sh' }],
+				workspaceOpen: [{ command: '.cursor/hooks/on-workspace-open.sh' }],
 			},
 		}));
 		await seed('/home/.cursor/hooks.json', JSON.stringify({
@@ -63,6 +64,7 @@ suite('cursorCompatHookScan', () => {
 				{ type: 'BeforeReadFile', originalId: 'beforeReadFile', command: '.cursor/hooks/guard-read.sh' },
 				{ type: 'AfterFileEdit', originalId: 'afterFileEdit', command: '.cursor/hooks/format.sh' },
 				{ type: 'AfterAgentResponse', originalId: 'afterAgentResponse', command: '.cursor/hooks/log-response.sh' },
+				{ type: 'WorkspaceOpen', originalId: 'workspaceOpen', command: '.cursor/hooks/on-workspace-open.sh' },
 				{ type: 'PreToolUse', originalId: 'preToolUse', command: '~/.cursor/hooks/guard-tool.sh' },
 			],
 		);
@@ -96,9 +98,9 @@ suite('cursorCompatHookScan', () => {
 	test('missing files and non-executable Cursor-only events yield no groups', async () => {
 		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
 			hooks: {
-				workspaceOpen: [{ command: 'echo open' }],
 				afterMCPExecution: [{ command: 'echo mcp-after' }],
 				afterAgentThought: [{ command: 'echo thought' }],
+				beforeTabFileRead: [{ command: 'echo tab-read' }],
 			},
 		}));
 

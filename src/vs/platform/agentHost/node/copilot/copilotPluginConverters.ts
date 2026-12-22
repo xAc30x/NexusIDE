@@ -534,7 +534,8 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * filtered onto PreToolUse/PostToolUse for shell tools;
  * {@code BeforeReadFile}/{@code AfterFileEdit} for view/edit tools;
  * {@code BeforeMCPExecution} maps to {@link SessionHooks.onPreMcpToolCall};
- * {@code AfterAgentResponse} maps to {@link SessionHooks.onAgentStop}.
+ * {@code AfterAgentResponse} maps to {@link SessionHooks.onAgentStop};
+ * {@code WorkspaceOpen} runs once at the start of {@link SessionHooks.onSessionStart}.
  * Other hook types that don't map to SDK handler keys are silently ignored.
  *
  * The optional `editTrackingHooks` parameter provides internal callbacks from
@@ -559,6 +560,7 @@ export function toSdkHooks(
 	const beforeReadFileCommands: IParsedHookCommand[] = [];
 	const afterFileEditCommands: IParsedHookCommand[] = [];
 	const afterAgentResponseCommands: IParsedHookCommand[] = [];
+	const workspaceOpenCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
 		if (group.type === 'BeforeShellExecution') {
 			beforeShellCommands.push(...group.commands);
@@ -582,6 +584,10 @@ export function toSdkHooks(
 		}
 		if (group.type === 'AfterAgentResponse') {
 			afterAgentResponseCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'WorkspaceOpen') {
+			workspaceOpenCommands.push(...group.commands);
 			continue;
 		}
 		const sdkKey = HOOK_TYPE_TO_SDK_KEY[group.type];
@@ -697,12 +703,15 @@ export function toSdkHooks(
 		};
 	}
 
-	// Session-start handler
+	// Session-start handler (Cursor workspaceOpen runs once first when present)
 	const startCommands = commandsByKey.get('onSessionStart');
-	if (startCommands?.length) {
+	if (startCommands?.length || workspaceOpenCommands.length) {
 		hooks.onSessionStart = async (input: SessionStartHookInput) => {
+			if (workspaceOpenCommands.length) {
+				await runHookCommands(workspaceOpenCommands, input);
+			}
 			const stdin = JSON.stringify(input);
-			for (const cmd of startCommands) {
+			for (const cmd of startCommands ?? []) {
 				try {
 					await executeHookCommand(cmd, stdin);
 				} catch {

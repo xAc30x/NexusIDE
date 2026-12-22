@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { writeFileSync, unlinkSync } from 'fs';
+import { writeFileSync, unlinkSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { Schemas } from '../../../../base/common/network.js';
@@ -1137,6 +1137,29 @@ suite('copilotPluginConverters', () => {
 			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
 
 			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), expected);
+		});
+
+		test('WorkspaceOpen runs once at session start before SessionStart commands', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const logPath = `${dir}/vscode-test-workspace-open-${stamp}.log`;
+			// .cjs: package.json is "type":"module", so bare .js scripts cannot use require().
+			const openScript = `${dir}/vscode-test-workspace-open-${stamp}.cjs`;
+			const startScript = `${dir}/vscode-test-session-start-${stamp}.cjs`;
+			writeFileSync(openScript, `require('fs').appendFileSync(${JSON.stringify(logPath)}, 'open\\n');\n`);
+			writeFileSync(startScript, `require('fs').appendFileSync(${JSON.stringify(logPath)}, 'start\\n');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [logPath, openScript, startScript]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('WorkspaceOpen', `node ${openScript}`),
+				makeHookGroup('SessionStart', `node ${startScript}`),
+			]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'open\nstart\n');
 		});
 	});
 

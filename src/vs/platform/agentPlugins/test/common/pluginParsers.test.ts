@@ -955,7 +955,7 @@ suite('pluginParsers', () => {
 			]);
 		});
 
-		test('maps Cursor overlapping aliases, shell, MCP, file, and afterAgentResponse events', () => {
+		test('maps Cursor overlapping aliases through workspaceOpen', () => {
 			const groups = parse({
 				hooks: {
 					stop: [{ command: 'echo stop' }],
@@ -968,6 +968,7 @@ suite('pluginParsers', () => {
 					afterFileEdit: [{ command: 'echo edit' }],
 					afterAgentResponse: [{ command: 'echo response' }],
 					workspaceOpen: [{ command: 'echo open' }],
+					afterAgentThought: [{ command: 'echo thought' }],
 				},
 			});
 			assert.deepStrictEqual(groups.map(g => ({
@@ -984,6 +985,7 @@ suite('pluginParsers', () => {
 				{ type: 'BeforeReadFile', originalId: 'beforeReadFile', commands: ['echo read'] },
 				{ type: 'AfterFileEdit', originalId: 'afterFileEdit', commands: ['echo edit'] },
 				{ type: 'AfterAgentResponse', originalId: 'afterAgentResponse', commands: ['echo response'] },
+				{ type: 'WorkspaceOpen', originalId: 'workspaceOpen', commands: ['echo open'] },
 			]);
 		});
 
