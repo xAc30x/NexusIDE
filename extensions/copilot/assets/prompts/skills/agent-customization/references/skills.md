@@ -16,12 +16,17 @@ Folders of instructions, scripts, and resources that agents load on-demand for s
 
 | Path | Scope |
 |------|-------|
+| `.cursor/skills/<name>/` | Project (Cursor shape — prefer for NexusIDE / Cursor lookalike) |
+| `~/.cursor/skills/<name>/` | Personal (Cursor) |
+| `.nexuside/skills/<name>/` | Project (NexusIDE shape) |
 | `.github/skills/<name>/` | Project |
 | `.agents/skills/<name>/` | Project |
 | `.claude/skills/<name>/` | Project |
 | `~/.copilot/skills/<name>/` | Personal |
 | `~/.agents/skills/<name>/` | Personal |
 | `~/.claude/skills/<name>/` | Personal |
+
+Prefer `.cursor/skills/<name>/SKILL.md` unless the user explicitly asks for another skills root.
 
 ## SKILL.md Format
 
