@@ -87,6 +87,8 @@ suite('New Cursor Agent', () => {
 		'description: Describe what this custom agent does and when to use it.',
 		'---',
 		'',
+		'<!-- Tip: Use /create-agent in chat to generate content with agent assistance -->',
+		'',
 		`Define the agent's behavior and instructions.`,
 	].join('\n');
 

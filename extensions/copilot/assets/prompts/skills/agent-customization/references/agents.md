@@ -1,4 +1,4 @@
-# [Custom Agents (.agent.md)](https://code.visualstudio.com/docs/copilot/customization/custom-agents)
+# [Custom Agents (.agent.md / Cursor `.md`)](https://code.visualstudio.com/docs/copilot/customization/custom-agents)
 
 Custom personas with specific tools, instructions, and behaviors. Use for orchestrated workflows with role-based tool restrictions.
 
@@ -6,8 +6,28 @@ Custom personas with specific tools, instructions, and behaviors. Use for orches
 
 | Path | Scope |
 |------|-------|
-| `.github/agents/*.agent.md` | Workspace |
-| `<profile>/agents/*.agent.md` | User profile |
+| `.cursor/agents/*.md` | Workspace (Cursor shape — prefer for NexusIDE / Cursor lookalike) |
+| `~/.cursor/agents/*.md` | User profile (Cursor) |
+| `.nexuside/agents/*.md` | Workspace (NexusIDE shape) |
+| `.github/agents/*.agent.md` | Workspace (VS Code) |
+| `<profile>/agents/*.agent.md` | User profile (VS Code) |
+
+Prefer `.cursor/agents/<name>.md` unless the user explicitly asks for a VS Code `.agent.md`.
+
+## Cursor project agents
+
+Cursor agents are Markdown files under `.cursor/agents`. Use YAML frontmatter with at least `name` and `description`. Keep the body as the agent's standing instructions.
+
+```markdown
+---
+name: reviewer
+description: "Use when reviewing diffs for correctness, security, and test gaps."
+---
+# Reviewer
+
+- Prefer concrete findings over praise
+- Call out missing tests and risky edge cases
+```
 
 ## Frontmatter
 
