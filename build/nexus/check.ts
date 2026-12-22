@@ -140,7 +140,7 @@ function pnpm(args: readonly string[], cwd = ROOT): number {
 	return run(command.command, [...command.args, ...args], cwd, command.shell);
 }
 
-const ELECTRON_TEST_GLOB = 'vs/{workbench/contrib/nexusChat,platform/ai}/test/**/*.test.js';
+const ELECTRON_TEST_GLOB = 'vs/{workbench/contrib/nexusChat,workbench/contrib/nexusAgents,platform/ai}/test/**/*.test.js';
 
 export const STEPS: readonly Step[] = [
 	{ id: 'typecheck-client', title: 'Type check src/', run: () => pnpm(['run', 'typecheck-client']) },

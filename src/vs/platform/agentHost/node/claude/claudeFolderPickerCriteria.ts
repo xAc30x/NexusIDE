@@ -17,6 +17,7 @@ import { parseHooksJson, readJsonFile } from '../../../agentPlugins/common/plugi
  *
  * A directory qualifies when it declares MCP servers or hooks:
  * - `<dir>/.mcp.json` exists (a dedicated MCP manifest — presence is enough); or
+ * - `<dir>/.cursor/mcp.json` or `<dir>/.nexuside/mcp.json` exists; or
  * - `<dir>/.claude/settings.json` or `settings.local.json` declares a **non-empty**
  *   `hooks` block. These are general settings files, so their mere presence is not
  *   enough; the JSON is parsed with the same {@link parseHooksJson} rules Claude
@@ -30,6 +31,8 @@ import { parseHooksJson, readJsonFile } from '../../../agentPlugins/common/plugi
 export async function claudeDirectoryQualifiesForPrimary(fileService: IFileService, workingDirectory: URI, userHome: URI, token: CancellationToken = CancellationToken.None): Promise<boolean> {
 	const probes: Array<() => Promise<boolean>> = [
 		() => fileService.exists(joinPath(workingDirectory, '.mcp.json')),
+		() => fileService.exists(joinPath(workingDirectory, '.cursor', 'mcp.json')),
+		() => fileService.exists(joinPath(workingDirectory, '.nexuside', 'mcp.json')),
 		...['settings.json', 'settings.local.json'].map(fileName => {
 			const uri = joinPath(workingDirectory, '.claude', fileName);
 			return async (): Promise<boolean> => {
