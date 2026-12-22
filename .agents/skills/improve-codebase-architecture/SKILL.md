@@ -57,7 +57,7 @@ End the report with a **Top recommendation** section: which candidate you'd tack
 
 See [HTML-REPORT.md](HTML-REPORT.md) for the full HTML scaffold, diagram patterns, and styling guidance.
 
-Do NOT propose interfaces yet. After the file is written, ask the user: "Which of these would you like to explore?"
+Do NOT propose interfaces yet. After the file is written, ask which candidate to explore with the `AskQuestion` tool, following the `ask-question` skill. One option per candidate, using its name. Your top recommendation is first.
 
 ### 3. Grilling loop
 
