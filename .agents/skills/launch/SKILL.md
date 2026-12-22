@@ -32,7 +32,7 @@ The clone is **slim**: workspace storage, browser caches, file history, cached V
 - `@playwright/cli` available (it's a devDependency in the vscode repo - `pnpm install` then use `npx @playwright/cli`).
 - For debugger work: `dap-cli` on `PATH`. If debugger support would be useful but the `dap-cli` skill is not present, prompt the user to install it from https://github.com/roblourens/dap-cli.
 - CSS selectors are internal implementation details. If a selector-based `eval` stops working, take a fresh `snapshot`, inspect the current DOM, and update the selector rather than assuming an old one still applies.
-- Code OSS cannot be launched or driven from a sandboxed agent terminal. On Windows the sandbox either cannot start without local network access or the launcher fails with `[launch.ps1] Access is denied`; enabling local network access alone is not enough. If your shell tool can request unsandboxed execution, use that for the launcher, `@playwright/cli`, and cleanup. Otherwise, before launching, ask the user once to turn off terminal sandboxing for this session (Permissions picker → "Sandboxing for terminal") and continue after they confirm.
+- Code OSS cannot be launched or driven from a sandboxed agent terminal. On Windows the sandbox either cannot start without local network access or the launcher fails with `[launch.ps1] Access is denied`; enabling local network access alone is not enough. If your shell tool can request unsandboxed execution, use that for the launcher, `@playwright/cli`, and cleanup. Otherwise, before launching, ask once with the `AskQuestion` tool, following the `ask-question` skill: **I'll turn off terminal sandboxing** (Permissions picker → "Sandboxing for terminal") or **Keep sandboxing on**. Continue only after they pick the first.
 
 > The launcher **copies** the source profile to a temp dir and never mutates the original. Each launch gets its own isolated `--user-data-dir` and `--extensions-dir`.
 
@@ -102,7 +102,7 @@ $bootstrap = Join-Path $skillDir 'scripts\bootstrap\bootstrap-profile.ps1'
 
 If the failed launch used a custom `--source-user-data-dir`, pass the same path as `--user-data-dir <path>` on macOS/Linux or `-UserDataDir <path>` on Windows.
 
-The bootstrap script returns only after the persistent Code OSS window's CDP endpoint is ready. It reports a log path and fails with the log tail if the window cannot become usable. Ask the user to sign in to GitHub/Copilot in that window and close it, using **I have signed in** as the acknowledgement choice. On macOS, the user must quit Code OSS completely with Cmd+Q; closing its last window does not stop the application.
+The bootstrap script returns only after the persistent Code OSS window's CDP endpoint is ready. It reports a log path and fails with the log tail if the window cannot become usable. Ask the user to sign in to GitHub/Copilot in that window and close it. Put the acknowledgement on the `AskQuestion` tool, following the `ask-question` skill: **I have signed in** or **I can't sign in this session**. On macOS, the user must quit Code OSS completely with Cmd+Q; closing its last window does not stop the application.
 
 After the user acknowledges, wait for the bootstrap process tree to release the persistent profile before launching again:
 
