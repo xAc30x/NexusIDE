@@ -1317,7 +1317,7 @@ export class AICustomizationListWidget extends Disposable {
 		switch (this.currentSection) {
 			case AICustomizationManagementSection.Agents:
 				title = localize('agents', "Agents");
-				description = localize('agentsDescription', "Configure the AI to adopt different personas tailored to specific development tasks. Each agent has its own instructions, tools, and behavior.");
+				description = localize('agentsDescription', "Custom agents under `.cursor/agents` (and `~/.cursor/agents`) with their own instructions, tools, and behavior.");
 				docsUrl = 'https://code.visualstudio.com/docs/agent-customization/custom-agents?referrer=in-product';
 				learnMoreLabel = localize('learnMoreAgents', "Learn more about custom agents");
 				break;
@@ -2177,7 +2177,7 @@ export class AICustomizationListWidget extends Disposable {
 			case AICustomizationManagementSection.Agents:
 				return {
 					title: localize('noAgents', "No agents yet"),
-					description: localize('createFirstAgent', "Create your first custom agent to get started"),
+					description: localize('createFirstAgent', "Add a Cursor agent under `.cursor/agents` to get started"),
 				};
 			case AICustomizationManagementSection.Skills:
 				return {

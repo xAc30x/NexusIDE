@@ -56,7 +56,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | `.cursorignore` / `.nexusignore` | Done | Index, Instant Grep (including search with no path), every multi-root folder, and Claude PreToolUse for auto-approved path tools; not shell/other MCP |
 | Rules / AGENTS.md / CLAUDE.md | Partial | Nested `AGENTS.md` default-on; root AGENTS.md/CLAUDE.md on; Cursor Rules UX polish TBD |
 | Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
-| Cursor Agents (`.cursor/agents`) | Done | Project + user: `.cursor/agents`, `.nexuside/agents`, `~/.cursor/agents`, `~/.nexuside/agents`; **New Cursor Agent...**, **New Cursor User Agent...** (`~/.cursor/agents`), and **`/create-agent`** prefer plain `.md` |
+| Cursor Agents (`.cursor/agents`) | Done | Project + user: `.cursor/agents`, `.nexuside/agents`, `~/.cursor/agents`, `~/.nexuside/agents`; **New Cursor Agent...**, **New Cursor User Agent...** (`~/.cursor/agents`), and **`/create-agent`** prefer plain `.md`; Customizations → Agents create prefers Cursor agent commands |
 | Cursor Skills (`.cursor/skills`) | Done | Default skill folders include `.cursor/skills`, `.nexuside/skills`, `.codex/skills`, `~/.cursor/skills`, `~/.nexuside/skills`, `~/.codex/skills`; **New Cursor Skill...** and **`/create-skill`** prefer `.cursor/skills/<name>/SKILL.md` |
 | Cursor Hooks (`.cursor/hooks.json`) | Partial | Discovers project and user hooks; overlapping lifecycle events map; Cursor-only events TBD |
 | MCP | Partial | Cursor `.cursor/mcp.json` discovery on by default; Claude host scans Cursor/Nexus MCP; gallery polish TBD |
