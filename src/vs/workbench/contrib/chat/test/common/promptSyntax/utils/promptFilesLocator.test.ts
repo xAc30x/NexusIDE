@@ -2767,6 +2767,10 @@ suite('PromptFilesLocator', () => {
 				[
 					'/Users/legomushroom/repos/vscode/.github/prompts',
 					'/Users/legomushroom/repos/prompts/.github/prompts',
+					'/Users/legomushroom/repos/vscode/.cursor/commands',
+					'/Users/legomushroom/repos/prompts/.cursor/commands',
+					'/Users/legomushroom/repos/vscode/.nexuside/commands',
+					'/Users/legomushroom/repos/prompts/.nexuside/commands',
 					'/Users/legomushroom/repos/vscode/gen/text/nested',
 					'/Users/legomushroom/repos/prompts/gen/text/nested',
 					'/Users/legomushroom/repos/vscode/general',
@@ -2793,6 +2797,8 @@ suite('PromptFilesLocator', () => {
 				await locator.getConfigBasedSourceFolders(PromptsType.prompt),
 				[
 					'/Users/legomushroom/repos/Game [URP] {v2}/.github/prompts',
+					'/Users/legomushroom/repos/Game [URP] {v2}/.cursor/commands',
+					'/Users/legomushroom/repos/Game [URP] {v2}/.nexuside/commands',
 					'/Users/legomushroom/repos/Game [URP] {v2}/general',
 				],
 				'Must find correct prompts.',
@@ -3032,6 +3038,10 @@ suite('PromptFilesLocator', () => {
 				'.claude/settings.json': false,
 				'.claude/settings.local.json': false,
 				'~/.claude/settings.json': false,
+				// disable Cursor / NexusIDE defaults for this assertion
+				'.cursor/hooks.json': false,
+				'.nexuside/hooks.json': false,
+				'~/.cursor/hooks.json': false,
 			};
 			setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 			await mockFiles(fileService, []);
@@ -3055,6 +3065,9 @@ suite('PromptFilesLocator', () => {
 				'.claude/settings.local.json': true,
 				'~/.claude/settings.json': true,
 				'~/.copilot/hooks': true,
+				'.cursor/hooks.json': false,
+				'.nexuside/hooks.json': false,
+				'~/.cursor/hooks.json': false,
 			};
 			setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 			await mockFiles(fileService, []);

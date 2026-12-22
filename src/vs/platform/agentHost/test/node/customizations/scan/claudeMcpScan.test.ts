@@ -49,6 +49,36 @@ suite('claudeMcpScan', () => {
 		assert.deepStrictEqual(servers.map(s => ({ uri: s.uri, name: s.name })), [{ uri: mcp.toString(), name: 'flatSrv' }]);
 	});
 
+	test('scans Cursor workspace and global mcp.json', async () => {
+		const workspaceCursor = await seed('/workspace/.cursor/mcp.json', JSON.stringify({
+			mcpServers: { cursorWs: { command: 'npx', args: ['-y', 'demo'] } },
+		}));
+		const userCursor = await seed('/home/.cursor/mcp.json', JSON.stringify({
+			mcpServers: { cursorUser: { command: 'node', args: ['u.js'] } },
+		}));
+		const nexus = await seed('/workspace/.nexuside/mcp.json', JSON.stringify({
+			nexusSrv: { command: 'nexus-mcp' },
+		}));
+
+		const servers = await scanClaudeMcpServers(workspace, userHome, fileService);
+		assert.deepStrictEqual(
+			servers.map(s => ({ uri: s.uri, name: s.name })).sort((a, b) => a.name.localeCompare(b.name)),
+			[
+				{ uri: userCursor.toString(), name: 'cursorUser' },
+				{ uri: workspaceCursor.toString(), name: 'cursorWs' },
+				{ uri: nexus.toString(), name: 'nexusSrv' },
+			].sort((a, b) => a.name.localeCompare(b.name)),
+		);
+	});
+
+	test('project .mcp.json wins over Cursor when names collide', async () => {
+		const rootMcp = await seed('/workspace/.mcp.json', JSON.stringify({ shared: { command: 'from-root' } }));
+		await seed('/workspace/.cursor/mcp.json', JSON.stringify({ mcpServers: { shared: { command: 'from-cursor' } } }));
+
+		const servers = await scanClaudeMcpServers(workspace, userHome, fileService);
+		assert.deepStrictEqual(servers.map(s => ({ uri: s.uri, name: s.name })), [{ uri: rootMcp.toString(), name: 'shared' }]);
+	});
+
 	test('settings.json without an mcpServers block yields no servers', async () => {
 		await seed('/workspace/.claude/settings.json', JSON.stringify({ model: 'x', permissions: { allow: [] } }));
 		const servers = await scanClaudeMcpServers(workspace, userHome, fileService);
