@@ -5028,8 +5028,8 @@ export class ChatWidget extends Disposable implements IChatWidget {
 			return false;
 		}
 
-		if (currentAgent.kind !== agent.kind) {
-			const chatModeCheck = await this.instantiationService.invokeFunction(handleModeSwitch, currentAgent.kind, agent.kind, this.viewModel?.model.getRequests().length ?? 0, this.viewModel?.model);
+		if (currentAgent.kind !== agent.kind || currentAgent.id !== agent.id) {
+			const chatModeCheck = await this.instantiationService.invokeFunction(handleModeSwitch, currentAgent.kind, agent.kind, this.viewModel?.model.getRequests().length ?? 0, this.viewModel?.model, currentAgent.id, agent.id);
 			if (!chatModeCheck) {
 				return false;
 			}
