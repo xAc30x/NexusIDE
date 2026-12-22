@@ -27,7 +27,7 @@ import { TestContextService } from '../../../../../test/common/workbenchTestServ
 import { IPathService } from '../../../../../services/path/common/pathService.js';
 import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
 import { getAgentFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
-import { getCursorAgentCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { getCursorAgentCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
 
 suite('Cursor agent create command preference', () => {
 	test('Customizations Agents create prefers Cursor project and user commands', () => {
@@ -36,6 +36,59 @@ suite('Cursor agent create command preference', () => {
 	});
 });
 
+
+suite('New Cursor User Skill', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const userHome = URI.file('/home/user');
+	const skillFileUri = URI.joinPath(userHome, '.cursor/skills', 'review-diff', 'SKILL.md');
+	const expectedContent = [
+		'---',
+		'name: review-diff',
+		'description: Describe what this skill does and when to use it. Include keywords that help agents identify relevant tasks.',
+		'---',
+		'',
+		'<!-- Tip: Use /create-skill in chat to generate content with agent assistance -->',
+		'',
+		'Define the functionality provided by this skill, including detailed instructions and examples',
+	].join('\n');
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, skillFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, {
+			input: async () => ' review-diff ',
+			pick: async (items: any) => items[0],
+		});
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(IPathService, new TestPathService(userHome));
+		instantiationService.stub(ICommandService, {
+			executeCommand: async (id: string, args?: unknown) => {
+				const command = CommandsRegistry.getCommand(id)!;
+				await instantiationService.invokeFunction(command.handler, args);
+			},
+		} as any);
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('defaults to ~/.cursor/skills and writes SKILL.md', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), skillFileUri.toString());
+				openedContent = (await fileService.readFile(skillFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_USER_SKILL_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedContent, expectedContent);
+	});
+});
 
 suite('New Cursor User Agent', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
