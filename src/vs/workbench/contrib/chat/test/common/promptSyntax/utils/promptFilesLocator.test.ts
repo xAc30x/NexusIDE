@@ -3038,6 +3038,10 @@ suite('PromptFilesLocator', () => {
 				'.claude/settings.json': false,
 				'.claude/settings.local.json': false,
 				'~/.claude/settings.json': false,
+				// disable Cursor / NexusIDE defaults for this assertion
+				'.cursor/hooks.json': false,
+				'.nexuside/hooks.json': false,
+				'~/.cursor/hooks.json': false,
 			};
 			setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 			await mockFiles(fileService, []);
@@ -3061,6 +3065,9 @@ suite('PromptFilesLocator', () => {
 				'.claude/settings.local.json': true,
 				'~/.claude/settings.json': true,
 				'~/.copilot/hooks': true,
+				'.cursor/hooks.json': false,
+				'.nexuside/hooks.json': false,
+				'~/.cursor/hooks.json': false,
 			};
 			setWorkspaceFolders(['/Users/legomushroom/repos/vscode']);
 			await mockFiles(fileService, []);
