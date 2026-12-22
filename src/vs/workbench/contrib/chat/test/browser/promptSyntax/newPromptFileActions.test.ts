@@ -27,12 +27,19 @@ import { TestContextService } from '../../../../../test/common/workbenchTestServ
 import { IPathService } from '../../../../../services/path/common/pathService.js';
 import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
 import { getAgentFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
-import { getCursorAgentCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { getCursorAgentCreateCommandId, getCursorSkillCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
 
 suite('Cursor agent create command preference', () => {
 	test('Customizations Agents create prefers Cursor project and user commands', () => {
 		assert.strictEqual(getCursorAgentCreateCommandId(false), NEW_CURSOR_AGENT_COMMAND_ID);
 		assert.strictEqual(getCursorAgentCreateCommandId(true), NEW_CURSOR_USER_AGENT_COMMAND_ID);
+	});
+});
+
+suite('Cursor skill create command preference', () => {
+	test('Customizations Skills create prefers Cursor project and user commands', () => {
+		assert.strictEqual(getCursorSkillCreateCommandId(false), NEW_CURSOR_SKILL_COMMAND_ID);
+		assert.strictEqual(getCursorSkillCreateCommandId(true), NEW_CURSOR_USER_SKILL_COMMAND_ID);
 	});
 });
 
