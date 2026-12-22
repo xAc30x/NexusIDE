@@ -18,7 +18,11 @@ import { IQuickInputService } from '../../../../../../platform/quickinput/common
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
 import { ICommandService } from '../../../../../../platform/commands/common/commands.js';
 import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
-import { INewPromptOptions, NEW_CURSOR_SKILL_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { ILogService, NullLogService } from '../../../../../../platform/log/common/log.js';
+import { INotificationService } from '../../../../../../platform/notification/common/notification.js';
+import { IUserDataSyncEnablementService } from '../../../../../../platform/userDataSync/common/userDataSync.js';
+import { getAgentFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
+import { INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
 
 suite('New Cursor Skill', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -70,6 +74,70 @@ suite('New Cursor Skill', () => {
 
 		assert.strictEqual(openedContent, expectedContent);
 		assert.ok(CommandsRegistry.getCommand(NEW_SKILL_COMMAND_ID));
+	});
+});
+
+suite('New Cursor Agent', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const workspaceRoot = URI.file('/workspace');
+	const agentFileUri = URI.joinPath(workspaceRoot, '.cursor/agents/reviewer.md');
+	const expectedContent = [
+		'---',
+		'name: reviewer',
+		'description: Describe what this custom agent does and when to use it.',
+		'---',
+		'',
+		`Define the agent's behavior and instructions.`,
+	].join('\n');
+
+	test('getAgentFileExtensionForFolder uses .md for Cursor agents', () => {
+		assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.cursor/agents')), '.md');
+		assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.nexuside/agents')), '.md');
+		assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.claude/agents')), '.md');
+		assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.github/agents')), undefined);
+	});
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, agentFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, { input: async () => ' reviewer ' });
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(ILogService, new NullLogService());
+		instantiationService.stub(INotificationService, { prompt: () => undefined } as any);
+		instantiationService.stub(ICommandService, {
+			executeCommand: async (id: string, args?: unknown) => {
+				const command = CommandsRegistry.getCommand(id)!;
+				await instantiationService.invokeFunction(command.handler, args);
+			},
+		} as any);
+		instantiationService.stub(IUserDataSyncEnablementService, {
+			isResourceEnablementConfigured: () => true,
+			isEnabled: () => false,
+		} as any);
+		instantiationService.stub(IWorkspaceContextService, {
+			getWorkspace: () => ({ id: 'test', folders: [{ uri: workspaceRoot, name: 'workspace', index: 0 }] }),
+		} as any);
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('defaults to .cursor/agents and writes plain .md Cursor agent body', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), agentFileUri.toString());
+				openedContent = (await fileService.readFile(agentFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_AGENT_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedContent, expectedContent);
+		assert.ok(CommandsRegistry.getCommand(NEW_AGENT_COMMAND_ID));
 	});
 });
 
