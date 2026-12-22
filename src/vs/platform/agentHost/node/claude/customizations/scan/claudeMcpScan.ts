@@ -11,14 +11,19 @@ import { McpServerStatus, type McpServerCustomization, type McpServerState } fro
 /**
  * The JSON files a Claude session reads MCP server declarations from,
  * in precedence order (project before user — first-seen wins).
+ * Includes Cursor project/global MCP manifests so Agent Host Claude surfaces
+ * the same `.cursor/mcp.json` configs NexusIDE discovers in the workbench.
  */
 function claudeMcpFiles(workingDirectory: URI | undefined, userHome: URI): URI[] {
 	const files: URI[] = [];
 	if (workingDirectory) {
 		files.push(URI.joinPath(workingDirectory, '.claude', 'settings.json'));
 		files.push(URI.joinPath(workingDirectory, '.mcp.json'));
+		files.push(URI.joinPath(workingDirectory, '.cursor', 'mcp.json'));
+		files.push(URI.joinPath(workingDirectory, '.nexuside', 'mcp.json'));
 	}
 	files.push(URI.joinPath(userHome, '.claude', 'settings.json'));
+	files.push(URI.joinPath(userHome, '.cursor', 'mcp.json'));
 	return files;
 }
 
@@ -37,7 +42,12 @@ function extractMcpServerMap(uri: URI, raw: unknown): Record<string, unknown> | 
 		const servers = obj.mcpServers;
 		return (servers && typeof servers === 'object' && !Array.isArray(servers)) ? servers as Record<string, unknown> : undefined;
 	}
-	return uri.path.endsWith('.mcp.json') ? obj : undefined;
+	// Bare `.mcp.json` and Cursor/NexusIDE `mcp.json` may be a flat `{ name: config }` map.
+	const path = uri.path;
+	if (path.endsWith('/.mcp.json') || path.endsWith('/.cursor/mcp.json') || path.endsWith('/.nexuside/mcp.json')) {
+		return obj;
+	}
+	return undefined;
 }
 
 /**
