@@ -16,7 +16,7 @@ import { ITextModel, TrackedRangeStickiness } from '../../../../editor/common/mo
 import { ModelDecorationOptions } from '../../../../editor/common/model/textModel.js';
 import { localize, localize2 } from '../../../../nls.js';
 import { registerAction2 } from '../../../../platform/actions/common/actions.js';
-import { IAIService } from '../../../../platform/ai/common/ai.js';
+import { IAgentHostService } from '../../../../platform/agentHost/common/agentService.js';
 import { ContextKeyExpr, IContextKey, IContextKeyService, RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
@@ -76,7 +76,7 @@ interface IInlineEditRequestState {
 
 /**
  * Runs the Ctrl+K inline edit in one editor: the prompt box, the request to
- * Claude in `edit` mode, and the red/green diff. Claude gets no tools and
+ * the Agent Host inline-edit RPC, and the red/green diff. The agent gets no tools and
  * never writes to disk; only Accept changes the editor's text.
  */
 export class NexusInlineEditController extends Disposable implements IEditorContribution {
@@ -98,7 +98,7 @@ export class NexusInlineEditController extends Disposable implements IEditorCont
 		private readonly editor: ICodeEditor,
 		@IContextKeyService contextKeyService: IContextKeyService,
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
-		@IAIService private readonly aiService: IAIService,
+		@IAgentHostService private readonly agentHostService: IAgentHostService,
 		@INotificationService private readonly notificationService: INotificationService,
 		@IWorkspaceTrustManagementService private readonly workspaceTrustManagementService: IWorkspaceTrustManagementService,
 	) {
@@ -159,7 +159,7 @@ export class NexusInlineEditController extends Disposable implements IEditorCont
 	}
 
 	/**
-	 * Sends the request typed in the prompt box and shows Claude's answer as
+	 * Sends the request typed in the prompt box and shows the agent's answer as
 	 * a diff. Problems are shown in the box, which stays open to try again.
 	 */
 	async submit(value: string): Promise<void> {
@@ -174,8 +174,12 @@ export class NexusInlineEditController extends Disposable implements IEditorCont
 			prompt.setReady(instruction.error, true);
 			return;
 		}
-		prompt.setBusy(localize('nexusInlineEdit.busy', "Asking Claude... (Escape to cancel)"));
-		const reply = await requestInlineEdit(this.aiService, buildInlineEditPrompt(target, instruction.instruction, model.getLanguageId()), cts.token);
+		prompt.setBusy(localize('nexusInlineEdit.busy', "Asking the agent... (Escape to cancel)"));
+		const reply = await requestInlineEdit(this.agentHostService, {
+			resource: model.uri,
+			languageId: model.getLanguageId(),
+			prompt: buildInlineEditPrompt(target, instruction.instruction, model.getLanguageId()),
+		}, cts.token);
 		if (cts.token.isCancellationRequested || this.session.value !== store) {
 			return;
 		}
@@ -185,19 +189,19 @@ export class NexusInlineEditController extends Disposable implements IEditorCont
 		}
 		const code = extractInlineEditCode(reply.value);
 		if (code === undefined) {
-			prompt.setReady(localize('nexusInlineEdit.noCode', "Claude's reply had no code. Try again or reword the request."), true);
+			prompt.setReady(localize('nexusInlineEdit.noCode', "The agent's reply had no code. Try again or reword the request."), true);
 			return;
 		}
 		const range = pending.getRange(0);
 		const lines = range ? model.getValueInRange(new Range(range.startLineNumber, 1, range.endLineNumber, model.getLineMaxColumn(range.endLineNumber))) : undefined;
 		if (!range || lines?.replace(/\r\n?/g, '\n') !== target.selection) {
 			this.close();
-			this.notificationService.info(localize('nexusInlineEdit.changed', "The selected lines changed while Claude was working, so the suggestion was dropped. Press Ctrl+K to try again."));
+			this.notificationService.info(localize('nexusInlineEdit.changed', "The selected lines changed while the agent was working, so the suggestion was dropped. Press Ctrl+K to try again."));
 			return;
 		}
 		const plan = planInlineDiff(range.startLineNumber, target.selection.split('\n'), code);
 		if (!plan) {
-			prompt.setReady(localize('nexusInlineEdit.noChange', "Claude suggested no changes."), false);
+			prompt.setReady(localize('nexusInlineEdit.noChange', "The agent suggested no changes."), false);
 			return;
 		}
 		this.showDiff(store, range.startLineNumber, range.endLineNumber, code, plan);
@@ -237,7 +241,7 @@ registerAction2(class extends EditorAction2 {
 	constructor() {
 		super({
 			id: NEXUS_INLINE_EDIT_START,
-			title: localize2('nexusInlineEdit.start', "Edit Selection with Claude"),
+			title: localize2('nexusInlineEdit.start', "Edit Selection with Agent"),
 			category: localize2('nexusInlineEdit.category', "NexusIDE"),
 			f1: true,
 			precondition: ContextKeyExpr.and(EditorContextKeys.writable, WorkspaceTrustContext.IsTrusted),

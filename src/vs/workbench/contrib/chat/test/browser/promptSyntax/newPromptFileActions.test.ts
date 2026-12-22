@@ -16,7 +16,62 @@ import { TestInstantiationService } from '../../../../../../platform/instantiati
 import { IOpenerService } from '../../../../../../platform/opener/common/opener.js';
 import { IQuickInputService } from '../../../../../../platform/quickinput/common/quickInput.js';
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
-import { INewPromptOptions, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { ICommandService } from '../../../../../../platform/commands/common/commands.js';
+import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
+import { INewPromptOptions, NEW_CURSOR_SKILL_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+
+suite('New Cursor Skill', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const workspaceRoot = URI.file('/workspace');
+	const skillFileUri = URI.joinPath(workspaceRoot, '.cursor/skills', 'review-diff', 'SKILL.md');
+	const expectedContent = [
+		'---',
+		'name: review-diff',
+		'description: Describe what this skill does and when to use it. Include keywords that help agents identify relevant tasks.',
+		'---',
+		'',
+		'<!-- Tip: Use /create-skill in chat to generate content with agent assistance -->',
+		'',
+		'Define the functionality provided by this skill, including detailed instructions and examples',
+	].join('\n');
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, skillFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, { input: async () => ' review-diff ' });
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(ICommandService, {
+			executeCommand: async (id: string, args?: unknown) => {
+				const command = CommandsRegistry.getCommand(id)!;
+				await instantiationService.invokeFunction(command.handler, args);
+			},
+		} as any);
+		instantiationService.stub(IWorkspaceContextService, {
+			getWorkspace: () => ({ id: 'test', folders: [{ uri: workspaceRoot, name: 'workspace', index: 0 }] }),
+		} as any);
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('defaults to .cursor/skills and writes SKILL.md', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), skillFileUri.toString());
+				openedContent = (await fileService.readFile(skillFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_SKILL_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedContent, expectedContent);
+		assert.ok(CommandsRegistry.getCommand(NEW_SKILL_COMMAND_ID));
+	});
+});
 
 suite('New skill file', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
