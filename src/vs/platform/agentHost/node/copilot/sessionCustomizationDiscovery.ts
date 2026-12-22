@@ -124,9 +124,21 @@ const fixedDiscoveryFiles: { workspace: IFixedDiscoveryFile[]; user: IFixedDisco
 	workspace: [
 		{ path: ['.github', 'copilot'], filenames: ['settings.json', 'settings.local.json'], type: DiscoveredType.Hook },
 		{ path: ['.claude'], filenames: ['settings.json', 'settings.local.json'], type: DiscoveredType.Hook },
+		// Cursor / NexusIDE single-file hooks (watched for rediscovery; not passed as
+		// Copilot hookDirectories — `.cursor/` holds non-hook JSON too).
+		{ path: ['.cursor'], filenames: ['hooks.json'], type: DiscoveredType.Hook },
+		{ path: ['.nexuside'], filenames: ['hooks.json'], type: DiscoveredType.Hook },
 	],
-	user: [],
+	user: [
+		{ path: ['.cursor'], filenames: ['hooks.json'], type: DiscoveredType.Hook },
+	],
 };
+
+/** Project/user single-file hooks that mirror Cursor's `.cursor/hooks.json` layout. */
+const CURSOR_COMPAT_HOOK_FILES: readonly (readonly string[])[] = [
+	['.cursor', 'hooks.json'],
+	['.nexuside', 'hooks.json'],
+];
 
 interface IDiscoveredRuntimeHooks {
 	/** The hooks the runtime loaded, or a failed discovery with no hooks. */
@@ -1353,9 +1365,10 @@ export class SessionCustomizationDiscovery extends Disposable {
 
 /**
  * Resolves `true` if a hook file (`*.json`) exists anywhere under
- * `<workingDirectory>/.github/hooks/`, else `false`; a missing directory is a
- * definitive `false`, but any other IO failure is rethrown so the caller can fail
- * open, and the optional {@link token} aborts the scan.
+ * `<workingDirectory>/.github/hooks/`, or if a Cursor/NexusIDE `hooks.json`
+ * file is present, else `false`; a missing directory is a definitive `false`,
+ * but any other IO failure is rethrown so the caller can fail open, and the
+ * optional {@link token} aborts the scan.
  */
 export async function workspaceDirectoryHasHooks(fileService: IFileService, workingDirectory: URI, token: CancellationToken = CancellationToken.None): Promise<boolean> {
 	// Linked to the caller's token so external cancellation aborts the scan, and
@@ -1392,8 +1405,27 @@ export async function workspaceDirectoryHasHooks(fileService: IFileService, work
 			.filter(child => child.isDirectory)
 			.map(child => containsHook(child.resource, depth + 1)));
 	};
+	const hasCursorCompatHookFile = async (): Promise<boolean> => {
+		for (const segments of CURSOR_COMPAT_HOOK_FILES) {
+			throwIfCancelled(token);
+			try {
+				const stat = await fileService.resolve(joinPath(workingDirectory, ...segments), { resolveMetadata: false });
+				if (stat.isFile) {
+					return true;
+				}
+			} catch (err) {
+				if (toFileOperationResult(err as Error) !== FileOperationResult.FILE_NOT_FOUND) {
+					throw err;
+				}
+			}
+		}
+		return false;
+	};
 	try {
 		await containsHook(joinPath(workingDirectory, '.github', 'hooks'), 0);
+		if (!found && !discoveryCts.token.isCancellationRequested) {
+			found = await hasCursorCompatHookFile();
+		}
 	} finally {
 		// Cancel (not merely dispose) so that if a branch threw, sibling scans
 		// still in flight wind down instead of leaking outstanding recursive IO
@@ -1409,7 +1441,8 @@ export async function workspaceDirectoryHasHooks(fileService: IFileService, work
 }
 
 /**
- * Lists the hook files (`*.json`) anywhere under `<workingDirectory>/.github/hooks/`. A missing directory has none;
+ * Lists the hook files (`*.json`) anywhere under `<workingDirectory>/.github/hooks/`,
+ * plus Cursor/NexusIDE `hooks.json` files when present. A missing directory has none;
  * any other IO failure is rethrown.
  */
 export async function listWorkspaceHookFiles(fileService: IFileService, workingDirectory: URI, token: CancellationToken = CancellationToken.None): Promise<URI[]> {
@@ -1434,5 +1467,19 @@ export async function listWorkspaceHookFiles(fileService: IFileService, workingD
 		}
 	};
 	await collect(joinPath(workingDirectory, '.github', 'hooks'), 0);
+	for (const segments of CURSOR_COMPAT_HOOK_FILES) {
+		throwIfCancelled(token);
+		const uri = joinPath(workingDirectory, ...segments);
+		try {
+			const stat = await fileService.resolve(uri, { resolveMetadata: false });
+			if (stat.isFile) {
+				files.push(uri);
+			}
+		} catch (err) {
+			if (toFileOperationResult(err as Error) !== FileOperationResult.FILE_NOT_FOUND) {
+				throw err;
+			}
+		}
+	}
 	return files.sort((a, b) => compareStrings(a.toString(), b.toString()));
 }
