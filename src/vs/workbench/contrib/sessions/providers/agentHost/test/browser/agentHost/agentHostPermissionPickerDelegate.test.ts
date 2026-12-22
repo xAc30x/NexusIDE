@@ -516,7 +516,7 @@ suite('AgentHostPermissionPickerDelegate', () => {
 			container: true,
 			label: 'Sandboxing in Dev Container',
 			sandboxGuidance: true,
-			hover: 'Copilot asks before running tools unless your configured settings allow the tool.',
+			hover: 'The agent asks before running tools unless your configured settings allow the tool.',
 		});
 	});
 
@@ -1159,7 +1159,7 @@ suite('AgentHostPermissionPickerDelegate', () => {
 
 		assert.strictEqual(
 			delegate.getPermissionLevelHover(ChatPermissionLevel.AutoApprove, getPermissionLevelMeta(ChatPermissionLevel.AutoApprove)),
-			'Copilot runs all tools without asking for approval.'
+			'The agent runs all tools without asking for approval.'
 		);
 	});
 
