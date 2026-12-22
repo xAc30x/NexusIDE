@@ -167,6 +167,10 @@ suite('aiCustomizationWelcomePagePromptLaunchers', () => {
 			nestedButtons: 0,
 			selectedSections: [AICustomizationManagementSection.Agents],
 		});
+		assert.ok(
+			card?.querySelector('.welcome-prompts-card-description')?.textContent?.includes('.cursor/agents'),
+			'Agents welcome card should mention .cursor/agents',
+		);
 		const skillsCard = cards.find(candidate => candidate.getAttribute('aria-label') === 'Open Skills');
 		assert.ok(
 			skillsCard?.querySelector('.welcome-prompts-card-description')?.textContent?.includes('.cursor/skills'),
