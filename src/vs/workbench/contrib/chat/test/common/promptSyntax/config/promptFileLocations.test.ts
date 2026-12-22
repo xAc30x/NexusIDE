@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_PROMPT_SOURCE_FOLDERS, getAgentFileExtensionForFolder, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, CODEX_SKILLS_SOURCE_FOLDER, CODEX_USER_SKILLS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_HOOKS_FILE, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_HOOKS_FILE, CURSOR_USER_SKILLS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_HOOK_FILE_PATHS, DEFAULT_PROMPT_SOURCE_FOLDERS, DEFAULT_SKILL_SOURCE_FOLDERS, getAgentFileExtensionForFolder, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_HOOKS_FILE, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
@@ -280,6 +280,15 @@ suite('promptFileLocations', function () {
 		});
 	});
 
+	suite('DEFAULT_HOOK_FILE_PATHS', () => {
+		test('includes Cursor and NexusIDE hooks.json paths by default', () => {
+			const paths = DEFAULT_HOOK_FILE_PATHS.map(folder => folder.path);
+			assert.ok(paths.includes(CURSOR_HOOKS_FILE));
+			assert.ok(paths.includes(NEXUS_HOOKS_FILE));
+			assert.ok(paths.includes(CURSOR_USER_HOOKS_FILE));
+		});
+	});
+
 	suite('DEFAULT_PROMPT_SOURCE_FOLDERS', () => {
 		test('includes Cursor and NexusIDE command paths by default', () => {
 			assert.deepStrictEqual(DEFAULT_PROMPT_SOURCE_FOLDERS.map(folder => folder.path), [
@@ -311,6 +320,18 @@ suite('promptFileLocations', function () {
 			assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.nexuside/agents')), '.md');
 			assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.claude/agents')), '.md');
 			assert.strictEqual(getAgentFileExtensionForFolder(URI.file('/workspace/.github/agents')), undefined);
+		});
+	});
+
+	suite('DEFAULT_SKILL_SOURCE_FOLDERS', () => {
+		test('includes Cursor, NexusIDE, and Codex skill paths by default', () => {
+			const paths = DEFAULT_SKILL_SOURCE_FOLDERS.map(folder => folder.path);
+			assert.ok(paths.includes(CURSOR_SKILLS_SOURCE_FOLDER));
+			assert.ok(paths.includes(NEXUS_SKILLS_SOURCE_FOLDER));
+			assert.ok(paths.includes(CODEX_SKILLS_SOURCE_FOLDER));
+			assert.ok(paths.includes(CURSOR_USER_SKILLS_SOURCE_FOLDER));
+			assert.ok(paths.includes(NEXUS_USER_SKILLS_SOURCE_FOLDER));
+			assert.ok(paths.includes(CODEX_USER_SKILLS_SOURCE_FOLDER));
 		});
 	});
 });
