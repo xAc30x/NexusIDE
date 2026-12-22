@@ -341,6 +341,36 @@ suite('claudeSdkOptions / buildOptions plugins projection', () => {
 		});
 	});
 
+	test('PreToolUse awaits an async host restriction', async () => {
+		const opts = await buildOptions({
+			...input(undefined),
+			onPreToolUse: async (toolName) => ({
+				continue: false,
+				stopReason: `async:${toolName}`,
+			}),
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.PreToolUse?.[0].hooks[0];
+		const result = await hook?.({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: '/work/secrets/token.env' },
+			tool_use_id: 'tool-2',
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+		}, undefined, { signal: new AbortController().signal });
+
+		assert.deepStrictEqual(result, {
+			continue: false,
+			stopReason: 'async:Read',
+		});
+	});
+
+	test('built-in Grep and Glob stay disallowed so Instant Grep owns search', async () => {
+		const opts = await buildOptions(input(undefined), proxyTransport, () => { });
+		assert.deepStrictEqual(opts.disallowedTools, ['WebSearch', 'Grep', 'Glob']);
+	});
+
 	test('proxy transport sets ANTHROPIC_BASE_URL + per-session ANTHROPIC_AUTH_TOKEN', async () => {
 		const opts = await buildOptions(input(undefined), proxyTransport, () => { });
 		const env = (opts.settings as { env?: Record<string, string> }).env ?? {};

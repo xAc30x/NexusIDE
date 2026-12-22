@@ -25,6 +25,7 @@ import './agentHost/agentHostWorktreeSendChoice.js';
 import './agentHost/agentHostNewChatActions.js';
 import './agentHost/agentHostModeSynchronizer.js';
 import './agentHost/agentHostPlanPermissionSynchronizer.js';
+import './agentHost/agentHostDebugModeSynchronizer.js';
 import { ChatSessionArchiveActionWordingSettingId, getChatSessionArchiveActionWording } from '../../../../../platform/chat/common/sessionArchiveActions.js';
 import { IWorkbenchEnvironmentService } from '../../../../services/environment/common/environmentService.js';
 

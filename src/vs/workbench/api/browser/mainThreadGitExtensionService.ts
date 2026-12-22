@@ -178,6 +178,14 @@ export class MainThreadGitExtensionService extends Disposable implements MainThr
 		await this._proxy.$commitFiles(handle, [...files], message, options);
 	}
 
+	async createWorktree(root: URI, branch: string, path?: URI): Promise<URI> {
+		const handle = this._repositoryHandles.get(root);
+		if (handle === undefined) {
+			throw new Error(`Git repository is not open: ${root.toString()}`);
+		}
+		return URI.revive(await this._proxy.$createWorktree(handle, branch, path));
+	}
+
 	async $onDidChangeRepository(handle: number): Promise<void> {
 		const repository = this._repositories.get(handle);
 		if (!repository) {
