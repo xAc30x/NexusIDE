@@ -32,13 +32,16 @@ import { INotificationService } from '../../../../../../platform/notification/co
 import { CHAT_CARD_LARGE_CLASS, chatCardButtonStyles } from '../chatCard.js';
 import { IMarkdownRendererService } from '../../../../../../platform/markdown/browser/markdownRenderer.js';
 import { defaultButtonStyles } from '../../../../../../platform/theme/browser/defaultStyles.js';
+import { ICommandService } from '../../../../../../platform/commands/common/commands.js';
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
 import { IAgentEditorCommentsBridge } from '../../../../../services/agentEditorComments/common/agentEditorComments.js';
 import { ITextFileService } from '../../../../../services/textfile/common/textfiles.js';
 import { IChatPlanApprovalAction, IChatPlanReview, IChatPlanReviewResult } from '../../../common/chatService/chatService.js';
+import { isInWorkspacePlansFolder } from '../../../common/cursorPlans.js';
 import { IPlanReviewFeedbackItem, IPlanReviewFeedbackService } from '../../planReviewFeedback/planReviewFeedbackService.js';
 import { ChatPlanReviewData } from '../../../common/model/chatProgressTypes/chatPlanReviewData.js';
 import { IChatRendererContent } from '../../../common/model/chatViewModel.js';
+import { SAVE_PLAN_TO_WORKSPACE_COMMAND_ID } from '../../actions/savePlanToWorkspaceActions.js';
 import { ChatTreeItem } from '../../chat.js';
 import { IChatContentPart } from './chatContentParts.js';
 import { ChatCollapsibleContentPart } from './chatCollapsibleContentPart.js';
@@ -103,6 +106,7 @@ export class ChatPlanReviewPart extends Disposable implements IChatContentPart {
 		@IModelService private readonly _modelService: IModelService,
 		@IFileService private readonly _fileService: IFileService,
 		@INotificationService private readonly _notificationService: INotificationService,
+		@ICommandService private readonly _commandService: ICommandService,
 	) {
 		super();
 
@@ -193,7 +197,8 @@ export class ChatPlanReviewPart extends Disposable implements IChatContentPart {
 
 		// Review button — opens the plan file and enters feedback mode.
 		if (review.planUri) {
-			const fileName = basename(URI.revive(review.planUri));
+			const planUri = URI.revive(review.planUri);
+			const fileName = basename(planUri);
 			const reviewButtonTooltip = review.canProvideFeedback
 				? localize('chat.planReview.reviewTooltip', 'Review {0}', fileName)
 				: localize('chat.planReview.openTooltip', 'Open {0}', fileName);
@@ -201,6 +206,15 @@ export class ChatPlanReviewPart extends Disposable implements IChatContentPart {
 			reviewButton.element.classList.add('chat-card-icon-button', 'chat-card-icon-button-padded', 'chat-plan-review-title-button', 'chat-plan-review-review-button');
 			this._reviewButton = reviewButton;
 			this._register(reviewButton.onDidClick(() => void this.enterReviewMode()));
+
+			// Cursor-shaped Save to Workspace — copy plan into `.cursor/plans`.
+			if (!isInWorkspacePlansFolder(planUri)) {
+				const saveTooltip = localize('chat.planReview.saveToWorkspaceTooltip', 'Save plan to workspace');
+				const saveButton = this._register(new Button(this._titleActionsEl, { ...chatCardButtonStyles, secondary: true, supportIcons: true, title: saveTooltip, ariaLabel: saveTooltip }));
+				saveButton.element.classList.add('chat-card-icon-button', 'chat-card-icon-button-padded', 'chat-plan-review-title-button', 'chat-plan-review-save-button');
+				saveButton.label = localize('chat.planReview.saveToWorkspace', 'Save to Workspace');
+				this._register(saveButton.onDidClick(() => void this._commandService.executeCommand(SAVE_PLAN_TO_WORKSPACE_COMMAND_ID, planUri)));
+			}
 		}
 
 		// Chevron collapse toggle.
