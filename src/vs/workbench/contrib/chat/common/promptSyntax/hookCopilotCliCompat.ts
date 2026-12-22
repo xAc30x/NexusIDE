@@ -32,6 +32,52 @@ export function resolveCopilotCliHookType(name: string): HookType | undefined {
 }
 
 /**
+ * Cursor `.cursor/hooks.json` event names. Lifecycle aliases that overlap Copilot CLI
+ * stay out of {@link HOOKS_BY_TARGET} so reverse lookup still exports Copilot CLI names
+ * (`agentStop`, `userPromptSubmitted`). Overlapping aliases, shell, file, before/after MCP,
+ * afterAgentResponse, and workspaceOpen also live in Agent Host `HOOK_TYPE_MAP` so Copilot
+ * SessionHooks can execute them. afterAgentThought and Tab remain discovery-only until
+ * dedicated runtime firing.
+ *
+ * @see https://cursor.com/docs/hooks
+ */
+export function resolveCursorHookType(name: string): HookType | undefined {
+	switch (name) {
+		case 'stop':
+			return HookType.Stop;
+		case 'beforeSubmitPrompt':
+			return HookType.UserPromptSubmit;
+		case 'postToolUseFailure':
+			// Cursor names tool failures separately; Copilot CLI uses errorOccurred.
+			return HookType.ErrorOccurred;
+		case 'beforeShellExecution':
+			return HookType.BeforeShellExecution;
+		case 'afterShellExecution':
+			return HookType.AfterShellExecution;
+		case 'beforeMCPExecution':
+			return HookType.BeforeMCPExecution;
+		case 'afterMCPExecution':
+			return HookType.AfterMCPExecution;
+		case 'beforeReadFile':
+			return HookType.BeforeReadFile;
+		case 'afterFileEdit':
+			return HookType.AfterFileEdit;
+		case 'afterAgentResponse':
+			return HookType.AfterAgentResponse;
+		case 'afterAgentThought':
+			return HookType.AfterAgentThought;
+		case 'beforeTabFileRead':
+			return HookType.BeforeTabFileRead;
+		case 'afterTabFileEdit':
+			return HookType.AfterTabFileEdit;
+		case 'workspaceOpen':
+			return HookType.WorkspaceOpen;
+		default:
+			return undefined;
+	}
+}
+
+/**
  * Gets the Copilot CLI hook type name for a given abstract HookType.
  * Returns undefined if the hook type is not supported in Copilot CLI.
  */

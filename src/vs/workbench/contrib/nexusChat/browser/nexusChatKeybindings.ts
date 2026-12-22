@@ -19,9 +19,11 @@ export const NEXUS_OPEN_CHAT_COMMAND_ID = 'workbench.action.chat.open';
 
 /**
  * Same id as `getOpenChatActionIdForMode(ChatMode.Agent)` — Open Chat (Agent).
- * Cursor's Ctrl/Cmd+I opens Composer / Agent; NexusIDE maps it here.
+ * Builtin Agent's name is the kind `agent`, so the registered command is
+ * `workbench.action.chat.openagent`. Cursor's Ctrl/Cmd+I opens Composer /
+ * Agent; NexusIDE maps it here.
  */
-export const NEXUS_OPEN_AGENT_COMMAND_ID = 'workbench.action.chat.openAgent';
+export const NEXUS_OPEN_AGENT_COMMAND_ID = 'workbench.action.chat.openagent';
 
 /** Same id as upstream Add Selection to Chat. */
 export const NEXUS_ATTACH_SELECTION_COMMAND_ID = 'workbench.action.chat.attachSelection';

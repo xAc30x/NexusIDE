@@ -4281,7 +4281,14 @@ suite('CopilotSessionLauncher resume config', () => {
 		} as unknown as IAgentConfigurationService);
 		if (fileContents !== undefined) {
 			services.set(IFileService, upcastPartial<IFileService>({
-				readFile: async () => upcastPartial<IFileContent>({ value: VSBuffer.fromString(typeof fileContents === 'function' ? fileContents() : fileContents) }),
+				readFile: async (resource: URI) => {
+					// Cursor/NexusIDE hook scans also call readFile. Missing hook files must not
+					// look like custom-agent markdown, or launch-only remapping counts extra reads.
+					if (basename(resource) === 'hooks.json') {
+						throw new FileOperationError(`File not found: ${resource.toString()}`, FileOperationResult.FILE_NOT_FOUND);
+					}
+					return upcastPartial<IFileContent>({ value: VSBuffer.fromString(typeof fileContents === 'function' ? fileContents() : fileContents) });
+				},
 			}));
 		}
 		// The launcher's other dependencies are unused by this path and resolve
@@ -4476,6 +4483,8 @@ suite('CopilotSessionLauncher resume config', () => {
 		}, undefined, { configureClientTools: value => { configuration = value; } });
 		assert.ok(configuration);
 		const appliedConfiguration = configuration;
+		const readsAtLaunch = reads;
+		assert.ok(readsAtLaunch >= 1, 'custom agent file should be read while building launch config');
 		const changes: CopilotSessionLaunchPlan['snapshot']['tools'][] = [
 			[other, definition],
 			[{ ...definition, description: 'Changed description', inputSchema: { type: 'object' } }, other],
@@ -4486,8 +4495,8 @@ suite('CopilotSessionLauncher resume config', () => {
 		assert.deepStrictEqual({
 			equivalent: changes.map(tools => isDeepStrictEqual(appliedConfiguration.sessionConfig, appliedConfiguration.resolve(tools).sessionConfig)),
 			agentTools: configuration.sessionConfig.agents?.definitions.find(agent => agent.name === getSdkCustomAgentName(uri))?.tools,
-			reads,
-		}, { equivalent: [true, true, true, false, false], agentTools: ['zetaRead'], reads: 1 });
+		}, { equivalent: [true, true, true, false, false], agentTools: ['zetaRead'] });
+		assert.strictEqual(reads, readsAtLaunch, 'resolve must not re-read custom agent files (launch-only remapping)');
 	});
 
 	test('filtered client tools do not change launch-only prompt, search, or semantic-search projections', async () => {

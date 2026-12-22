@@ -15,11 +15,12 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Ask mode (read-only) | Done | Upstream + Agent Host |
 | Agent mode (edit/tools) | Done | Default doer; Claude first |
 | Plan mode | Done | Builtin `plan`; Claude `permissionMode: plan`; plan card accept |
+| Save Plan to Workspace | Done | Plan review **Save to Workspace** copies into `.cursor/plans` without overwriting (`plan-2.md`); command palette finds the current plan or says there is none |
 | Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |
-| Shift+Tab mode cycle | Partial | Upstream mode cycling; verify Debug is included |
-| Mode-specific context | Partial | Plan/Debug use host seams; Cursor isolates context per mode |
+| Shift+Tab mode cycle | Done | Shift+Tab in chat input cycles Agent → Plan → Debug → Ask; Debug is a builtin mode |
+| Mode-specific context | Partial | Debug: new chat when crossing Debug with history (host debug-loop + logs stay isolated); Plan isolation TBD |
 | Ctrl/Cmd+L open chat | Done | NexusIDE keybinding outside a chat session; beats Expand Line Selection; inside the chat, upstream New Chat keeps Ctrl/Cmd+L (DEV-14) |
-| Ctrl/Cmd+I open Agent | Done | NexusIDE keybinding (Composer); beats Inline Chat; yields chat-input dictation |
+| Ctrl/Cmd+I open Agent | Done | Binds registered `workbench.action.chat.openagent`; beats Inline Chat; yields chat-input dictation |
 | Ctrl/Cmd+Shift+L add selection | Done | NexusIDE keybinding; beats Select All Occurrences while editor text focused |
 | Ctrl/Cmd+R new chat | Done | NexusIDE keybinding in chat session; beats Reload Window; Ctrl/Cmd+N remains upstream |
 | Ctrl/Cmd+Alt+/ model toggle | Done | NexusIDE keybinding switches to next model while a chat session has focus |
@@ -39,8 +40,8 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Cmd/Ctrl+K inline edit | Partial | Agent Host RPC + Anthropic/Copilot; Claude CLI fallback until host always available |
-| Composer via Ctrl/Cmd+I | Done | Opens Agent chat; same chord as Cursor Composer |
+| Cmd/Ctrl+K inline edit | Done | Agent Host one-shot RPC only (ADR 0003); no Claude CLI / IAIService fallback |
+| Composer via Ctrl/Cmd+I | Done | Opens Agent chat via registered `workbench.action.chat.openagent`; same chord as Cursor Composer |
 | Multi-file Agent edits | Done | Agent Host tools + review |
 | Apply / Accept / Reject diffs | Done | Inline and agent review paths |
 
@@ -52,8 +53,12 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Codebase index (lexical) | Done | Tree-sitter + TF-IDF + SQLite; trust + ignore rules |
 | Codebase index (embeddings) | Partial | Mix TF-IDF + `/v1/embeddings` when `chat.agentHost.codebaseIndex.embeddingsUrl` (or `NEXUS_CODEBASE_EMBEDDINGS_URL`) is set; lexical-only otherwise |
 | Instant Grep / fast search | Done | Shared host service |
-| `.cursorignore` / `.nexusignore` | Done | Index and Instant Grep |
+| `.cursorignore` / `.nexusignore` | Done | Index, Instant Grep (including search with no path), every multi-root folder, and Claude PreToolUse for auto-approved path tools; not shell/other MCP |
 | Rules / AGENTS.md / CLAUDE.md | Partial | Nested `AGENTS.md` default-on; root AGENTS.md/CLAUDE.md on; Cursor Rules UX polish TBD |
+| Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
+| Cursor Agents (`.cursor/agents`) | Done | Project + user: `.cursor/agents`, `.nexuside/agents`, `~/.cursor/agents`, `~/.nexuside/agents`; **New Cursor Agent...**, **New Cursor User Agent...** (`~/.cursor/agents`), and **`/create-agent`** prefer plain `.md`; Customizations → Agents create prefers Cursor agent commands; welcome card copy uses `.cursor/agents` |
+| Cursor Skills (`.cursor/skills`) | Done | Default skill folders include `.cursor/skills`, `.nexuside/skills`, `.codex/skills`, `~/.cursor/skills`, `~/.nexuside/skills`, `~/.codex/skills`; **New Cursor Skill...** and **`/create-skill`** prefer `.cursor/skills/<name>/SKILL.md`; **New Cursor User Skill...** creates `~/.cursor/skills/<name>/SKILL.md`; Customizations → Skills create prefers Cursor skill commands; welcome card copy uses `.cursor/skills` |
+| Cursor Hooks (`.cursor/hooks.json`) | Partial | Discovers project and user hooks; overlapping lifecycle events map, including `stop`, `beforeSubmitPrompt`, `postToolUseFailure`, `beforeShellExecution`, `afterShellExecution`, `beforeMCPExecution`, `afterMCPExecution`, `beforeReadFile`, `afterFileEdit`, `afterAgentResponse`, `afterAgentThought`, `beforeTabFileRead`, `afterTabFileEdit`, and `workspaceOpen`; Agent Host detects `.cursor`/`.nexuside` hooks.json for folder picker / inventory; Copilot SessionHooks run overlapping lifecycle aliases (`sessionStart`/`stop`/`beforeSubmitPrompt`/`postToolUseFailure`/shared Copilot names), honor Cursor `beforeSubmitPrompt` deny (`continue: false` / exit 2 → SDK `decision: "block"`), shell before/after (`beforeShellExecution`/`afterShellExecution` filtered onto bash/powershell/local_shell tools), `beforeMCPExecution` (`onPreMcpToolCall`), `afterMCPExecution` (tracked MCP PostToolUse), file before/after (`beforeReadFile`/`afterFileEdit` filtered onto view and edit/create/apply_patch tools), `afterAgentResponse` (`onAgentStop`), and `workspaceOpen` (once at session start) from `.cursor`/`.nexuside`/`~/.cursor` hooks.json — not as `hookDirectories`. afterAgentThought/Tab events still discovery-only |
 | MCP | Partial | Cursor `.cursor/mcp.json` discovery on by default; Claude host scans Cursor/Nexus MCP; gallery polish TBD |
 
 ## Autocomplete and agents

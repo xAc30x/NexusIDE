@@ -774,6 +774,45 @@ export function isBuiltinChatMode(mode: IChatMode): boolean {
 }
 
 /**
+ * Whether a mode can be used in a session whose type targets custom agents of `customAgentTarget`,
+ * such as an Agent Host chat. Of the builtin modes, Agent, Plan and Debug are offered: Plan and
+ * Debug keep {@link ChatModeKind.Agent} and are carried to the host as session metadata. Ask and
+ * Edit are not. A custom agent must match the target or have no target.
+ *
+ * The mode picker, the Shift+Tab cycle and the session-type check of the chat input share this
+ * rule, so a mode that one of them offers is never reset or hidden by another.
+ */
+export function isModeAvailableForCustomAgentTarget(mode: IChatMode, customAgentTarget: Target): boolean {
+	if (mode.isBuiltin) {
+		return mode.id === ChatMode.Agent.id || mode.id === ChatMode.Plan.id || mode.id === ChatMode.Debug.id;
+	}
+	const modeTarget = mode.target.get();
+	return modeTarget === customAgentTarget || modeTarget === Target.Undefined;
+}
+
+/**
+ * Next mode for Shift+Tab / "Switch to Next Agent": walks builtin modes (Agent → Plan →
+ * Debug → Ask → Edit when the session is empty) then custom agents. Edit is skipped once
+ * the chat already has requests, matching {@link ToggleChatModeAction}. When the session
+ * type has a custom agent target, only the modes that
+ * {@link isModeAvailableForCustomAgentTarget} allows are visited, as in the mode picker.
+ */
+export function getNextChatModeInCycle(modes: IChatModes, currentModeId: string, requestCount: number, customAgentTarget: Target = Target.Undefined): IChatMode {
+	const candidates = [
+		...modes.builtin.filter(mode => mode.kind !== ChatModeKind.Edit || requestCount === 0),
+		...(modes.custom ?? []),
+	];
+	const flat = customAgentTarget === Target.Undefined
+		? candidates
+		: candidates.filter(mode => isModeAvailableForCustomAgentTarget(mode, customAgentTarget));
+	if (flat.length === 0) {
+		return modes.builtin[0] ?? ChatMode.Ask;
+	}
+	const curModeIndex = flat.findIndex(mode => mode.id === currentModeId);
+	return flat[(curModeIndex + 1) % flat.length];
+}
+
+/**
  * Returns a telemetry-safe mode name. User/local mode names are hashed
  * to avoid leaking PII; builtin and extension mode names are returned as-is.
  */

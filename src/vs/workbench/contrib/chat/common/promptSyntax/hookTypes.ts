@@ -21,6 +21,28 @@ export enum HookType {
 	SubagentStop = 'SubagentStop',
 	Stop = 'Stop',
 	ErrorOccurred = 'ErrorOccurred',
+	/** Cursor beforeShellExecution — before a shell/terminal command runs. */
+	BeforeShellExecution = 'BeforeShellExecution',
+	/** Cursor afterShellExecution — after a shell/terminal command finishes. */
+	AfterShellExecution = 'AfterShellExecution',
+	/** Cursor beforeMCPExecution — before an MCP tool runs. */
+	BeforeMCPExecution = 'BeforeMCPExecution',
+	/** Cursor afterMCPExecution — after an MCP tool finishes. */
+	AfterMCPExecution = 'AfterMCPExecution',
+	/** Cursor beforeReadFile — before the agent reads a file. */
+	BeforeReadFile = 'BeforeReadFile',
+	/** Cursor afterFileEdit — after the agent edits a file. */
+	AfterFileEdit = 'AfterFileEdit',
+	/** Cursor afterAgentResponse — after the assistant message completes. */
+	AfterAgentResponse = 'AfterAgentResponse',
+	/** Cursor afterAgentThought — after a thinking/reasoning block completes. */
+	AfterAgentThought = 'AfterAgentThought',
+	/** Cursor beforeTabFileRead — before Tab inline completion reads a file. */
+	BeforeTabFileRead = 'BeforeTabFileRead',
+	/** Cursor afterTabFileEdit — after Tab applies an inline edit. */
+	AfterTabFileEdit = 'AfterTabFileEdit',
+	/** Cursor workspaceOpen — when a workspace opens or its folders change. */
+	WorkspaceOpen = 'WorkspaceOpen',
 }
 
 /**
@@ -134,6 +156,50 @@ export const HOOK_METADATA: { [key in HookType]: IHookTypeMeta } = {
 	[HookType.ErrorOccurred]: {
 		label: nls.localize('hookType.errorOccurred.label', "Error Occurred"),
 		description: nls.localize('hookType.errorOccurred.description', "Executed when an error occurs during the agent session.")
+	},
+	[HookType.BeforeShellExecution]: {
+		label: nls.localize('hookType.beforeShellExecution.label', "Before Shell Execution"),
+		description: nls.localize('hookType.beforeShellExecution.description', "Executed before the agent runs a shell or terminal command.")
+	},
+	[HookType.AfterShellExecution]: {
+		label: nls.localize('hookType.afterShellExecution.label', "After Shell Execution"),
+		description: nls.localize('hookType.afterShellExecution.description', "Executed after a shell or terminal command finishes.")
+	},
+	[HookType.BeforeMCPExecution]: {
+		label: nls.localize('hookType.beforeMCPExecution.label', "Before MCP Execution"),
+		description: nls.localize('hookType.beforeMCPExecution.description', "Executed before the agent calls an MCP tool.")
+	},
+	[HookType.AfterMCPExecution]: {
+		label: nls.localize('hookType.afterMCPExecution.label', "After MCP Execution"),
+		description: nls.localize('hookType.afterMCPExecution.description', "Executed after an MCP tool finishes.")
+	},
+	[HookType.BeforeReadFile]: {
+		label: nls.localize('hookType.beforeReadFile.label', "Before Read File"),
+		description: nls.localize('hookType.beforeReadFile.description', "Executed before the agent reads a file.")
+	},
+	[HookType.AfterFileEdit]: {
+		label: nls.localize('hookType.afterFileEdit.label', "After File Edit"),
+		description: nls.localize('hookType.afterFileEdit.description', "Executed after the agent edits a file.")
+	},
+	[HookType.AfterAgentResponse]: {
+		label: nls.localize('hookType.afterAgentResponse.label', "After Agent Response"),
+		description: nls.localize('hookType.afterAgentResponse.description', "Executed after the agent finishes an assistant message.")
+	},
+	[HookType.AfterAgentThought]: {
+		label: nls.localize('hookType.afterAgentThought.label', "After Agent Thought"),
+		description: nls.localize('hookType.afterAgentThought.description', "Executed after the agent finishes a thinking or reasoning block.")
+	},
+	[HookType.BeforeTabFileRead]: {
+		label: nls.localize('hookType.beforeTabFileRead.label', "Before Tab File Read"),
+		description: nls.localize('hookType.beforeTabFileRead.description', "Executed before Tab inline completion reads a file.")
+	},
+	[HookType.AfterTabFileEdit]: {
+		label: nls.localize('hookType.afterTabFileEdit.label', "After Tab File Edit"),
+		description: nls.localize('hookType.afterTabFileEdit.description', "Executed after Tab applies an inline file edit.")
+	},
+	[HookType.WorkspaceOpen]: {
+		label: nls.localize('hookType.workspaceOpen.label', "Workspace Open"),
+		description: nls.localize('hookType.workspaceOpen.description', "Executed when a workspace opens or its folders change.")
 	}
 };
 

@@ -33,6 +33,10 @@ type UserPromptTransformedHookInput = Parameters<NonNullable<SessionHooks['onUse
 type SessionStartHookInput = Parameters<NonNullable<SessionHooks['onSessionStart']>>[0];
 type SessionEndHookInput = Parameters<NonNullable<SessionHooks['onSessionEnd']>>[0];
 type ErrorOccurredHookInput = Parameters<NonNullable<SessionHooks['onErrorOccurred']>>[0];
+type PreMcpToolCallHookInput = Parameters<NonNullable<SessionHooks['onPreMcpToolCall']>>[0];
+type PreMcpToolCallHookOutput = Awaited<ReturnType<NonNullable<SessionHooks['onPreMcpToolCall']>>>;
+type AgentStopHookInput = Parameters<NonNullable<SessionHooks['onAgentStop']>>[0];
+type AgentStopHookOutput = Awaited<ReturnType<NonNullable<SessionHooks['onAgentStop']>>>;
 
 /** The SDK-registered name for a client tool; only the tool-search tool differs. */
 export function toSdkClientToolName(name: string): string {
@@ -370,20 +374,26 @@ function resolveEffectiveCommand(hook: IParsedHookCommand, os: OperatingSystem):
 	return hook.command;
 }
 
+interface IHookCommandResult {
+	readonly code: number | null;
+	readonly stdout: string;
+	readonly stderr: string;
+}
+
 /**
- * Executes a hook command as a shell process. Returns the stdout on success,
- * or throws on non-zero exit code or timeout.
+ * Executes a hook command as a shell process and returns exit code + streams.
+ * Rejects only on spawn/OS errors (not on non-zero exit).
  */
-function executeHookCommand(hook: IParsedHookCommand, stdin?: string): Promise<string> {
+function executeHookCommandResult(hook: IParsedHookCommand, stdin?: string): Promise<IHookCommandResult> {
 	const command = resolveEffectiveCommand(hook, OS);
 	if (!command) {
-		return Promise.resolve('');
+		return Promise.resolve({ code: 0, stdout: '', stderr: '' });
 	}
 
 	const timeout = (hook.timeout ?? 30) * 1000;
 	const cwd = hook.cwd?.fsPath;
 
-	return new Promise<string>((resolve, reject) => {
+	return new Promise<IHookCommandResult>((resolve, reject) => {
 		const isWindows = OS === OperatingSystem.Windows;
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
@@ -414,13 +424,63 @@ function executeHookCommand(hook: IParsedHookCommand, stdin?: string): Promise<s
 
 		child.on('error', reject);
 		child.on('close', (code) => {
-			if (code === 0) {
-				resolve(stdout);
-			} else {
-				reject(new Error(`Hook command exited with code ${code}: ${stderr || stdout}`));
-			}
+			resolve({ code, stdout, stderr });
 		});
 	});
+}
+
+/**
+ * Executes a hook command as a shell process. Returns the stdout on success,
+ * or throws on non-zero exit code or timeout.
+ */
+async function executeHookCommand(hook: IParsedHookCommand, stdin?: string): Promise<string> {
+	const result = await executeHookCommandResult(hook, stdin);
+	if (result.code === 0) {
+		return result.stdout;
+	}
+	throw new Error(`Hook command exited with code ${result.code}: ${result.stderr || result.stdout}`);
+}
+
+/**
+ * Cursor {@code beforeSubmitPrompt} / Copilot {@code UserPromptSubmit}: map
+ * `{ continue: false, user_message }` (or exit code 2) onto SDK
+ * {@code decision: "block"}. Fail-open on other failures.
+ */
+async function runBeforeSubmitPromptCommands(
+	commands: readonly IParsedHookCommand[],
+	input: UserPromptSubmittedHookInput,
+): Promise<{ readonly decision: 'block'; readonly reason?: string } | undefined> {
+	// Cursor stdin shape; keep SDK fields for native Copilot hooks.
+	const stdin = JSON.stringify({ ...input, attachments: [] });
+	for (const cmd of commands) {
+		try {
+			const result = await executeHookCommandResult(cmd, stdin);
+			if (result.code === 2) {
+				const reason = result.stdout.trim() || result.stderr.trim();
+				return { decision: 'block', ...(reason ? { reason } : {}) };
+			}
+			if (result.code !== 0) {
+				continue;
+			}
+			if (!result.stdout.trim()) {
+				continue;
+			}
+			try {
+				const parsed = JSON.parse(result.stdout) as { continue?: unknown; user_message?: unknown };
+				if (parsed && typeof parsed === 'object' && parsed.continue === false) {
+					return {
+						decision: 'block',
+						...(typeof parsed.user_message === 'string' ? { reason: parsed.user_message } : {}),
+					};
+				}
+			} catch {
+				// Non-JSON stdout is fine — do not block.
+			}
+		} catch {
+			// Spawn failures are non-fatal.
+		}
+	}
+	return undefined;
 }
 
 /**
@@ -468,6 +528,42 @@ const HOOK_TYPE_TO_SDK_KEY: Record<string, keyof SessionHooks> = {
 };
 
 /**
+ * Cursor `beforeShellExecution` / `afterShellExecution` fire only for shell
+ * command tools (not read/stop/list helpers). Copilot has no dedicated shell
+ * hook; these are filtered onto {@link SessionHooks.onPreToolUse} /
+ * {@link SessionHooks.onPostToolUse}.
+ */
+const SHELL_EXECUTION_TOOL_NAMES = new Set([
+	'bash',
+	'powershell',
+	'local_shell',
+]);
+
+function isShellExecutionTool(toolName: string): boolean {
+	return SHELL_EXECUTION_TOOL_NAMES.has(toolName);
+}
+
+/** Cursor `beforeReadFile` — Copilot file-view tools. */
+const FILE_READ_TOOL_NAMES = new Set([
+	'view',
+]);
+
+function isFileReadTool(toolName: string): boolean {
+	return FILE_READ_TOOL_NAMES.has(toolName);
+}
+
+/** Cursor `afterFileEdit` — Copilot file-write tools. */
+const FILE_EDIT_TOOL_NAMES = new Set([
+	'edit',
+	'create',
+	'apply_patch',
+]);
+
+function isFileEditTool(toolName: string): boolean {
+	return FILE_EDIT_TOOL_NAMES.has(toolName);
+}
+
+/**
  * Combines VS Code's own post-tool-use output with a plugin hook's, the way the
  * runtime combines successive hooks: result changes merge, with the plugin's
  * applied last, and both hooks' added context is kept.
@@ -490,7 +586,15 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * Converts parsed plugin hooks into SDK {@link SessionHooks} handler functions.
  *
  * Each handler executes the hook's shell commands sequentially when invoked.
- * Hook types that don't map to SDK handler keys are silently ignored.
+ * Cursor {@code BeforeShellExecution}/{@code AfterShellExecution} groups are
+ * filtered onto PreToolUse/PostToolUse for shell tools;
+ * {@code BeforeReadFile}/{@code AfterFileEdit} for view/edit tools;
+ * {@code BeforeMCPExecution} maps to {@link SessionHooks.onPreMcpToolCall};
+ * {@code AfterMCPExecution} runs on {@link SessionHooks.onPostToolUse} for tool
+ * calls previously seen in {@code onPreMcpToolCall};
+ * {@code AfterAgentResponse} maps to {@link SessionHooks.onAgentStop};
+ * {@code WorkspaceOpen} runs once at the start of {@link SessionHooks.onSessionStart}.
+ * Other hook types that don't map to SDK handler keys are silently ignored.
  *
  * The optional `editTrackingHooks` parameter provides internal callbacks from
  * {@link CopilotAgentSession}, such as edit tracking, that are merged with plugin
@@ -508,7 +612,47 @@ export function toSdkHooks(
 ): SessionHooks {
 	// Group all commands by SDK handler key
 	const commandsByKey = new Map<keyof SessionHooks, IParsedHookCommand[]>();
+	const beforeShellCommands: IParsedHookCommand[] = [];
+	const afterShellCommands: IParsedHookCommand[] = [];
+	const beforeMcpCommands: IParsedHookCommand[] = [];
+	const afterMcpCommands: IParsedHookCommand[] = [];
+	const beforeReadFileCommands: IParsedHookCommand[] = [];
+	const afterFileEditCommands: IParsedHookCommand[] = [];
+	const afterAgentResponseCommands: IParsedHookCommand[] = [];
+	const workspaceOpenCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
+		if (group.type === 'BeforeShellExecution') {
+			beforeShellCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'AfterShellExecution') {
+			afterShellCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'BeforeMCPExecution') {
+			beforeMcpCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'AfterMCPExecution') {
+			afterMcpCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'BeforeReadFile') {
+			beforeReadFileCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'AfterFileEdit') {
+			afterFileEditCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'AfterAgentResponse') {
+			afterAgentResponseCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'WorkspaceOpen') {
+			workspaceOpenCommands.push(...group.commands);
+			continue;
+		}
 		const sdkKey = HOOK_TYPE_TO_SDK_KEY[group.type];
 		if (!sdkKey) {
 			continue;
@@ -520,25 +664,82 @@ export function toSdkHooks(
 
 	const hooks: SessionHooks = {};
 
-	// Pre-tool-use handler
+	// Cursor afterMCPExecution: remember MCP calls from onPreMcpToolCall, then fire on PostToolUse.
+	const pendingMcpToolCallIds = new Set<string>();
+	const pendingMcpToolNames = new Map<string, number>();
+	const rememberMcpToolCall = (input: PreMcpToolCallHookInput) => {
+		if (input.toolCallId) {
+			pendingMcpToolCallIds.add(input.toolCallId);
+			return;
+		}
+		pendingMcpToolNames.set(input.toolName, (pendingMcpToolNames.get(input.toolName) ?? 0) + 1);
+	};
+	const takePendingMcpToolCall = (input: { toolCallId?: string; toolName: string }): boolean => {
+		if (input.toolCallId && pendingMcpToolCallIds.delete(input.toolCallId)) {
+			return true;
+		}
+		const outstanding = pendingMcpToolNames.get(input.toolName) ?? 0;
+		if (outstanding <= 0) {
+			return false;
+		}
+		if (outstanding === 1) {
+			pendingMcpToolNames.delete(input.toolName);
+		} else {
+			pendingMcpToolNames.set(input.toolName, outstanding - 1);
+		}
+		return true;
+	};
+
+	// Pre-tool-use handler (Cursor beforeShell / beforeReadFile for matching tools)
 	const preToolCommands = commandsByKey.get('onPreToolUse');
-	if (preToolCommands?.length || editTrackingHooks) {
+	if (preToolCommands?.length || beforeShellCommands.length || beforeReadFileCommands.length || editTrackingHooks) {
 		hooks.onPreToolUse = async (input: PreToolUseHookInput) => {
 			const internalResult = await editTrackingHooks?.onPreToolUse(input);
 			if (internalResult !== undefined) {
 				return internalResult;
 			}
+			if (beforeShellCommands.length && isShellExecutionTool(input.toolName)) {
+				const shellResult = await runHookCommands(beforeShellCommands, input);
+				if (shellResult !== undefined) {
+					return shellResult;
+				}
+			}
+			if (beforeReadFileCommands.length && isFileReadTool(input.toolName)) {
+				const readResult = await runHookCommands(beforeReadFileCommands, input);
+				if (readResult !== undefined) {
+					return readResult;
+				}
+			}
 			return runHookCommands(preToolCommands, input);
 		};
 	}
 
-	// Post-tool-use handler
+	// Post-tool-use handler (Cursor afterShell / afterFileEdit / afterMCP for matching tools)
 	const postToolCommands = commandsByKey.get('onPostToolUse');
-	if (postToolCommands?.length || editTrackingHooks) {
+	if (postToolCommands?.length || afterShellCommands.length || afterFileEditCommands.length || afterMcpCommands.length || editTrackingHooks) {
 		hooks.onPostToolUse = async (input: PostToolUseHookInput) => {
 			const host = await editTrackingHooks?.onPostToolUse(input) || undefined;
 			const pluginInput = host?.modifiedResult ? { ...input, toolResult: { ...input.toolResult, ...host.modifiedResult } } : input;
-			return combinePostToolUseOutputs(host, await runHookCommands(postToolCommands, pluginInput));
+			const shellResult = afterShellCommands.length && isShellExecutionTool(input.toolName)
+				? await runHookCommands(afterShellCommands, pluginInput)
+				: undefined;
+			const fileEditResult = afterFileEditCommands.length && isFileEditTool(input.toolName)
+				? await runHookCommands(afterFileEditCommands, pluginInput)
+				: undefined;
+			const mcpResult = afterMcpCommands.length && takePendingMcpToolCall(input)
+				? await runHookCommands(afterMcpCommands, pluginInput)
+				: undefined;
+			const postResult = await runHookCommands(postToolCommands, pluginInput);
+			return combinePostToolUseOutputs(
+				host,
+				combinePostToolUseOutputs(
+					shellResult as PostToolUseHookResult | undefined,
+					combinePostToolUseOutputs(
+						fileEditResult as PostToolUseHookResult | undefined,
+						combinePostToolUseOutputs(mcpResult as PostToolUseHookResult | undefined, postResult),
+					),
+				),
+			);
 		};
 	}
 
@@ -548,17 +749,30 @@ export function toSdkHooks(
 		hooks.onPostToolUseFailure = async (input: PostToolUseFailureHookInput) => onPostToolUseFailure(input);
 	}
 
-	// User-prompt-submitted handler
+	// Cursor beforeMCPExecution → Copilot onPreMcpToolCall; also tracks calls for afterMCPExecution.
+	if (beforeMcpCommands.length || afterMcpCommands.length) {
+		hooks.onPreMcpToolCall = async (input: PreMcpToolCallHookInput): Promise<PreMcpToolCallHookOutput> => {
+			if (afterMcpCommands.length) {
+				rememberMcpToolCall(input);
+			}
+			if (!beforeMcpCommands.length) {
+				return undefined;
+			}
+			const output = await runHookCommands(beforeMcpCommands, input);
+			if (output && typeof output === 'object' && Object.prototype.hasOwnProperty.call(output, 'metaToUse')) {
+				return { metaToUse: (output as { metaToUse: Exclude<PreMcpToolCallHookOutput, void>['metaToUse'] }).metaToUse };
+			}
+			return undefined;
+		};
+	}
+
+	// User-prompt-submitted handler (Cursor beforeSubmitPrompt → decision: block)
 	const promptCommands = commandsByKey.get('onUserPromptSubmitted');
 	if (promptCommands?.length || editTrackingHooks?.onUserPromptSubmitted) {
 		hooks.onUserPromptSubmitted = async (input: UserPromptSubmittedHookInput) => {
-			const stdin = JSON.stringify(input);
-			for (const cmd of promptCommands ?? []) {
-				try {
-					await executeHookCommand(cmd, stdin);
-				} catch {
-					// Hook failures are non-fatal
-				}
+			const blocked = await runBeforeSubmitPromptCommands(promptCommands ?? [], input);
+			if (blocked) {
+				return blocked;
 			}
 			return editTrackingHooks?.onUserPromptSubmitted?.();
 		};
@@ -586,12 +800,15 @@ export function toSdkHooks(
 		};
 	}
 
-	// Session-start handler
+	// Session-start handler (Cursor workspaceOpen runs once first when present)
 	const startCommands = commandsByKey.get('onSessionStart');
-	if (startCommands?.length) {
+	if (startCommands?.length || workspaceOpenCommands.length) {
 		hooks.onSessionStart = async (input: SessionStartHookInput) => {
+			if (workspaceOpenCommands.length) {
+				await runHookCommands(workspaceOpenCommands, input);
+			}
 			const stdin = JSON.stringify(input);
-			for (const cmd of startCommands) {
+			for (const cmd of startCommands ?? []) {
 				try {
 					await executeHookCommand(cmd, stdin);
 				} catch {
@@ -628,6 +845,17 @@ export function toSdkHooks(
 					// Hook failures are non-fatal
 				}
 			}
+		};
+	}
+
+	// Cursor afterAgentResponse → Copilot onAgentStop (natural turn end)
+	if (afterAgentResponseCommands.length) {
+		hooks.onAgentStop = async (input: AgentStopHookInput): Promise<AgentStopHookOutput> => {
+			const output = await runHookCommands(afterAgentResponseCommands, input) as { decision?: unknown; reason?: unknown } | undefined;
+			if (output && output.decision === 'block' && typeof output.reason === 'string') {
+				return { decision: 'block', reason: output.reason };
+			}
+			return undefined;
 		};
 	}
 

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { writeFileSync, unlinkSync } from 'fs';
+import { writeFileSync, unlinkSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { Schemas } from '../../../../base/common/network.js';
@@ -1055,6 +1055,178 @@ suite('copilotPluginConverters', () => {
 
 			assert.strictEqual(input.prompt, 'Keep GitHub casing');
 			assert.deepStrictEqual(result, { additionalContext: 'Rename with exact casing' });
+		});
+
+		test('UserPromptSubmit / beforeSubmitPrompt blocks on continue false', async () => {
+			const { command, cleanup } = echoJsonCmd({
+				continue: false,
+				user_message: 'Prompt looks like a secret',
+			});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('UserPromptSubmit', command)]);
+			const input = { prompt: 'sk-live-secret', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'Prompt looks like a secret',
+			});
+		});
+
+		test('UserPromptSubmit allows when continue is true and keeps host context', async () => {
+			const { command, cleanup } = echoJsonCmd({ continue: true });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('UserPromptSubmit', command)], {
+				onPreToolUse: async () => { },
+				onPostToolUse: async () => undefined,
+				onUserPromptSubmitted: () => ({ additionalContext: 'ok' }),
+			});
+			const input = { prompt: 'hello', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), {
+				additionalContext: 'ok',
+			});
+		});
+
+		test('UserPromptSubmit blocks on exit code 2', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const filePath = `${dir}/vscode-test-hook-exit2-${Date.now()}.js`;
+			writeFileSync(filePath, `process.stdout.write('blocked by exit');\nprocess.exit(2);\n`);
+			disposables.add(toDisposable(() => { try { unlinkSync(filePath); } catch { /* ignore */ } }));
+			const hooks = toSdkHooks([makeHookGroup('UserPromptSubmit', `node ${filePath}`)]);
+			const input = { prompt: 'nope', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'blocked by exit',
+			});
+		});
+
+		test('BeforeShellExecution runs only for shell tools', async () => {
+			const expected = { permissionDecision: 'deny' as const, permissionDecisionReason: 'blocked' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'curl evil' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const otherInput = { toolName: 'view', toolArgs: { path: '/x' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), expected);
+			assert.strictEqual(await hooks.onPreToolUse!(otherInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('AfterShellExecution runs only for shell tools', async () => {
+			const expected = { additionalContext: 'audited' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('AfterShellExecution', command)]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.deepStrictEqual(
+				await hooks.onPostToolUse!({ toolName: 'powershell', toolArgs: { command: 'Get-Date' }, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
+			);
+			assert.strictEqual(
+				await hooks.onPostToolUse!({ toolName: 'view', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
+
+		test('BeforeMCPExecution wires onPreMcpToolCall and forwards metaToUse', async () => {
+			const expected = { metaToUse: { 'com.example/hook': true } };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeMCPExecution', command)]);
+			const input = { serverName: 'demo', toolName: 'search', arguments: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreMcpToolCall!(input, { sessionId: 'test' }), expected);
+		});
+
+		test('AfterMCPExecution runs on PostToolUse only for tracked MCP tool calls', async () => {
+			const expected = { additionalContext: 'mcp audited' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('AfterMCPExecution', command)]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.ok(hooks.onPreMcpToolCall);
+			await hooks.onPreMcpToolCall!({
+				timestamp: new Date(0), workingDirectory: '/', sessionId: 'test',
+				toolCallId: 'mcp-1', serverName: 'demo', toolName: 'search', arguments: {},
+			}, { sessionId: 'test' });
+
+			assert.deepStrictEqual(
+				await hooks.onPostToolUse!({ toolName: 'search', toolCallId: 'mcp-1', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
+			);
+			assert.strictEqual(
+				await hooks.onPostToolUse!({ toolName: 'bash', toolCallId: 'shell-1', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
+
+		test('BeforeReadFile runs only for view tools', async () => {
+			const expected = { permissionDecision: 'ask' as const, permissionDecisionReason: 'secrets' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeReadFile', command)]);
+
+			assert.deepStrictEqual(
+				await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/.env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
+			);
+			assert.strictEqual(
+				await hooks.onPreToolUse!({ toolName: 'bash', toolArgs: { command: 'cat .env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
+
+		test('AfterFileEdit runs only for edit tools', async () => {
+			const expected = { additionalContext: 'formatted' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('AfterFileEdit', command)]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.deepStrictEqual(
+				await hooks.onPostToolUse!({ toolName: 'apply_patch', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
+			);
+			assert.strictEqual(
+				await hooks.onPostToolUse!({ toolName: 'view', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
+
+		test('AfterAgentResponse wires onAgentStop and forwards block decisions', async () => {
+			const expected = { decision: 'block' as const, reason: 'continue reviewing' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('AfterAgentResponse', command)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), expected);
+		});
+
+		test('WorkspaceOpen runs once at session start before SessionStart commands', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const logPath = `${dir}/vscode-test-workspace-open-${stamp}.log`;
+			// .cjs: package.json is "type":"module", so bare .js scripts cannot use require().
+			const openScript = `${dir}/vscode-test-workspace-open-${stamp}.cjs`;
+			const startScript = `${dir}/vscode-test-session-start-${stamp}.cjs`;
+			writeFileSync(openScript, `require('fs').appendFileSync(${JSON.stringify(logPath)}, 'open\\n');\n`);
+			writeFileSync(startScript, `require('fs').appendFileSync(${JSON.stringify(logPath)}, 'start\\n');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [logPath, openScript, startScript]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('WorkspaceOpen', `node ${openScript}`),
+				makeHookGroup('SessionStart', `node ${startScript}`),
+			]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'open\nstart\n');
 		});
 	});
 

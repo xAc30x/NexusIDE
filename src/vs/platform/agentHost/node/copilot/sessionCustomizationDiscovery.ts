@@ -20,6 +20,7 @@ import { FileChangesEvent, FileChangeType, FileOperationResult, IFileService, IF
 import { ILogService } from '../../../log/common/log.js';
 import { makeMcpServerCustomization, parseAgentFile, parseSkillFile, toSkillInvocationFlags } from '../../../agentPlugins/common/pluginParsers.js';
 import { customAgentFileDeclaresHooks } from './copilotPluginConverters.js';
+import { scanCursorCompatHooks } from './customizations/scan/cursorCompatHookScan.js';
 import { AgentCustomization, ChildCustomization, CustomizationLoadStatus, CustomizationType, DirectoryCustomization, McpServerCustomization, PluginCustomization, RuleCustomization, SkillCustomization, customizationId } from '../../common/state/sessionState.js';
 import { ChildCustomizationType, McpServerStatus } from '../../common/state/protocol/state.js';
 import { toAgentCustomizationMeta } from '../../common/meta/agentCustomizationMeta.js';
@@ -124,9 +125,21 @@ const fixedDiscoveryFiles: { workspace: IFixedDiscoveryFile[]; user: IFixedDisco
 	workspace: [
 		{ path: ['.github', 'copilot'], filenames: ['settings.json', 'settings.local.json'], type: DiscoveredType.Hook },
 		{ path: ['.claude'], filenames: ['settings.json', 'settings.local.json'], type: DiscoveredType.Hook },
+		// Cursor / NexusIDE single-file hooks (watched for rediscovery; not passed as
+		// Copilot hookDirectories — `.cursor/` holds non-hook JSON too).
+		{ path: ['.cursor'], filenames: ['hooks.json'], type: DiscoveredType.Hook },
+		{ path: ['.nexuside'], filenames: ['hooks.json'], type: DiscoveredType.Hook },
 	],
-	user: [],
+	user: [
+		{ path: ['.cursor'], filenames: ['hooks.json'], type: DiscoveredType.Hook },
+	],
 };
+
+/** Project/user single-file hooks that mirror Cursor's `.cursor/hooks.json` layout. */
+const CURSOR_COMPAT_HOOK_FILES: readonly (readonly string[])[] = [
+	['.cursor', 'hooks.json'],
+	['.nexuside', 'hooks.json'],
+];
 
 interface IDiscoveredRuntimeHooks {
 	/** The hooks the runtime loaded, or a failed discovery with no hooks. */
@@ -930,20 +943,51 @@ export class SessionCustomizationDiscovery extends Disposable {
 			for (const error of result.errors) {
 				this._logService.error(`[SessionCustomizationDiscovery] Hook discovery: ${error}`);
 			}
+			const children: ChildCustomization[] = result.hooks.map(hook => ({
+				type: CustomizationType.Hook,
+				id: hook.id,
+				uri: hook.definitionFileUri ? this._definitionUri(hook.definitionFileUri).toString() : uri.with({ fragment: hook.id }).toString(),
+				name: hook.hookType,
+				enabled: hook.enabled,
+				_meta: withCustomizationDiscoveryMeta(undefined, { source: hook.origin, sourceLabel: hook.source, hookType: hook.hookType, pluginId: hook.pluginId }),
+			}));
+			// Surface Cursor/NexusIDE hooks.json in inventory so they are not listed as "won't run".
+			// Execution is via SessionHooks handlers (see scanCursorCompatHooks), not hookDirectories.
+			const seenCursorIds = new Set<string>();
+			const trustedProjectRoot = this._hookWorkingDirectories.find(root => !untrustedRoots.some(untrusted => extUriBiasedIgnorePathCase.isEqual(untrusted, root)));
+			throwIfCancelled(token);
+			const cursorGroups = await raceCancellationError(
+				scanCursorCompatHooks(trustedProjectRoot, this._userHome, this._fileService),
+				token,
+			);
+			for (const group of cursorGroups) {
+				const id = customizationId(`${group.uri.toString()}#${group.type}`);
+				if (seenCursorIds.has(id)) {
+					continue;
+				}
+				seenCursorIds.add(id);
+				const isUser = extUriBiasedIgnorePathCase.isEqualOrParent(group.uri, this._userHome)
+					&& !this._hookWorkingDirectories.some(root => extUriBiasedIgnorePathCase.isEqualOrParent(group.uri, root));
+				children.push({
+					type: CustomizationType.Hook,
+					id,
+					uri: group.uri.toString(),
+					name: group.type,
+					enabled: true,
+					_meta: withCustomizationDiscoveryMeta(undefined, {
+						source: isUser ? 'user' : 'repository',
+						sourceLabel: isUser ? '~/.cursor/hooks.json' : basename(group.uri.path),
+						hookType: group.type,
+					}),
+				});
+			}
 			return {
-				discovered: result.hooks.length === 0 ? undefined : {
+				discovered: children.length === 0 ? undefined : {
 					type: CustomizationType.Directory, id: customizationId(uri.toString()), uri: uri.toString(),
 					name: localize('copilot.discoveredHooks', "Copilot hooks"), contents: CustomizationType.Hook,
 					enabled: true, writable: false,
 					load: { kind: CustomizationLoadStatus.Loaded },
-					children: result.hooks.map(hook => ({
-						type: CustomizationType.Hook,
-						id: hook.id,
-						uri: hook.definitionFileUri ? this._definitionUri(hook.definitionFileUri).toString() : uri.with({ fragment: hook.id }).toString(),
-						name: hook.hookType,
-						enabled: hook.enabled,
-						_meta: withCustomizationDiscoveryMeta(undefined, { source: hook.origin, sourceLabel: hook.source, hookType: hook.hookType, pluginId: hook.pluginId }),
-					})),
+					children,
 				},
 				diagnostics: this.toHookDiagnosticsDirectory(result.errors, result.warnings),
 			};
@@ -1353,9 +1397,10 @@ export class SessionCustomizationDiscovery extends Disposable {
 
 /**
  * Resolves `true` if a hook file (`*.json`) exists anywhere under
- * `<workingDirectory>/.github/hooks/`, else `false`; a missing directory is a
- * definitive `false`, but any other IO failure is rethrown so the caller can fail
- * open, and the optional {@link token} aborts the scan.
+ * `<workingDirectory>/.github/hooks/`, or if a Cursor/NexusIDE `hooks.json`
+ * file is present, else `false`; a missing directory is a definitive `false`,
+ * but any other IO failure is rethrown so the caller can fail open, and the
+ * optional {@link token} aborts the scan.
  */
 export async function workspaceDirectoryHasHooks(fileService: IFileService, workingDirectory: URI, token: CancellationToken = CancellationToken.None): Promise<boolean> {
 	// Linked to the caller's token so external cancellation aborts the scan, and
@@ -1392,8 +1437,27 @@ export async function workspaceDirectoryHasHooks(fileService: IFileService, work
 			.filter(child => child.isDirectory)
 			.map(child => containsHook(child.resource, depth + 1)));
 	};
+	const hasCursorCompatHookFile = async (): Promise<boolean> => {
+		for (const segments of CURSOR_COMPAT_HOOK_FILES) {
+			throwIfCancelled(token);
+			try {
+				const stat = await fileService.resolve(joinPath(workingDirectory, ...segments), { resolveMetadata: false });
+				if (stat.isFile) {
+					return true;
+				}
+			} catch (err) {
+				if (toFileOperationResult(err as Error) !== FileOperationResult.FILE_NOT_FOUND) {
+					throw err;
+				}
+			}
+		}
+		return false;
+	};
 	try {
 		await containsHook(joinPath(workingDirectory, '.github', 'hooks'), 0);
+		if (!found && !discoveryCts.token.isCancellationRequested) {
+			found = await hasCursorCompatHookFile();
+		}
 	} finally {
 		// Cancel (not merely dispose) so that if a branch threw, sibling scans
 		// still in flight wind down instead of leaking outstanding recursive IO
@@ -1409,7 +1473,8 @@ export async function workspaceDirectoryHasHooks(fileService: IFileService, work
 }
 
 /**
- * Lists the hook files (`*.json`) anywhere under `<workingDirectory>/.github/hooks/`. A missing directory has none;
+ * Lists the hook files (`*.json`) anywhere under `<workingDirectory>/.github/hooks/`,
+ * plus Cursor/NexusIDE `hooks.json` files when present. A missing directory has none;
  * any other IO failure is rethrown.
  */
 export async function listWorkspaceHookFiles(fileService: IFileService, workingDirectory: URI, token: CancellationToken = CancellationToken.None): Promise<URI[]> {
@@ -1434,5 +1499,19 @@ export async function listWorkspaceHookFiles(fileService: IFileService, workingD
 		}
 	};
 	await collect(joinPath(workingDirectory, '.github', 'hooks'), 0);
+	for (const segments of CURSOR_COMPAT_HOOK_FILES) {
+		throwIfCancelled(token);
+		const uri = joinPath(workingDirectory, ...segments);
+		try {
+			const stat = await fileService.resolve(uri, { resolveMetadata: false });
+			if (stat.isFile) {
+				files.push(uri);
+			}
+		} catch (err) {
+			if (toFileOperationResult(err as Error) !== FileOperationResult.FILE_NOT_FOUND) {
+				throw err;
+			}
+		}
+	}
 	return files.sort((a, b) => compareStrings(a.toString(), b.toString()));
 }
