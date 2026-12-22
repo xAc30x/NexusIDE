@@ -30,6 +30,7 @@ import { PendingMessage, ChatInputAnswer, ChatInputRequest, ChatInputResponseKin
 import type { ClientPluginCustomization, CustomizationEnablement } from '../../common/state/protocol/channels-session/state.js';
 import { CustomizationType, type Customization, type ToolCallResult } from '../../common/state/sessionState.js';
 import { IClaudeAgentSdkService } from './claudeAgentSdkService.js';
+import { claudeFileIgnorePreToolUse } from './claudeFileIgnore.js';
 import { buildClientMcpServers, buildOptions, toClaudeMcpServers, type ClaudeDeniedMcpServerSpec } from './claudeSdkOptions.js';
 import { claudeTransportForProvider, parseClaudeModelSelection, toClaudeSdkModelId } from './claudeModelSelection.js';
 import { buildServerToolMcpServer, CLAUDE_SERVER_TOOL_MCP_SERVER_NAME, serverToolAllowList } from './claudeServerToolMcpServer.js';
@@ -669,7 +670,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				telemetry,
 				traceContext,
 				getUserPromptAdditionalContext: () => this._hostInstructions?.join('\n\n'),
-				onPreToolUse: (toolName, input) => this._restrictAgentMergeGitHubTool(toolName, input, agentMergeRestrictedMcpServerNames),
+				onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, agentMergeRestrictedMcpServerNames),
 			},
 			ctx.transport,
 			data => this._logService.error(`[Claude SDK stderr] ${data}`),
@@ -799,7 +800,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 					telemetry,
 					traceContext,
 					getUserPromptAdditionalContext: () => this._hostInstructions?.join('\n\n'),
-					onPreToolUse: (toolName, input) => this._restrictAgentMergeGitHubTool(toolName, input, rebuildAgentMergeRestrictedMcpServerNames),
+					onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, rebuildAgentMergeRestrictedMcpServerNames),
 				},
 				rebuildTransport,
 				data => this._logService.error(`[Claude SDK stderr] ${data}`),
@@ -1086,6 +1087,21 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			this._hostInstructions = undefined;
 			this._agentMergeTurn = false;
 		}
+	}
+
+	/**
+	 * PreToolUse runs for every SDK tool call, including tools auto-approved
+	 * without `canUseTool`. Ignore-file denial has to live here so an
+	 * auto-approved Read/Write cannot skip `.cursorignore` / `.nexusignore`.
+	 */
+	private async _onPreToolUse(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>): Promise<SyncHookJSONOutput | undefined> {
+		const workingDirectories = this.workingDirectories?.map(directory => directory.fsPath) ?? [];
+		const ignoreDeny = await claudeFileIgnorePreToolUse(workingDirectories, toolName, input);
+		if (ignoreDeny) {
+			this._logService.warn(`[Claude:${this.sessionId}] Denying ignored path tool: ${toolName}`);
+			return ignoreDeny;
+		}
+		return this._restrictAgentMergeGitHubTool(toolName, input, restrictedMcpServerNames);
 	}
 
 	private _restrictAgentMergeGitHubTool(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>): SyncHookJSONOutput | undefined {
