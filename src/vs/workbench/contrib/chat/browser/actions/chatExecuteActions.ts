@@ -15,6 +15,8 @@ import { ServicesAccessor } from '../../../../../editor/browser/editorExtensions
 import { EditorContextKeys } from '../../../../../editor/common/editorContextKeys.js';
 import { pasteWidgetVisibleCtx } from '../../../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.js';
 import { dropWidgetVisibleCtx } from '../../../../../editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.js';
+import { SnippetController2 } from '../../../../../editor/contrib/snippet/browser/snippetController2.js';
+import { Context as SuggestContext } from '../../../../../editor/contrib/suggest/browser/suggest.js';
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2, MenuId, registerAction2 } from '../../../../../platform/actions/common/actions.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
@@ -29,7 +31,7 @@ import { AGENT_HOST_EXISTING_SESSION_HARNESS_PICKER_ENABLED_CONTEXT_KEY } from '
 import { IsSessionsWindowContext } from '../../../../common/contextkeys.js';
 import { IChatViewTitleActionContext } from '../../common/actions/chatActions.js';
 import { ChatContextKeyExprs, ChatContextKeys } from '../../common/actions/chatContextKeys.js';
-import { buildCustomAgentHandoffsInfo, getHandoffId, IChatMode, IChatModeService, IChatModes } from '../../common/chatModes.js';
+import { buildCustomAgentHandoffsInfo, getHandoffId, getNextChatModeInCycle, IChatMode, IChatModeService, IChatModes } from '../../common/chatModes.js';
 import { reportChatModeChange } from '../../common/chatModeTelemetry.js';
 import { chatVariableLeader } from '../../common/requestParser/chatParserTypes.js';
 import { ChatStopCancellationNoopClassification, ChatStopCancellationNoopEvent, ChatStopCancellationNoopEventName, IChatService } from '../../common/chatService/chatService.js';
@@ -38,6 +40,7 @@ import { ILanguageModelChatMetadata } from '../../common/languageModels.js';
 import { ILanguageModelToolsService } from '../../common/tools/languageModelToolsService.js';
 import { getAgentHostProviderForTelemetry, IChatSessionsService } from '../../common/chatSessionsService.js';
 import { getChatSessionType } from '../../common/model/chatUri.js';
+import { Target } from '../../common/promptSyntax/promptTypes.js';
 import { type IChatAcceptInputOptions, IChatWidget, IChatWidgetService } from '../chat.js';
 import { getAgentSessionProvider, AgentSessionProviders, AgentSessionTarget } from '../agentSessions/agentSessions.js';
 import { getEditingSessionContext } from '../chatEditing/chatEditingActions.js';
@@ -280,7 +283,7 @@ export interface IToggleChatModeArgs {
 	sessionResource: URI | undefined;
 }
 
-class ToggleChatModeAction extends Action2 {
+export class ToggleChatModeAction extends Action2 {
 
 	static readonly ID = ToggleAgentModeActionId;
 
@@ -292,7 +295,22 @@ class ToggleChatModeAction extends Action2 {
 			category: CHAT_CATEGORY,
 			precondition: ContextKeyExpr.and(
 				ChatContextKeys.enabled,
-				ChatContextKeys.requestInProgress.negate())
+				ChatContextKeys.requestInProgress.negate()),
+			// Cursor-shaped Shift+Tab mode cycle while typing in the chat input (Agent → Plan → Debug → Ask).
+			// Shift+Tab belongs to an open suggestion list (`/` commands, `@` mentions) and to snippet
+			// tab stops, so the cycle yields to both.
+			keybinding: {
+				when: ContextKeyExpr.and(
+					ChatContextKeys.inChatInput,
+					SuggestContext.Visible.negate(),
+					SnippetController2.InSnippetMode.negate(),
+					EditorContextKeys.hoverFocused.negate(),
+					pasteWidgetVisibleCtx.negate(),
+					dropWidgetVisibleCtx.negate(),
+				),
+				primary: KeyMod.Shift | KeyCode.Tab,
+				weight: KeybindingWeight.WorkbenchContrib,
+			},
 		});
 	}
 
@@ -318,14 +336,15 @@ class ToggleChatModeAction extends Action2 {
 		const chatSession = widget.viewModel?.model;
 		const requestCount = chatSession?.getRequests().length ?? 0;
 		const modes = widget.input.currentChatModesObs.get();
-		const switchToMode = (arg && (modes.findModeById(arg.modeId) || modes.findModeByName(arg.modeId))) ?? this.getNextMode(widget, requestCount, modes);
+		const customAgentTarget = (chatSession && chatSessionsService.getCustomAgentTargetForSessionType(getChatSessionType(chatSession.sessionResource))) ?? Target.Undefined;
+		const switchToMode = (arg && (modes.findModeById(arg.modeId) || modes.findModeByName(arg.modeId))) ?? this.getNextMode(widget, requestCount, modes, customAgentTarget);
 
 		const currentMode = widget.input.currentModeObs.get();
 		if (switchToMode.id === currentMode.id) {
 			return;
 		}
 
-		const chatModeCheck = await instaService.invokeFunction(handleModeSwitch, widget.input.currentModeKind, switchToMode.kind, requestCount, widget.viewModel?.model);
+		const chatModeCheck = await instaService.invokeFunction(handleModeSwitch, widget.input.currentModeKind, switchToMode.kind, requestCount, widget.viewModel?.model, currentMode.id, switchToMode.id);
 		if (!chatModeCheck) {
 			return;
 		}
@@ -339,17 +358,8 @@ class ToggleChatModeAction extends Action2 {
 		}
 	}
 
-	private getNextMode(chatWidget: IChatWidget, requestCount: number, modes: IChatModes): IChatMode {
-		const flat = [
-			...modes.builtin.filter(mode => {
-				return mode.kind !== ChatModeKind.Edit || requestCount === 0;
-			}),
-			...(modes.custom ?? []),
-		];
-
-		const curModeIndex = flat.findIndex(mode => mode.id === chatWidget.input.currentModeObs.get().id);
-		const newMode = flat[(curModeIndex + 1) % flat.length];
-		return newMode;
+	private getNextMode(chatWidget: IChatWidget, requestCount: number, modes: IChatModes, customAgentTarget: Target): IChatMode {
+		return getNextChatModeInCycle(modes, chatWidget.input.currentModeObs.get().id, requestCount, customAgentTarget);
 	}
 }
 
