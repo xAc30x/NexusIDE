@@ -4281,6 +4281,7 @@ export interface ExtHostGitExtensionShape {
 	$diffBetweenWithStats(handle: number, ref1: string, ref2: string, path?: string): Promise<GitDiffChangeDto[]>;
 	$diffBetweenWithStats2(handle: number, ref: string, path?: string): Promise<GitDiffChangeDto[]>;
 	$commitFiles(handle: number, files: UriComponents[], message: string, options?: GitCommitOptionsDto): Promise<void>;
+	$createWorktree(handle: number, branch: string, path?: UriComponents): Promise<UriComponents>;
 }
 
 // --- proxy identifiers
