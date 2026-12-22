@@ -17,12 +17,13 @@ import { generateUuid } from '../../../../base/common/uuid.js';
 import { rgDiskPath } from '../../../../base/node/ripgrep.js';
 import { createDecorator } from '../../../instantiation/common/instantiation.js';
 import { ILogService } from '../../../log/common/log.js';
-import { AgentHostCodebaseIndexEnabledConfigKey, AgentHostCodebaseIndexGlobalIgnoreConfigKey, AgentHostCodebaseIndexMaxFileSizeConfigKey, AgentHostCodebaseIndexMaxFilesConfigKey, AgentHostWorkspaceTrustConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
+import { AgentHostCodebaseIndexEmbeddingsModelConfigKey, AgentHostCodebaseIndexEmbeddingsUrlConfigKey, AgentHostCodebaseIndexEnabledConfigKey, AgentHostCodebaseIndexGlobalIgnoreConfigKey, AgentHostCodebaseIndexMaxFileSizeConfigKey, AgentHostCodebaseIndexMaxFilesConfigKey, AgentHostWorkspaceTrustConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
 import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrust.js';
 import { IAgentConfigurationService } from '../agentConfigurationService.js';
 import { DEFAULT_AGENT_HOST_WATCH_EXCLUDES, IAgentHostFileMonitorService } from '../agentHostFileMonitorService.js';
+import { HttpCodebaseIndexEmbeddingClient, type ICodebaseIndexEmbeddingClient } from './codebaseIndexEmbeddingClient.js';
 import { CODEBASE_INDEX_ROOT_IGNORE_FILES, getCodebaseIndexBaseIgnoreContent, getCodebaseIndexRipgrepArgs } from './codebaseIndexIgnore.js';
-import type { ICodebaseIndexFileRequest, ICodebaseIndexHit, ICodebaseIndexWorkerApi, ICodebaseIndexWorkerData, ICodebaseIndexWorkerRequest, ICodebaseIndexWorkerResponse } from './codebaseIndexProtocol.js';
+import type { ICodebaseIndexFileRequest, ICodebaseIndexFileResult, ICodebaseIndexHit, ICodebaseIndexWorkerApi, ICodebaseIndexWorkerData, ICodebaseIndexWorkerRequest, ICodebaseIndexWorkerResponse } from './codebaseIndexProtocol.js';
 import { getCodebaseIndexTreeSitterRoot } from './codebaseIndexTreeSitter.js';
 import { CodebaseIndexStore } from './codebaseIndexStore.js';
 
@@ -165,11 +166,15 @@ class FolderIndex extends Disposable {
 			if (this._disposed || token.isCancellationRequested) {
 				return;
 			}
-			const results = await this._host.worker.index(this.key, changed.slice(start, start + INDEX_BATCH_SIZE), maxFileSize);
+			const results = await this._host.attachEmbeddings(await this._host.worker.index(this.key, changed.slice(start, start + INDEX_BATCH_SIZE), maxFileSize));
 			if (this._disposed) {
 				return;
 			}
 			await this._host.store.updateFiles(this.key, results);
+			const embedded = results.filter(result => result.chunks?.some(chunk => chunk.embedding?.length));
+			if (embedded.length) {
+				await this._host.worker.load(this.key, embedded.map(result => ({ relativePath: result.relativePath, chunksJson: JSON.stringify(result.chunks) })));
+			}
 			for (const result of results) {
 				this._known.set(result.relativePath, { mtime: result.mtime, size: result.size, hash: result.hash });
 			}
@@ -218,6 +223,7 @@ export class CodebaseIndexService extends Disposable implements IAgentHostCodeba
 		@IAgentConfigurationService private readonly _configurationService: IAgentConfigurationService,
 		@IAgentHostFileMonitorService public readonly fileMonitor: IAgentHostFileMonitorService,
 		@ILogService public readonly logService: ILogService,
+		private readonly _embeddingClientFactory: (url: string, model: string) => ICodebaseIndexEmbeddingClient = (url, model) => new HttpCodebaseIndexEmbeddingClient(url, model, logService),
 	) {
 		super();
 		this.store = new CodebaseIndexStore(databasePath);
@@ -242,6 +248,7 @@ export class CodebaseIndexService extends Disposable implements IAgentHostCodeba
 	async search(folders: readonly ICodebaseSearchFolder[], query: string, limit: number, pathPrefix: string | undefined): Promise<ICodebaseSearchResult> {
 		const hits: ICodebaseSearchHit[] = [];
 		const outcomes: Array<{ folder: URI; outcome: CodebaseIndexFolderOutcome }> = [];
+		const queryEmbedding = await this._embedQuery(query);
 		for (const request of folders) {
 			const index = this._getFolder(request);
 			if (!(index instanceof FolderIndex)) {
@@ -249,7 +256,7 @@ export class CodebaseIndexService extends Disposable implements IAgentHostCodeba
 				continue;
 			}
 			await index.whenLoaded();
-			for (const hit of await this.worker.search(index.key, query, limit, pathPrefix)) {
+			for (const hit of await this.worker.search(index.key, query, limit, pathPrefix, queryEmbedding)) {
 				hits.push({ ...hit, folder: request.folder });
 			}
 			outcomes.push({ folder: request.folder, outcome: { kind: 'searched', status: index.status } });
@@ -258,8 +265,57 @@ export class CodebaseIndexService extends Disposable implements IAgentHostCodeba
 		return { hits: hits.slice(0, limit), folders: outcomes };
 	}
 
+	/**
+	 * Attaches dense vectors to newly chunked files when an embeddings URL is configured.
+	 * Failures leave chunks unchanged so lexical search still works.
+	 */
+	async attachEmbeddings(results: readonly ICodebaseIndexFileResult[]): Promise<ICodebaseIndexFileResult[]> {
+		const client = this._embeddingClient();
+		if (!client) {
+			return [...results];
+		}
+		const out: ICodebaseIndexFileResult[] = [];
+		for (const result of results) {
+			if (!result.chunks?.length) {
+				out.push(result);
+				continue;
+			}
+			const vectors = await client.embed(result.chunks.map(chunk => chunk.text));
+			if (!vectors || vectors.length !== result.chunks.length) {
+				out.push(result);
+				continue;
+			}
+			out.push({
+				...result,
+				chunks: result.chunks.map((chunk, index) => ({ ...chunk, embedding: vectors[index] })),
+			});
+		}
+		return out;
+	}
+
 	getMaxFileSize(): number {
 		return this._configurationService.getRootValue(platformRootSchema, AgentHostCodebaseIndexMaxFileSizeConfigKey) ?? 1_048_576;
+	}
+
+	private _embeddingClient(): ICodebaseIndexEmbeddingClient | undefined {
+		const url = this._configurationService.getRootValue(platformRootSchema, AgentHostCodebaseIndexEmbeddingsUrlConfigKey)?.trim()
+			|| process.env.NEXUS_CODEBASE_EMBEDDINGS_URL?.trim();
+		if (!url) {
+			return undefined;
+		}
+		const model = this._configurationService.getRootValue(platformRootSchema, AgentHostCodebaseIndexEmbeddingsModelConfigKey)?.trim()
+			|| process.env.NEXUS_CODEBASE_EMBEDDINGS_MODEL?.trim()
+			|| 'nomic-embed-text-v1.5';
+		return this._embeddingClientFactory(url, model);
+	}
+
+	private async _embedQuery(query: string): Promise<readonly number[] | undefined> {
+		const client = this._embeddingClient();
+		if (!client || !query.trim()) {
+			return undefined;
+		}
+		const vectors = await client.embed([query]);
+		return vectors?.[0];
 	}
 
 	/** Lists a folder's files under the index's ignore rules, relative to the folder, up to the file limit. */
