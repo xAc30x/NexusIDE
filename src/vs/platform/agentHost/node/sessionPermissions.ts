@@ -42,6 +42,7 @@ import {
 	type URI as ProtocolURI,
 } from '../common/state/sessionState.js';
 import { getEffectiveWorkingDirectories, IAgentConfigurationService, type IAgentChatConfigurationTarget } from './agentConfigurationService.js';
+import { isAgentFileToolPathIgnoredInAnyRoot } from './agentFileIgnore.js';
 import { AgentHostStateManager } from './agentHostStateManager.js';
 import { CommandAutoApprover, type CommandApprovalResult, type IShouldAutoApproveOptions } from './commandAutoApprover.js';
 import { resolveAgentHostSession } from '../common/agentHostSubscriptionService.js';
@@ -370,7 +371,7 @@ export class SessionPermissionManager extends Disposable {
 
 		// 5. Write auto-approval
 		if (writeResources) {
-			if (this._isEditAutoApproved(writeResources, workingDirectories)) {
+			if (await this._isEditAutoApproved(writeResources, workingDirectories)) {
 				this._logService.trace(`[SessionPermissionManager] Auto-approving write to ${e.permissionPath}`);
 				return ToolCallConfirmationReason.NotNeeded;
 			}
@@ -408,6 +409,16 @@ export class SessionPermissionManager extends Disposable {
 	 * so approvals that never touch the file system are not delayed by an extra tick.
 	 */
 	isDeniedByPermissions(e: IToolApprovalEvent, sessionKey: ProtocolURI): boolean | Promise<boolean> {
+		// Cursor parity: `.cursorignore` / `.nexusignore` hard-deny file tools
+		// before permission rules. Shell and MCP stay unrestricted.
+		if ((e.permissionKind === AgentPermissionKind.Read || e.permissionKind === AgentPermissionKind.Write) && e.permissionPath) {
+			return this._isDeniedByAgentFileIgnore(e.permissionPath, sessionKey).then(async denied =>
+				denied || this._isDeniedByPermissionRules(e, sessionKey));
+		}
+		return this._isDeniedByPermissionRules(e, sessionKey);
+	}
+
+	private _isDeniedByPermissionRules(e: IToolApprovalEvent, sessionKey: ProtocolURI): boolean | Promise<boolean> {
 		const rules = this._getPermissionRules(sessionKey).deny;
 		if (rules.length === 0) {
 			return false;
@@ -430,6 +441,14 @@ export class SessionPermissionManager extends Disposable {
 			return this._isPathDeniedByPermissions(request, rules, context);
 		}
 		return false;
+	}
+
+	private async _isDeniedByAgentFileIgnore(permissionPath: string, sessionKey: ProtocolURI): Promise<boolean> {
+		const workDirs = getEffectiveWorkingDirectories(this._stateManager, sessionKey);
+		if (!workDirs?.length) {
+			return false;
+		}
+		return isAgentFileToolPathIgnoredInAnyRoot(workDirs.map(directory => URI.parse(directory).fsPath), permissionPath);
 	}
 
 	private async _isPathDeniedByPermissions(request: IPermissionRequest, rules: readonly string[], context: IPermissionRuleContext): Promise<boolean> {
@@ -743,7 +762,7 @@ export class SessionPermissionManager extends Disposable {
 		const resources = await this._resolveResourcesForApproval(resource);
 		return resources !== undefined
 			&& !await this._requiresEditConfirmation(resources, workingDirectories, sessionKey)
-			&& this._isEditAutoApproved(resources, workingDirectories);
+			&& await this._isEditAutoApproved(resources, workingDirectories);
 	}
 
 	/**
@@ -788,9 +807,28 @@ export class SessionPermissionManager extends Disposable {
 		return URI.file(path.resolve(workingDirectory.fsPath, trimmed));
 	}
 
-	/** Checks implicit write defaults for literal and resolved paths after protected-write checks have passed. */
-	private _isEditAutoApproved(resources: readonly URI[], workingDirectories: readonly URI[] | undefined): boolean {
-		return workingDirectories?.some(workingDirectory => resources.every(candidate => this._checkWriteResource(candidate, workingDirectory))) ?? false;
+	/**
+	 * Checks implicit write defaults for literal and resolved paths after protected-write checks have passed.
+	 * Each working directory is expanded through {@link _resolveResourcesForApproval} the same way reads are,
+	 * so a workspace opened through a symlink still auto-approves ordinary writes inside it.
+	 */
+	private async _isEditAutoApproved(resources: readonly URI[], workingDirectories: readonly URI[] | undefined): Promise<boolean> {
+		if (!workingDirectories?.length) {
+			return false;
+		}
+		for (const workingDirectory of workingDirectories) {
+			const roots = await this._resolveResourcesForApproval(workingDirectory);
+			if (!roots) {
+				continue;
+			}
+			// A candidate may match only the literal or only the real form of the root (as when the
+			// workspace URI is a symlink). Accept when every write candidate is approved against some
+			// form of this root.
+			if (resources.every(candidate => roots.some(root => this._checkWriteResource(candidate, root)))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private async _requiresEditConfirmation(resources: readonly URI[], workingDirectories: readonly URI[] | undefined, sessionKey: ProtocolURI): Promise<boolean> {
