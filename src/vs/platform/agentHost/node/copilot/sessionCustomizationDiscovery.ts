@@ -20,6 +20,7 @@ import { FileChangesEvent, FileChangeType, FileOperationResult, IFileService, IF
 import { ILogService } from '../../../log/common/log.js';
 import { makeMcpServerCustomization, parseAgentFile, parseSkillFile, toSkillInvocationFlags } from '../../../agentPlugins/common/pluginParsers.js';
 import { customAgentFileDeclaresHooks } from './copilotPluginConverters.js';
+import { scanCursorCompatHooks } from './customizations/scan/cursorCompatHookScan.js';
 import { AgentCustomization, ChildCustomization, CustomizationLoadStatus, CustomizationType, DirectoryCustomization, McpServerCustomization, PluginCustomization, RuleCustomization, SkillCustomization, customizationId } from '../../common/state/sessionState.js';
 import { ChildCustomizationType, McpServerStatus } from '../../common/state/protocol/state.js';
 import { toAgentCustomizationMeta } from '../../common/meta/agentCustomizationMeta.js';
@@ -942,20 +943,51 @@ export class SessionCustomizationDiscovery extends Disposable {
 			for (const error of result.errors) {
 				this._logService.error(`[SessionCustomizationDiscovery] Hook discovery: ${error}`);
 			}
+			const children: ChildCustomization[] = result.hooks.map(hook => ({
+				type: CustomizationType.Hook,
+				id: hook.id,
+				uri: hook.definitionFileUri ? this._definitionUri(hook.definitionFileUri).toString() : uri.with({ fragment: hook.id }).toString(),
+				name: hook.hookType,
+				enabled: hook.enabled,
+				_meta: withCustomizationDiscoveryMeta(undefined, { source: hook.origin, sourceLabel: hook.source, hookType: hook.hookType, pluginId: hook.pluginId }),
+			}));
+			// Surface Cursor/NexusIDE hooks.json in inventory so they are not listed as "won't run".
+			// Execution is via SessionHooks handlers (see scanCursorCompatHooks), not hookDirectories.
+			const seenCursorIds = new Set<string>();
+			const trustedProjectRoot = this._hookWorkingDirectories.find(root => !untrustedRoots.some(untrusted => extUriBiasedIgnorePathCase.isEqual(untrusted, root)));
+			throwIfCancelled(token);
+			const cursorGroups = await raceCancellationError(
+				scanCursorCompatHooks(trustedProjectRoot, this._userHome, this._fileService),
+				token,
+			);
+			for (const group of cursorGroups) {
+				const id = customizationId(`${group.uri.toString()}#${group.type}`);
+				if (seenCursorIds.has(id)) {
+					continue;
+				}
+				seenCursorIds.add(id);
+				const isUser = extUriBiasedIgnorePathCase.isEqualOrParent(group.uri, this._userHome)
+					&& !this._hookWorkingDirectories.some(root => extUriBiasedIgnorePathCase.isEqualOrParent(group.uri, root));
+				children.push({
+					type: CustomizationType.Hook,
+					id,
+					uri: group.uri.toString(),
+					name: group.type,
+					enabled: true,
+					_meta: withCustomizationDiscoveryMeta(undefined, {
+						source: isUser ? 'user' : 'repository',
+						sourceLabel: isUser ? '~/.cursor/hooks.json' : basename(group.uri.path),
+						hookType: group.type,
+					}),
+				});
+			}
 			return {
-				discovered: result.hooks.length === 0 ? undefined : {
+				discovered: children.length === 0 ? undefined : {
 					type: CustomizationType.Directory, id: customizationId(uri.toString()), uri: uri.toString(),
 					name: localize('copilot.discoveredHooks', "Copilot hooks"), contents: CustomizationType.Hook,
 					enabled: true, writable: false,
 					load: { kind: CustomizationLoadStatus.Loaded },
-					children: result.hooks.map(hook => ({
-						type: CustomizationType.Hook,
-						id: hook.id,
-						uri: hook.definitionFileUri ? this._definitionUri(hook.definitionFileUri).toString() : uri.with({ fragment: hook.id }).toString(),
-						name: hook.hookType,
-						enabled: hook.enabled,
-						_meta: withCustomizationDiscoveryMeta(undefined, { source: hook.origin, sourceLabel: hook.source, hookType: hook.hookType, pluginId: hook.pluginId }),
-					})),
+					children,
 				},
 				diagnostics: this.toHookDiagnosticsDirectory(result.errors, result.warnings),
 			};
