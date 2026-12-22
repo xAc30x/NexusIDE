@@ -93,7 +93,7 @@ import { ISessionChatPillVisibilityService, SessionChatPillVisibility } from '..
 import { AgentPluginDiscoveryPriority, IAgentPluginService, agentPluginDiscoveryRegistry } from '../common/plugins/agentPluginService.js';
 import { ChatPromptFilesExtensionPointHandler } from '../common/promptSyntax/chatPromptFilesContribution.js';
 import { PromptsConfig, isTildePath } from '../common/promptSyntax/config/config.js';
-import { AGENTS_SOURCE_FOLDER, AGENT_FILE_EXTENSION, CLAUDE_AGENTS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, DEFAULT_HOOK_FILE_PATHS, DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS, DEFAULT_SKILL_SOURCE_FOLDERS, INSTRUCTIONS_DEFAULT_SOURCE_FOLDER, INSTRUCTION_FILE_EXTENSION, LEGACY_MODE_DEFAULT_SOURCE_FOLDER, LEGACY_MODE_FILE_EXTENSION, PROMPT_DEFAULT_SOURCE_FOLDER, PROMPT_FILE_EXTENSION, SKILL_FILENAME } from '../common/promptSyntax/config/promptFileLocations.js';
+import { AGENTS_SOURCE_FOLDER, AGENT_FILE_EXTENSION, CLAUDE_AGENTS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, DEFAULT_HOOK_FILE_PATHS, DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS, DEFAULT_SKILL_SOURCE_FOLDERS, INSTRUCTIONS_DEFAULT_SOURCE_FOLDER, INSTRUCTION_FILE_EXTENSION, LEGACY_MODE_DEFAULT_SOURCE_FOLDER, LEGACY_MODE_FILE_EXTENSION, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER, PROMPT_FILE_EXTENSION, SKILL_FILENAME } from '../common/promptSyntax/config/promptFileLocations.js';
 import { HOOK_SCHEMA_URI, hookFileSchema } from '../common/promptSyntax/hookSchema.js';
 import { AgentHostAgentDebugLogEnabledSettingId, AgentHostAgentDebugLogMaxEventsSettingId, getDocumentationUrl, PromptFileSource, PromptsType } from '../common/promptSyntax/promptTypes.js';
 import { ICustomizationMigrationService } from '../common/promptSyntax/service/customizationMigrationService.js';
@@ -116,6 +116,7 @@ import { ChatWidgetHistoryService, IChatWidgetHistoryService } from '../common/w
 import { registerChatAccessibilityActions } from './actions/chatAccessibilityActions.js';
 import { AgentChatAccessibilityHelp, EditsChatAccessibilityHelp, PanelChatAccessibilityHelp, QuickChatAccessibilityHelp } from './actions/chatAccessibilityHelp.js';
 import { ModeOpenChatGlobalAction, registerChatActions } from './actions/chatActions.js';
+import { registerSavePlanToWorkspaceActions } from './actions/savePlanToWorkspaceActions.js';
 import { ChatAgentRecommendation } from './actions/chatAgentRecommendationActions.js';
 import { CodeBlockActionRendering, registerChatCodeBlockActions, registerChatCodeCompareBlockActions } from './actions/chatCodeblockActions.js';
 import { ChatContextContributions } from './actions/chatContext.js';
@@ -2102,6 +2103,8 @@ configurationRegistry.registerConfiguration({
 			),
 			default: {
 				[PROMPT_DEFAULT_SOURCE_FOLDER]: true,
+				[CURSOR_COMMANDS_SOURCE_FOLDER]: true,
+				[NEXUS_COMMANDS_SOURCE_FOLDER]: true,
 			},
 			markdownDeprecationMessage: nls.localize('chat.reusablePrompts.config.locations.deprecated', "This setting and the Local agent harness will be removed in a future release. Review the {0} in the Agent Customizations editor to convert prompt files into skills.", migrationsTabLink),
 			deprecationMessageSeverity: 'info',
@@ -2116,6 +2119,8 @@ configurationRegistry.registerConfiguration({
 			examples: [
 				{
 					[PROMPT_DEFAULT_SOURCE_FOLDER]: true,
+					[CURSOR_COMMANDS_SOURCE_FOLDER]: true,
+					[NEXUS_COMMANDS_SOURCE_FOLDER]: true,
 				},
 				{
 					[PROMPT_DEFAULT_SOURCE_FOLDER]: true,
@@ -2170,7 +2175,11 @@ configurationRegistry.registerConfiguration({
 			default: {
 				[AGENTS_SOURCE_FOLDER]: true,
 				[CLAUDE_AGENTS_SOURCE_FOLDER]: true,
+				[CURSOR_AGENTS_SOURCE_FOLDER]: true,
+				[NEXUS_AGENTS_SOURCE_FOLDER]: true,
 				[COPILOT_USER_AGENTS_SOURCE_FOLDER]: true,
+				[CURSOR_USER_AGENTS_SOURCE_FOLDER]: true,
+				[NEXUS_USER_AGENTS_SOURCE_FOLDER]: true,
 			},
 			additionalProperties: { type: 'boolean' },
 			propertyNames: {
@@ -2182,6 +2191,10 @@ configurationRegistry.registerConfiguration({
 			examples: [
 				{
 					[AGENTS_SOURCE_FOLDER]: true,
+					[CURSOR_AGENTS_SOURCE_FOLDER]: true,
+					[NEXUS_AGENTS_SOURCE_FOLDER]: true,
+					[CURSOR_USER_AGENTS_SOURCE_FOLDER]: true,
+					[NEXUS_USER_AGENTS_SOURCE_FOLDER]: true,
 				},
 				{
 					[AGENTS_SOURCE_FOLDER]: true,
@@ -2204,7 +2217,9 @@ configurationRegistry.registerConfiguration({
 			type: 'boolean',
 			title: nls.localize('chat.useNestedAgentMd.title', "Use nested AGENTS.md files",),
 			markdownDescription: nls.localize('chat.useNestedAgentMd.description', "Controls whether instructions from nested `AGENTS.md` files found in the workspace are listed in all chat requests. The language model can load these skills on-demand if the `read` tool is available. This setting is only used by the Local agent harness.",),
-			default: false,
+			// NexusIDE: Cursor discovers nested AGENTS.md by default. Schema default (not
+			// registerDefaultConfigurations) because disallowConfigurationDefault is set.
+			default: true,
 			restricted: true,
 			disallowConfigurationDefault: true,
 			tags: ['experimental', 'prompts', 'reusable prompts', 'prompt snippets', 'instructions']
@@ -3458,6 +3473,7 @@ registerWorkbenchContribution2(ChatPetCustomizationAchievementContribution.ID, C
 registerWorkbenchContribution2(ChatPetEditingAchievementContribution.ID, ChatPetEditingAchievementContribution, WorkbenchPhase.AfterRestored);
 
 registerChatActions();
+registerSavePlanToWorkspaceActions();
 registerChatAccessibilityActions();
 registerChatCopyActions();
 registerChatModelFeedbackSurveyActions();
