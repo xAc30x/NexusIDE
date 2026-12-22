@@ -321,6 +321,8 @@ suite('HookCompatibility', () => {
 						afterMCPExecution: [{ command: '.cursor/hooks/audit-mcp.sh' }],
 						beforeReadFile: [{ command: '.cursor/hooks/guard-read.sh' }],
 						afterFileEdit: [{ command: '.cursor/hooks/format.sh' }],
+						afterAgentResponse: [{ command: '.cursor/hooks/log-response.sh' }],
+						afterAgentThought: [{ command: '.cursor/hooks/log-thought.sh' }],
 					}
 				},
 				workspaceRoot,
@@ -338,8 +340,10 @@ suite('HookCompatibility', () => {
 			assert.strictEqual(result.hooks.get(HookType.AfterMCPExecution)?.hooks[0].command, '.cursor/hooks/audit-mcp.sh');
 			assert.strictEqual(result.hooks.get(HookType.BeforeReadFile)?.hooks[0].command, '.cursor/hooks/guard-read.sh');
 			assert.strictEqual(result.hooks.get(HookType.AfterFileEdit)?.hooks[0].command, '.cursor/hooks/format.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterAgentResponse)?.hooks[0].command, '.cursor/hooks/log-response.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterAgentThought)?.hooks[0].command, '.cursor/hooks/log-thought.sh');
 			assert.strictEqual(result.hooks.has(HookType.PreToolUse), false);
-			assert.strictEqual(result.hooks.size, 10);
+			assert.strictEqual(result.hooks.size, 12);
 		});
 	});
 });

@@ -33,6 +33,10 @@ export enum HookType {
 	BeforeReadFile = 'BeforeReadFile',
 	/** Cursor afterFileEdit — after the agent edits a file. */
 	AfterFileEdit = 'AfterFileEdit',
+	/** Cursor afterAgentResponse — after the assistant message completes. */
+	AfterAgentResponse = 'AfterAgentResponse',
+	/** Cursor afterAgentThought — after a thinking/reasoning block completes. */
+	AfterAgentThought = 'AfterAgentThought',
 }
 
 /**
@@ -170,6 +174,14 @@ export const HOOK_METADATA: { [key in HookType]: IHookTypeMeta } = {
 	[HookType.AfterFileEdit]: {
 		label: nls.localize('hookType.afterFileEdit.label', "After File Edit"),
 		description: nls.localize('hookType.afterFileEdit.description', "Executed after the agent edits a file.")
+	},
+	[HookType.AfterAgentResponse]: {
+		label: nls.localize('hookType.afterAgentResponse.label', "After Agent Response"),
+		description: nls.localize('hookType.afterAgentResponse.description', "Executed after the agent finishes an assistant message.")
+	},
+	[HookType.AfterAgentThought]: {
+		label: nls.localize('hookType.afterAgentThought.label', "After Agent Thought"),
+		description: nls.localize('hookType.afterAgentThought.description', "Executed after the agent finishes a thinking or reasoning block.")
 	}
 };
 
