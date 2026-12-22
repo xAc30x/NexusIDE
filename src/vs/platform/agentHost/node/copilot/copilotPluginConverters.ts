@@ -534,6 +534,8 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * filtered onto PreToolUse/PostToolUse for shell tools;
  * {@code BeforeReadFile}/{@code AfterFileEdit} for view/edit tools;
  * {@code BeforeMCPExecution} maps to {@link SessionHooks.onPreMcpToolCall};
+ * {@code AfterMCPExecution} runs on {@link SessionHooks.onPostToolUse} for tool
+ * calls previously seen in {@code onPreMcpToolCall};
  * {@code AfterAgentResponse} maps to {@link SessionHooks.onAgentStop};
  * {@code WorkspaceOpen} runs once at the start of {@link SessionHooks.onSessionStart}.
  * Other hook types that don't map to SDK handler keys are silently ignored.
@@ -557,6 +559,7 @@ export function toSdkHooks(
 	const beforeShellCommands: IParsedHookCommand[] = [];
 	const afterShellCommands: IParsedHookCommand[] = [];
 	const beforeMcpCommands: IParsedHookCommand[] = [];
+	const afterMcpCommands: IParsedHookCommand[] = [];
 	const beforeReadFileCommands: IParsedHookCommand[] = [];
 	const afterFileEditCommands: IParsedHookCommand[] = [];
 	const afterAgentResponseCommands: IParsedHookCommand[] = [];
@@ -572,6 +575,10 @@ export function toSdkHooks(
 		}
 		if (group.type === 'BeforeMCPExecution') {
 			beforeMcpCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'AfterMCPExecution') {
+			afterMcpCommands.push(...group.commands);
 			continue;
 		}
 		if (group.type === 'BeforeReadFile') {
@@ -601,6 +608,32 @@ export function toSdkHooks(
 
 	const hooks: SessionHooks = {};
 
+	// Cursor afterMCPExecution: remember MCP calls from onPreMcpToolCall, then fire on PostToolUse.
+	const pendingMcpToolCallIds = new Set<string>();
+	const pendingMcpToolNames = new Map<string, number>();
+	const rememberMcpToolCall = (input: PreMcpToolCallHookInput) => {
+		if (input.toolCallId) {
+			pendingMcpToolCallIds.add(input.toolCallId);
+			return;
+		}
+		pendingMcpToolNames.set(input.toolName, (pendingMcpToolNames.get(input.toolName) ?? 0) + 1);
+	};
+	const takePendingMcpToolCall = (input: { toolCallId?: string; toolName: string }): boolean => {
+		if (input.toolCallId && pendingMcpToolCallIds.delete(input.toolCallId)) {
+			return true;
+		}
+		const outstanding = pendingMcpToolNames.get(input.toolName) ?? 0;
+		if (outstanding <= 0) {
+			return false;
+		}
+		if (outstanding === 1) {
+			pendingMcpToolNames.delete(input.toolName);
+		} else {
+			pendingMcpToolNames.set(input.toolName, outstanding - 1);
+		}
+		return true;
+	};
+
 	// Pre-tool-use handler (Cursor beforeShell / beforeReadFile for matching tools)
 	const preToolCommands = commandsByKey.get('onPreToolUse');
 	if (preToolCommands?.length || beforeShellCommands.length || beforeReadFileCommands.length || editTrackingHooks) {
@@ -625,9 +658,9 @@ export function toSdkHooks(
 		};
 	}
 
-	// Post-tool-use handler (Cursor afterShell / afterFileEdit for matching tools)
+	// Post-tool-use handler (Cursor afterShell / afterFileEdit / afterMCP for matching tools)
 	const postToolCommands = commandsByKey.get('onPostToolUse');
-	if (postToolCommands?.length || afterShellCommands.length || afterFileEditCommands.length || editTrackingHooks) {
+	if (postToolCommands?.length || afterShellCommands.length || afterFileEditCommands.length || afterMcpCommands.length || editTrackingHooks) {
 		hooks.onPostToolUse = async (input: PostToolUseHookInput) => {
 			const host = await editTrackingHooks?.onPostToolUse(input) || undefined;
 			const pluginInput = host?.modifiedResult ? { ...input, toolResult: { ...input.toolResult, ...host.modifiedResult } } : input;
@@ -637,12 +670,18 @@ export function toSdkHooks(
 			const fileEditResult = afterFileEditCommands.length && isFileEditTool(input.toolName)
 				? await runHookCommands(afterFileEditCommands, pluginInput)
 				: undefined;
+			const mcpResult = afterMcpCommands.length && takePendingMcpToolCall(input)
+				? await runHookCommands(afterMcpCommands, pluginInput)
+				: undefined;
 			const postResult = await runHookCommands(postToolCommands, pluginInput);
 			return combinePostToolUseOutputs(
 				host,
 				combinePostToolUseOutputs(
 					shellResult as PostToolUseHookResult | undefined,
-					combinePostToolUseOutputs(fileEditResult as PostToolUseHookResult | undefined, postResult),
+					combinePostToolUseOutputs(
+						fileEditResult as PostToolUseHookResult | undefined,
+						combinePostToolUseOutputs(mcpResult as PostToolUseHookResult | undefined, postResult),
+					),
 				),
 			);
 		};
@@ -654,9 +693,15 @@ export function toSdkHooks(
 		hooks.onPostToolUseFailure = async (input: PostToolUseFailureHookInput) => onPostToolUseFailure(input);
 	}
 
-	// Cursor beforeMCPExecution → Copilot onPreMcpToolCall (side-effect + optional metaToUse)
-	if (beforeMcpCommands.length) {
+	// Cursor beforeMCPExecution → Copilot onPreMcpToolCall; also tracks calls for afterMCPExecution.
+	if (beforeMcpCommands.length || afterMcpCommands.length) {
 		hooks.onPreMcpToolCall = async (input: PreMcpToolCallHookInput): Promise<PreMcpToolCallHookOutput> => {
+			if (afterMcpCommands.length) {
+				rememberMcpToolCall(input);
+			}
+			if (!beforeMcpCommands.length) {
+				return undefined;
+			}
 			const output = await runHookCommands(beforeMcpCommands, input);
 			if (output && typeof output === 'object' && Object.prototype.hasOwnProperty.call(output, 'metaToUse')) {
 				return { metaToUse: (output as { metaToUse: Exclude<PreMcpToolCallHookOutput, void>['metaToUse'] }).metaToUse };

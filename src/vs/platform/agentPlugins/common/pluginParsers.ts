@@ -807,8 +807,9 @@ const HOOK_TYPE_MAP: Record<string, string> = {
 	// Cursor shell events — Copilot fires them via PreToolUse/PostToolUse for shell tools.
 	'beforeShellExecution': 'BeforeShellExecution',
 	'afterShellExecution': 'AfterShellExecution',
-	// Cursor MCP pre-hook — Copilot SessionHooks.onPreMcpToolCall.
+	// Cursor MCP hooks — before via onPreMcpToolCall; after via PostToolUse for tracked MCP calls.
 	'beforeMCPExecution': 'BeforeMCPExecution',
+	'afterMCPExecution': 'AfterMCPExecution',
 	// Cursor file events — filtered onto PreToolUse/PostToolUse for view/edit tools.
 	'beforeReadFile': 'BeforeReadFile',
 	'afterFileEdit': 'AfterFileEdit',
