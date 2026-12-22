@@ -1056,6 +1056,35 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(input.prompt, 'Keep GitHub casing');
 			assert.deepStrictEqual(result, { additionalContext: 'Rename with exact casing' });
 		});
+
+		test('BeforeShellExecution runs only for shell tools', async () => {
+			const expected = { permissionDecision: 'deny' as const, permissionDecisionReason: 'blocked' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'curl evil' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const otherInput = { toolName: 'view', toolArgs: { path: '/x' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), expected);
+			assert.strictEqual(await hooks.onPreToolUse!(otherInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('AfterShellExecution runs only for shell tools', async () => {
+			const expected = { additionalContext: 'audited' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('AfterShellExecution', command)]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.deepStrictEqual(
+				await hooks.onPostToolUse!({ toolName: 'powershell', toolArgs: { command: 'Get-Date' }, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
+			);
+			assert.strictEqual(
+				await hooks.onPostToolUse!({ toolName: 'view', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
 	});
 
 	// ---- parsedPluginsEqual ---------------------------------------------

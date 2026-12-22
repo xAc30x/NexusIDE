@@ -955,13 +955,15 @@ suite('pluginParsers', () => {
 			]);
 		});
 
-		test('maps Cursor overlapping aliases (stop, beforeSubmitPrompt, postToolUseFailure)', () => {
+		test('maps Cursor overlapping aliases and shell events', () => {
 			const groups = parse({
 				hooks: {
 					stop: [{ command: 'echo stop' }],
 					beforeSubmitPrompt: [{ command: 'echo prompt' }],
 					postToolUseFailure: [{ command: 'echo fail' }],
 					beforeShellExecution: [{ command: 'echo shell' }],
+					afterShellExecution: [{ command: 'echo after-shell' }],
+					afterFileEdit: [{ command: 'echo edit' }],
 				},
 			});
 			assert.deepStrictEqual(groups.map(g => ({
@@ -972,6 +974,8 @@ suite('pluginParsers', () => {
 				{ type: 'Stop', originalId: 'stop', commands: ['echo stop'] },
 				{ type: 'UserPromptSubmit', originalId: 'beforeSubmitPrompt', commands: ['echo prompt'] },
 				{ type: 'ErrorOccurred', originalId: 'postToolUseFailure', commands: ['echo fail'] },
+				{ type: 'BeforeShellExecution', originalId: 'beforeShellExecution', commands: ['echo shell'] },
+				{ type: 'AfterShellExecution', originalId: 'afterShellExecution', commands: ['echo after-shell'] },
 			]);
 		});
 
