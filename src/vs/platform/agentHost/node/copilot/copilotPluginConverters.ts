@@ -485,6 +485,26 @@ function isShellExecutionTool(toolName: string): boolean {
 	return SHELL_EXECUTION_TOOL_NAMES.has(toolName);
 }
 
+/** Cursor `beforeReadFile` — Copilot file-view tools. */
+const FILE_READ_TOOL_NAMES = new Set([
+	'view',
+]);
+
+function isFileReadTool(toolName: string): boolean {
+	return FILE_READ_TOOL_NAMES.has(toolName);
+}
+
+/** Cursor `afterFileEdit` — Copilot file-write tools. */
+const FILE_EDIT_TOOL_NAMES = new Set([
+	'edit',
+	'create',
+	'apply_patch',
+]);
+
+function isFileEditTool(toolName: string): boolean {
+	return FILE_EDIT_TOOL_NAMES.has(toolName);
+}
+
 /**
  * Combines VS Code's own post-tool-use output with a plugin hook's, the way the
  * runtime combines successive hooks: result changes merge, with the plugin's
@@ -509,7 +529,8 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  *
  * Each handler executes the hook's shell commands sequentially when invoked.
  * Cursor {@code BeforeShellExecution}/{@code AfterShellExecution} groups are
- * filtered onto PreToolUse/PostToolUse for shell tools only.
+ * filtered onto PreToolUse/PostToolUse for shell tools;
+ * {@code BeforeReadFile}/{@code AfterFileEdit} for view/edit tools;
  * {@code BeforeMCPExecution} maps to {@link SessionHooks.onPreMcpToolCall}.
  * Other hook types that don't map to SDK handler keys are silently ignored.
  *
@@ -532,6 +553,8 @@ export function toSdkHooks(
 	const beforeShellCommands: IParsedHookCommand[] = [];
 	const afterShellCommands: IParsedHookCommand[] = [];
 	const beforeMcpCommands: IParsedHookCommand[] = [];
+	const beforeReadFileCommands: IParsedHookCommand[] = [];
+	const afterFileEditCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
 		if (group.type === 'BeforeShellExecution') {
 			beforeShellCommands.push(...group.commands);
@@ -545,6 +568,14 @@ export function toSdkHooks(
 			beforeMcpCommands.push(...group.commands);
 			continue;
 		}
+		if (group.type === 'BeforeReadFile') {
+			beforeReadFileCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'AfterFileEdit') {
+			afterFileEditCommands.push(...group.commands);
+			continue;
+		}
 		const sdkKey = HOOK_TYPE_TO_SDK_KEY[group.type];
 		if (!sdkKey) {
 			continue;
@@ -556,9 +587,9 @@ export function toSdkHooks(
 
 	const hooks: SessionHooks = {};
 
-	// Pre-tool-use handler (also runs Cursor beforeShellExecution for shell tools)
+	// Pre-tool-use handler (Cursor beforeShell / beforeReadFile for matching tools)
 	const preToolCommands = commandsByKey.get('onPreToolUse');
-	if (preToolCommands?.length || beforeShellCommands.length || editTrackingHooks) {
+	if (preToolCommands?.length || beforeShellCommands.length || beforeReadFileCommands.length || editTrackingHooks) {
 		hooks.onPreToolUse = async (input: PreToolUseHookInput) => {
 			const internalResult = await editTrackingHooks?.onPreToolUse(input);
 			if (internalResult !== undefined) {
@@ -570,21 +601,36 @@ export function toSdkHooks(
 					return shellResult;
 				}
 			}
+			if (beforeReadFileCommands.length && isFileReadTool(input.toolName)) {
+				const readResult = await runHookCommands(beforeReadFileCommands, input);
+				if (readResult !== undefined) {
+					return readResult;
+				}
+			}
 			return runHookCommands(preToolCommands, input);
 		};
 	}
 
-	// Post-tool-use handler (also runs Cursor afterShellExecution for shell tools)
+	// Post-tool-use handler (Cursor afterShell / afterFileEdit for matching tools)
 	const postToolCommands = commandsByKey.get('onPostToolUse');
-	if (postToolCommands?.length || afterShellCommands.length || editTrackingHooks) {
+	if (postToolCommands?.length || afterShellCommands.length || afterFileEditCommands.length || editTrackingHooks) {
 		hooks.onPostToolUse = async (input: PostToolUseHookInput) => {
 			const host = await editTrackingHooks?.onPostToolUse(input) || undefined;
 			const pluginInput = host?.modifiedResult ? { ...input, toolResult: { ...input.toolResult, ...host.modifiedResult } } : input;
 			const shellResult = afterShellCommands.length && isShellExecutionTool(input.toolName)
 				? await runHookCommands(afterShellCommands, pluginInput)
 				: undefined;
+			const fileEditResult = afterFileEditCommands.length && isFileEditTool(input.toolName)
+				? await runHookCommands(afterFileEditCommands, pluginInput)
+				: undefined;
 			const postResult = await runHookCommands(postToolCommands, pluginInput);
-			return combinePostToolUseOutputs(host, combinePostToolUseOutputs(shellResult as PostToolUseHookResult | undefined, postResult));
+			return combinePostToolUseOutputs(
+				host,
+				combinePostToolUseOutputs(
+					shellResult as PostToolUseHookResult | undefined,
+					combinePostToolUseOutputs(fileEditResult as PostToolUseHookResult | undefined, postResult),
+				),
+			);
 		};
 	}
 

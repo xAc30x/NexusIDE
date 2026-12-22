@@ -955,7 +955,7 @@ suite('pluginParsers', () => {
 			]);
 		});
 
-		test('maps Cursor overlapping aliases, shell, and beforeMCP events', () => {
+		test('maps Cursor overlapping aliases, shell, MCP, and file events', () => {
 			const groups = parse({
 				hooks: {
 					stop: [{ command: 'echo stop' }],
@@ -964,7 +964,9 @@ suite('pluginParsers', () => {
 					beforeShellExecution: [{ command: 'echo shell' }],
 					afterShellExecution: [{ command: 'echo after-shell' }],
 					beforeMCPExecution: [{ command: 'echo mcp' }],
+					beforeReadFile: [{ command: 'echo read' }],
 					afterFileEdit: [{ command: 'echo edit' }],
+					workspaceOpen: [{ command: 'echo open' }],
 				},
 			});
 			assert.deepStrictEqual(groups.map(g => ({
@@ -978,6 +980,8 @@ suite('pluginParsers', () => {
 				{ type: 'BeforeShellExecution', originalId: 'beforeShellExecution', commands: ['echo shell'] },
 				{ type: 'AfterShellExecution', originalId: 'afterShellExecution', commands: ['echo after-shell'] },
 				{ type: 'BeforeMCPExecution', originalId: 'beforeMCPExecution', commands: ['echo mcp'] },
+				{ type: 'BeforeReadFile', originalId: 'beforeReadFile', commands: ['echo read'] },
+				{ type: 'AfterFileEdit', originalId: 'afterFileEdit', commands: ['echo edit'] },
 			]);
 		});
 
