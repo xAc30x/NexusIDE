@@ -955,7 +955,7 @@ suite('pluginParsers', () => {
 			]);
 		});
 
-		test('maps Cursor overlapping aliases, shell, MCP, and file events', () => {
+		test('maps Cursor overlapping aliases, shell, MCP, file, and afterAgentResponse events', () => {
 			const groups = parse({
 				hooks: {
 					stop: [{ command: 'echo stop' }],
@@ -966,6 +966,7 @@ suite('pluginParsers', () => {
 					beforeMCPExecution: [{ command: 'echo mcp' }],
 					beforeReadFile: [{ command: 'echo read' }],
 					afterFileEdit: [{ command: 'echo edit' }],
+					afterAgentResponse: [{ command: 'echo response' }],
 					workspaceOpen: [{ command: 'echo open' }],
 				},
 			});
@@ -982,6 +983,7 @@ suite('pluginParsers', () => {
 				{ type: 'BeforeMCPExecution', originalId: 'beforeMCPExecution', commands: ['echo mcp'] },
 				{ type: 'BeforeReadFile', originalId: 'beforeReadFile', commands: ['echo read'] },
 				{ type: 'AfterFileEdit', originalId: 'afterFileEdit', commands: ['echo edit'] },
+				{ type: 'AfterAgentResponse', originalId: 'afterAgentResponse', commands: ['echo response'] },
 			]);
 		});
 

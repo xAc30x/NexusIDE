@@ -39,9 +39,9 @@ function cursorCompatHookFiles(workingDirectory: URI | undefined, userHome: URI)
  * Loads Cursor/NexusIDE `hooks.json` files and parses Copilot-executable hooks
  * into {@link IParsedHookGroup}s for Copilot SDK {@code SessionHooks} handlers
  * (lifecycle aliases; shell/file before/after on PreToolUse/PostToolUse;
- * beforeMCP via onPreMcpToolCall).
+ * beforeMCP via onPreMcpToolCall; afterAgentResponse via onAgentStop).
  *
- * Remaining Cursor-only events (afterMCP/Tab/workspaceOpen/agent response)
+ * Remaining Cursor-only events (afterMCP/Tab/workspaceOpen/afterAgentThought)
  * are ignored by {@link parseHooksJson}. Does not dump `.cursor/` as a Copilot
  * {@code hookDirectories} root.
  */

@@ -39,6 +39,7 @@ suite('cursorCompatHookScan', () => {
 				beforeMCPExecution: [{ command: '.cursor/hooks/guard-mcp.sh' }],
 				beforeReadFile: [{ command: '.cursor/hooks/guard-read.sh' }],
 				afterFileEdit: [{ command: '.cursor/hooks/format.sh' }],
+				afterAgentResponse: [{ command: '.cursor/hooks/log-response.sh' }],
 			},
 		}));
 		await seed('/home/.cursor/hooks.json', JSON.stringify({
@@ -61,6 +62,7 @@ suite('cursorCompatHookScan', () => {
 				{ type: 'BeforeMCPExecution', originalId: 'beforeMCPExecution', command: '.cursor/hooks/guard-mcp.sh' },
 				{ type: 'BeforeReadFile', originalId: 'beforeReadFile', command: '.cursor/hooks/guard-read.sh' },
 				{ type: 'AfterFileEdit', originalId: 'afterFileEdit', command: '.cursor/hooks/format.sh' },
+				{ type: 'AfterAgentResponse', originalId: 'afterAgentResponse', command: '.cursor/hooks/log-response.sh' },
 				{ type: 'PreToolUse', originalId: 'preToolUse', command: '~/.cursor/hooks/guard-tool.sh' },
 			],
 		);
@@ -96,7 +98,7 @@ suite('cursorCompatHookScan', () => {
 			hooks: {
 				workspaceOpen: [{ command: 'echo open' }],
 				afterMCPExecution: [{ command: 'echo mcp-after' }],
-				afterAgentResponse: [{ command: 'echo response' }],
+				afterAgentThought: [{ command: 'echo thought' }],
 			},
 		}));
 
