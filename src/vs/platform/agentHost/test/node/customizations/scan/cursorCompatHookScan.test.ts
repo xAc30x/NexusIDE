@@ -36,6 +36,7 @@ suite('cursorCompatHookScan', () => {
 				postToolUseFailure: [{ command: '.cursor/hooks/on-tool-fail.sh' }],
 				beforeShellExecution: [{ command: '.cursor/hooks/approve-network.sh' }],
 				afterShellExecution: [{ command: '.cursor/hooks/audit-shell.sh' }],
+				beforeMCPExecution: [{ command: '.cursor/hooks/guard-mcp.sh' }],
 			},
 		}));
 		await seed('/home/.cursor/hooks.json', JSON.stringify({
@@ -55,6 +56,7 @@ suite('cursorCompatHookScan', () => {
 				{ type: 'ErrorOccurred', originalId: 'postToolUseFailure', command: '.cursor/hooks/on-tool-fail.sh' },
 				{ type: 'BeforeShellExecution', originalId: 'beforeShellExecution', command: '.cursor/hooks/approve-network.sh' },
 				{ type: 'AfterShellExecution', originalId: 'afterShellExecution', command: '.cursor/hooks/audit-shell.sh' },
+				{ type: 'BeforeMCPExecution', originalId: 'beforeMCPExecution', command: '.cursor/hooks/guard-mcp.sh' },
 				{ type: 'PreToolUse', originalId: 'preToolUse', command: '~/.cursor/hooks/guard-tool.sh' },
 			],
 		);
@@ -90,7 +92,7 @@ suite('cursorCompatHookScan', () => {
 			hooks: {
 				afterFileEdit: [{ command: 'echo edit' }],
 				workspaceOpen: [{ command: 'echo open' }],
-				beforeMCPExecution: [{ command: 'echo mcp' }],
+				afterMCPExecution: [{ command: 'echo mcp-after' }],
 			},
 		}));
 

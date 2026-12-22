@@ -955,7 +955,7 @@ suite('pluginParsers', () => {
 			]);
 		});
 
-		test('maps Cursor overlapping aliases and shell events', () => {
+		test('maps Cursor overlapping aliases, shell, and beforeMCP events', () => {
 			const groups = parse({
 				hooks: {
 					stop: [{ command: 'echo stop' }],
@@ -963,6 +963,7 @@ suite('pluginParsers', () => {
 					postToolUseFailure: [{ command: 'echo fail' }],
 					beforeShellExecution: [{ command: 'echo shell' }],
 					afterShellExecution: [{ command: 'echo after-shell' }],
+					beforeMCPExecution: [{ command: 'echo mcp' }],
 					afterFileEdit: [{ command: 'echo edit' }],
 				},
 			});
@@ -976,6 +977,7 @@ suite('pluginParsers', () => {
 				{ type: 'ErrorOccurred', originalId: 'postToolUseFailure', commands: ['echo fail'] },
 				{ type: 'BeforeShellExecution', originalId: 'beforeShellExecution', commands: ['echo shell'] },
 				{ type: 'AfterShellExecution', originalId: 'afterShellExecution', commands: ['echo after-shell'] },
+				{ type: 'BeforeMCPExecution', originalId: 'beforeMCPExecution', commands: ['echo mcp'] },
 			]);
 		});
 
