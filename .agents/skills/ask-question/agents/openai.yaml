@@ -1,0 +1,3 @@
+interface:
+  display_name: "Ask question"
+  short_description: "Clickable options for a decision the user has to make"

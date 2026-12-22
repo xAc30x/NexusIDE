@@ -116,6 +116,7 @@ import { ChatWidgetHistoryService, IChatWidgetHistoryService } from '../common/w
 import { registerChatAccessibilityActions } from './actions/chatAccessibilityActions.js';
 import { AgentChatAccessibilityHelp, EditsChatAccessibilityHelp, PanelChatAccessibilityHelp, QuickChatAccessibilityHelp } from './actions/chatAccessibilityHelp.js';
 import { ModeOpenChatGlobalAction, registerChatActions } from './actions/chatActions.js';
+import { registerSavePlanToWorkspaceActions } from './actions/savePlanToWorkspaceActions.js';
 import { ChatAgentRecommendation } from './actions/chatAgentRecommendationActions.js';
 import { CodeBlockActionRendering, registerChatCodeBlockActions, registerChatCodeCompareBlockActions } from './actions/chatCodeblockActions.js';
 import { ChatContextContributions } from './actions/chatContext.js';
@@ -2212,7 +2213,9 @@ configurationRegistry.registerConfiguration({
 			type: 'boolean',
 			title: nls.localize('chat.useNestedAgentMd.title', "Use nested AGENTS.md files",),
 			markdownDescription: nls.localize('chat.useNestedAgentMd.description', "Controls whether instructions from nested `AGENTS.md` files found in the workspace are listed in all chat requests. The language model can load these skills on-demand if the `read` tool is available. This setting is only used by the Local agent harness.",),
-			default: false,
+			// NexusIDE: Cursor discovers nested AGENTS.md by default. Schema default (not
+			// registerDefaultConfigurations) because disallowConfigurationDefault is set.
+			default: true,
 			restricted: true,
 			disallowConfigurationDefault: true,
 			tags: ['experimental', 'prompts', 'reusable prompts', 'prompt snippets', 'instructions']
@@ -3466,6 +3469,7 @@ registerWorkbenchContribution2(ChatPetCustomizationAchievementContribution.ID, C
 registerWorkbenchContribution2(ChatPetEditingAchievementContribution.ID, ChatPetEditingAchievementContribution, WorkbenchPhase.AfterRestored);
 
 registerChatActions();
+registerSavePlanToWorkspaceActions();
 registerChatAccessibilityActions();
 registerChatCopyActions();
 registerChatModelFeedbackSurveyActions();
