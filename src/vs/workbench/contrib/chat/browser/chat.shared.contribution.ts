@@ -1605,6 +1605,11 @@ configurationRegistry.registerConfiguration({
 			description: nls.localize('chat.newSession.defaultMode', "The default mode for new chat sessions. When empty, the chat view's default mode is used."),
 			default: '',
 		},
+		[ChatConfiguration.AgentHostAutomaticResume]: {
+			type: 'boolean',
+			description: nls.localize('chat.agentHost.automaticResume', "Automatically resume a chat turn after a temporary failure such as a dropped connection, stall, or timeout. When off, use Try Again to resume the same turn."),
+			default: false,
+		},
 		[ChatConfiguration.AgentHostDebugLogsDefaultExportLocation]: {
 			type: 'string',
 			pattern: '^((\\/|\\\\\\\\|[a-zA-Z]:\\\\).*)?$',

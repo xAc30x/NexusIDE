@@ -7,10 +7,17 @@ import * as dom from '../../../../../../base/browser/dom.js';
 import { Button, IButtonOptions } from '../../../../../../base/browser/ui/button/button.js';
 import { IMarkdownString } from '../../../../../../base/common/htmlContent.js';
 import { Disposable, IDisposable } from '../../../../../../base/common/lifecycle.js';
+import { basename } from '../../../../../../base/common/resources.js';
+import { URI } from '../../../../../../base/common/uri.js';
 import { IMarkdownRenderer } from '../../../../../../platform/markdown/browser/markdownRenderer.js';
 import { IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
+import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
+import { IDialogService } from '../../../../../../platform/dialogs/common/dialogs.js';
 import { defaultButtonStyles } from '../../../../../../platform/theme/browser/defaultStyles.js';
+import { localize } from '../../../../../../nls.js';
 import { ChatErrorLevel, IChatResponseErrorDetailsConfirmationButton, IChatSendRequestOptions, IChatService } from '../../../common/chatService/chatService.js';
+import { ChatModeKind } from '../../../common/constants.js';
+import { IChatEditingService } from '../../../common/editing/chatEditingService.js';
 import { assertIsResponseVM, IChatErrorDetailsPart, IChatRendererContent } from '../../../common/model/chatViewModel.js';
 import { IChatAccessibilityService, IChatWidgetService } from '../../chat.js';
 import { IChatContentPart, IChatContentPartRenderContext } from './chatContentParts.js';
@@ -32,6 +39,9 @@ export class ChatErrorConfirmationContentPart extends Disposable implements ICha
 		@IChatWidgetService chatWidgetService: IChatWidgetService,
 		@IChatService chatService: IChatService,
 		@IChatAccessibilityService private readonly chatAccessibilityService: IChatAccessibilityService,
+		@IConfigurationService private readonly configurationService: IConfigurationService,
+		@IDialogService private readonly dialogService: IDialogService,
+		@IChatEditingService private readonly chatEditingService: IChatEditingService,
 	) {
 		super();
 
@@ -76,6 +86,11 @@ export class ChatErrorConfirmationContentPart extends Disposable implements ICha
 						if (!request) {
 							throw new Error(`Cannot resend missing chat request: ${element.requestId}`);
 						}
+						if (!buttonData.preserveRequestId && !await this._confirmRetryEdits(element.sessionResource, element.requestId, widget?.input.currentModeKind)) {
+							isRunning = false;
+							buttons.forEach(button => button.enabled = true);
+							return;
+						}
 						await chatService.resendRequest(request, options, buttonData.preserveRequestId);
 					} else {
 						await chatService.sendRequest(element.sessionResource, prompt, options);
@@ -87,6 +102,37 @@ export class ChatErrorConfirmationContentPart extends Disposable implements ICha
 				}
 			}));
 		});
+	}
+
+	private async _confirmRetryEdits(sessionResource: URI, requestId: string, mode: ChatModeKind | undefined): Promise<boolean> {
+		if (mode !== ChatModeKind.Edit && mode !== ChatModeKind.Agent) {
+			return true;
+		}
+		const editingSession = this.chatEditingService.getEditingSession(sessionResource);
+		if (!editingSession) {
+			return true;
+		}
+		const entriesModifiedInLastRequest = editingSession.entries.get().filter(entry => entry.lastModifyingRequestId === requestId);
+		if (entriesModifiedInLastRequest.length === 0 || this.configurationService.getValue('chat.editing.confirmEditRequestRetry') !== true) {
+			return true;
+		}
+		const confirmation = await this.dialogService.confirm({
+			title: localize('chat.retryLast.confirmation.title2', "Do you want to retry your last request?"),
+			message: entriesModifiedInLastRequest.length === 1
+				? localize('chat.retry.confirmation.message2', "This will undo edits made to {0} since this request.", basename(entriesModifiedInLastRequest[0].modifiedURI))
+				: localize('chat.retryLast.confirmation.message2', "This will undo edits made to {0} files in your working set since this request. Do you want to proceed?", entriesModifiedInLastRequest.length),
+			primaryButton: localize('chat.retry.confirmation.primaryButton', "Yes"),
+			checkbox: { label: localize('chat.retry.confirmation.checkbox', "Don't ask again"), checked: false },
+			type: 'info'
+		});
+		if (!confirmation.confirmed) {
+			return false;
+		}
+		if (confirmation.checkboxChecked) {
+			await this.configurationService.updateValue('chat.editing.confirmEditRequestRetry', false);
+		}
+		await editingSession.restoreSnapshot(requestId, undefined);
+		return true;
 	}
 
 	hasSameContent(other: IChatRendererContent): boolean {

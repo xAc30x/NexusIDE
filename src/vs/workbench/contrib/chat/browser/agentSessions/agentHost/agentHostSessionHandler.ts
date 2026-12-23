@@ -7,7 +7,7 @@ import { isMessageHiddenFromTranscript, isMessageRequestHiddenFromTranscript, re
 import { withoutAgentMessageDelegationMeta } from '../../../../../../platform/agentHost/common/meta/agentMessageDelegationMeta.js';
 import { readUsageInfoMeta, readAgentContextUsage, readChatUsage } from '../../../../../../platform/agentHost/common/meta/agentUsageMeta.js';
 import { status } from '../../../../../../base/browser/ui/aria/aria.js';
-import { Delayer, disposableTimeout, raceCancellation, raceCancellationError } from '../../../../../../base/common/async.js';
+import { Delayer, disposableTimeout, raceCancellation, raceCancellationError, timeout } from '../../../../../../base/common/async.js';
 import { decodeBase64, encodeBase64, VSBuffer } from '../../../../../../base/common/buffer.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../../../base/common/cancellation.js';
 import { CancellationError, getErrorCode, getErrorMessage, isCancellationError } from '../../../../../../base/common/errors.js';
@@ -15,6 +15,7 @@ import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { MarkdownString } from '../../../../../../base/common/htmlContent.js';
 import { detectImageMimeType } from '../../../../../../base/common/image.js';
 import { getChatErrorDetailsFromMeta, getCopilotPlanFromEntitlement, IChatErrorContext } from '../../../common/chatErrorMessages.js';
+import { AUTOMATIC_TURN_RESUME_DELAYS_MS, isFallbackResendRetryable, isTemporaryTurnFailure, turnHasVisibleAgentOutput } from '../../../../../../platform/agentHost/common/chatTurnRetry.js';
 import { Disposable, DisposableMap, DisposableResourceMap, DisposableSet, DisposableStore, IReference, MutableDisposable, toDisposable, type IDisposable } from '../../../../../../base/common/lifecycle.js';
 import { LRUCache, ResourceMap, ResourceSet } from '../../../../../../base/common/map.js';
 import { Schemas } from '../../../../../../base/common/network.js';
@@ -2457,9 +2458,12 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 
 			failureStage = 'prepareTurn';
 			const timesFirstResponse = invocationKind === 'newTurn';
-			const completedTurn = await this._handleTurn(resolvedSession, request, measuredProgress, cancellationToken, stage => failureStage = stage,
+			let completedTurn = await this._handleTurn(resolvedSession, request, measuredProgress, cancellationToken, stage => failureStage = stage,
 				timesFirstResponse ? text => firstResponse.observeText(text) : undefined,
 				timesFirstResponse ? text => firstResponse.observeReasoning(text) : undefined);
+			if (!request.acceptedConfirmationData?.some(isResumeTurnConfirmationData)) {
+				completedTurn = await this._maybeAutoResumeTurn(resolvedSession, request, measuredProgress, cancellationToken, completedTurn);
+			}
 			this._localModels.noteCompletedTurn(request.sessionResource, completedTurn?.usage, this._isAutoModelFusion(request.sessionResource));
 			outcome = completedTurn?.state === TurnState.Error ? 'error'
 				: completedTurn?.state === TurnState.Cancelled || cancellationToken.isCancellationRequested ? 'cancelled'
@@ -2561,7 +2565,23 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 				level: ChatErrorLevel.Warning,
 			}
 			: forwardedDetails ?? { message: localize('agentHost.turnError', "Error: ({0}) {1}", error.errorType, error.message) };
-		if (!allowResume || errorPart?.resumable !== true || details.responseIsFiltered) {
+		if (allowResume && errorPart?.resumable === true && !details.responseIsFiltered) {
+			return {
+				...details,
+				confirmationButtons: [
+					...(details.confirmationButtons ?? []),
+					{
+						data: { agentHostResumeTurn: true } satisfies IResumeTurnConfirmationData,
+						label: isExecutionInterrupted
+							? localize('agentHost.continueInterruptedTurn', "Keep Going")
+							: localize('agentHost.resumeTurn', "Try Again"),
+						resend: true,
+						preserveRequestId: true,
+					},
+				],
+			};
+		}
+		if (!allowResume || !isFallbackResendRetryable(error)) {
 			return details;
 		}
 		return {
@@ -2569,15 +2589,49 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 			confirmationButtons: [
 				...(details.confirmationButtons ?? []),
 				{
-					data: { agentHostResumeTurn: true } satisfies IResumeTurnConfirmationData,
-					label: isExecutionInterrupted
-						? localize('agentHost.continueInterruptedTurn', "Keep Going")
-						: localize('agentHost.resumeTurn', "Try Again"),
+					data: undefined,
+					label: localize('agentHost.retryTurn', "Retry"),
 					resend: true,
-					preserveRequestId: true,
 				},
 			],
 		};
+	}
+
+	private async _maybeAutoResumeTurn(
+		session: URI,
+		request: IChatAgentRequest,
+		progress: (parts: IChatProgress[]) => void,
+		cancellationToken: CancellationToken,
+		completedTurn: Turn | undefined,
+	): Promise<Turn | undefined> {
+		if (this._configurationService.getValue<boolean>(ChatConfiguration.AgentHostAutomaticResume) !== true) {
+			return completedTurn;
+		}
+		const requestCount = this._chatService.getSession(request.sessionResource)?.getRequests().length;
+		let turn = completedTurn;
+		for (const delay of AUTOMATIC_TURN_RESUME_DELAYS_MS) {
+			const error = getTurnError(turn);
+			const errorPart = getErrorResponsePart(turn);
+			if (!turn || turn.state !== TurnState.Error || errorPart?.resumable !== true || !error || !isTemporaryTurnFailure(error) || turnHasVisibleAgentOutput(turn)) {
+				return turn;
+			}
+			if (cancellationToken.isCancellationRequested) {
+				return turn;
+			}
+			await raceCancellation(timeout(delay), cancellationToken);
+			if (cancellationToken.isCancellationRequested) {
+				return turn;
+			}
+			const currentRequestCount = this._chatService.getSession(request.sessionResource)?.getRequests().length;
+			if (requestCount !== undefined && currentRequestCount !== undefined && currentRequestCount > requestCount) {
+				return turn;
+			}
+			turn = await this._handleResumedTurn(session, {
+				...request,
+				acceptedConfirmationData: [{ agentHostResumeTurn: true } satisfies IResumeTurnConfirmationData],
+			}, progress, cancellationToken);
+		}
+		return turn;
 	}
 
 	/**
