@@ -283,3 +283,27 @@ Branch `Claude/bold-proskuriakova-929602`, on `70dff5b3`. Stage 3 of the Agents 
 - Hide the leftover Copilot prompts with a NexusIDE condition on each gate: the status bar icon, "Set up Copilot", the walkthrough step and the "Sign in to use Agents" dialog.
 - Stage 4: brand the Agents and editor window switch.
 - When Ctrl+K moves onto the Agent Host: `IAIService.respondToPermission` and the types `AIExecutionMode`, `AIPermissionDecision`, `IAIProviderInfo`, `AIStreamChunk`, `IAIStreamDelta` and `IAIStreamReadResult` were used only by the deleted chat; Ctrl+K uses the rest.
+
+## 2026-12-19 — Ctrl/Cmd+L leaves New Chat inside the chat (DEV-14)
+
+Branch `claude/charming-knuth-epvarh`. Brings the Ctrl/Cmd+L binding in line with DEV-14's decision of 2026-12-06.
+
+### Accomplishments
+
+- Ctrl/Cmd+L in a code editor (or anywhere outside a chat session) still opens and focuses the chat, and still beats Expand Line Selection while the editor has text focus.
+- Inside a chat session, the NexusIDE Open Chat rule no longer applies, so upstream New Chat keeps Ctrl/Cmd+L (`inChat` and not `inChatEditor`).
+- Expand Line Selection keeps its Command Palette entry; only its editor Ctrl/Cmd+L is outranked. Users can rebind either command in Keyboard Shortcuts.
+- Tests: the "beats New Chat" test is replaced by one that expects New Chat inside a chat session, plus one that checks Open Chat does not run there. The test's New Chat stub now mirrors upstream's `when`.
+
+### Architectural decisions
+
+- Kept the binding outside chat sessions generally, not only on `editorTextFocus`, so Ctrl/Cmd+L from the terminal or explorer still opens chat, as before.
+- No upstream files changed.
+
+### Blockers
+
+- None.
+
+### Next steps
+
+- Check in the running app: Ctrl/Cmd+L in an editor focuses chat; Ctrl/Cmd+L in the chat input starts a new chat.

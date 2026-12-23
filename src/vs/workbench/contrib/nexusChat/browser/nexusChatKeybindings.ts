@@ -74,12 +74,13 @@ export const NEXUS_CLOSE_CHAT_PANEL_COMMAND_ID = 'workbench.action.closeAuxiliar
 export const NEXUS_UNFOCUS_CHAT_INPUT_COMMAND_ID = 'chat.action.focus';
 
 /**
- * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane from anywhere,
- * including while an editor has text focus. Upstream Code-OSS binds that chord
- * to Expand Line Selection (editor) and, inside a chat session, to New Chat.
+ * Cursor uses Ctrl/Cmd+L to open (or focus) the AI chat pane, including while
+ * an editor has text focus. Upstream Code-OSS binds that chord to Expand Line
+ * Selection (editor) and, inside a chat session, to New Chat.
  *
- * Register Open Chat on the same chord at a weight above both so NexusIDE
- * matches Cursor without rewriting upstream action metadata.
+ * Register Open Chat on the same chord at a weight above Expand Line Selection,
+ * outside a chat session only, so upstream New Chat keeps Ctrl/Cmd+L inside the
+ * chat (DEV-14). Expand Line Selection stays in the Command Palette.
  */
 export const NEXUS_OPEN_CHAT_KEYBINDING = KeyMod.CtrlCmd | KeyCode.KeyL;
 
@@ -210,7 +211,7 @@ KeybindingsRegistry.registerKeybindingRule({
 	id: NEXUS_OPEN_CHAT_COMMAND_ID,
 	weight: NEXUS_CURSOR_CHAT_KEYBINDING_WEIGHT,
 	primary: NEXUS_OPEN_CHAT_KEYBINDING,
-	when: ChatContextKeys.enabled,
+	when: ContextKeyExpr.and(ChatContextKeys.enabled, ChatContextKeys.inChatSession.negate()),
 });
 
 KeybindingsRegistry.registerKeybindingRule({
