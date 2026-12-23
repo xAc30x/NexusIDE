@@ -1191,6 +1191,9 @@ export class ClaudeAgent extends Disposable implements IAgent {
 			const operationContext = context ?? (typeof clientTypeOrContext === 'string' ? undefined : clientTypeOrContext);
 			return this._sendMessage(chatUri, prompt, workingDirectories, attachments, turnId, senderClientId, operationContext);
 		},
+		resumeTurn: (chatUri, turnId, context, _senderClientId, _clientType) => {
+			return this._resumeTurn(chatUri, turnId, context);
+		},
 		abort: (chatUri, context) => {
 			return this._abortSession(chatUri, context);
 		},
@@ -2411,6 +2414,22 @@ export class ClaudeAgent extends Disposable implements IAgent {
 			if (workingDirectories) {
 				await this._metadataStore.write(current.resource, { workingDirectories });
 			}
+		});
+	}
+
+	private async _resumeTurn(chat: URI, turnId: string, operationContext: URI | IAgentChatContext): Promise<void> {
+		const sendContext = this._requireChatContext(chat, operationContext, 'resumeTurn');
+		const clientTelemetryContext = URI.isUri(operationContext) ? undefined : operationContext.clientTelemetryContext;
+		const context = this._resolveChatContext(chat, sendContext);
+
+		return this._sessionSequencer.queue(context.sequencerKey, async () => {
+			const current = this._resolveChatContext(chat, sendContext);
+			const session = await this._ensureResolvedChatSession(current);
+			if (current.customizations) {
+				session.setHostCustomizations(current.customizations);
+			}
+			const switchTransport = session.hasPendingTransportSwitch ? this._ensureAuthenticated(session.provisionalModel) : undefined;
+			await session.resume(turnId, current.owner.get(), undefined, switchTransport, resolveAgentHostInstructions(operationContext), clientTelemetryContext, !!operationContext && !URI.isUri(operationContext) && operationContext.agentMergeTurn === true);
 		});
 	}
 
