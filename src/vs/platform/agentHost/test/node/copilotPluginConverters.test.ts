@@ -1206,6 +1206,35 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), expected);
 		});
 
+		test('Stop followup_message maps to onAgentStop block decision', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'keep going' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('Stop', command)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'keep going',
+			});
+		});
+
+		test('Stop followup_message wins over AfterAgentResponse when both fire', async () => {
+			const response = echoJsonCmd({ decision: 'block', reason: 'from afterAgentResponse' });
+			const stop = echoJsonCmd({ followup_message: 'from stop' });
+			disposables.add(toDisposable(() => response.cleanup()));
+			disposables.add(toDisposable(() => stop.cleanup()));
+			const hooks = toSdkHooks([
+				makeHookGroup('AfterAgentResponse', response.command),
+				makeHookGroup('Stop', stop.command),
+			]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'from stop',
+			});
+		});
+
 		test('WorkspaceOpen runs once at session start before SessionStart commands', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
