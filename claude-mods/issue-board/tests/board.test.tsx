@@ -8,7 +8,7 @@ import type { On } from 'claude-code'
 
 import type { Item } from '../types'
 import { fetchItems } from '../hooks/github'
-import { groupsOf, statusOf } from '../hooks/groups'
+import { groupsOf, statusOf, workerOf } from '../hooks/groups'
 
 const NOW = Date.UTC(2026, 11, 25, 14, 3)
 const SURFACES = ['desktop', 'terminal', 'vscode', 'mobile'] as const
@@ -32,6 +32,8 @@ const ITEMS = [
 	item(6, { isPull: true }),
 	item(7, { isPull: true, isDraft: true }),
 	item(8, { isPull: true, isOpen: false }),
+	item(9, { labels: ['ready-for-agent', 'in-progress'] }),
+	item(10, { labels: ['ready-for-agent', 'in-review'] }),
 ]
 
 function pane(bodyColumns: number, placement: 'full' | 'dock' = 'full') {
@@ -75,17 +77,28 @@ const BOARD = {
 
 test('each issue gets the agreed status', () => {
 	expect(ITEMS.map(statusOf)).toEqual([
-		'Backlog', 'Backlog', 'Todo', 'In Review', 'Done', 'Open', 'Draft', 'Closed',
+		'Backlog', 'Backlog', 'Todo', 'Todo', 'Done', 'Open', 'Draft', 'Closed', 'In Progress', 'In Review',
 	])
 	expect(statusOf(item(9, { labels: ['bug', 'needs-info'] }))).toBe('Backlog')
 	expect(statusOf(item(9, { labels: ['needs-triage', 'ready-for-agent'] }))).toBe('Backlog')
 	expect(statusOf(item(9, { isOpen: false, labels: ['ready-for-agent'] }))).toBe('Done')
+	expect(statusOf(item(9, { labels: ['needs-triage', 'in-progress'] }))).toBe('Backlog')
+	expect(statusOf(item(9, { labels: ['in-progress', 'in-review'] }))).toBe('In Review')
+	expect(statusOf(item(9, { isOpen: false, labels: ['in-review'] }))).toBe('Done')
+})
+
+test('a Todo issue says who it is ready for', () => {
+	expect(workerOf(item(9, { labels: ['ready-for-agent'] }))).toBe('Agent')
+	expect(workerOf(item(9, { labels: ['ready-for-human'] }))).toBe('Human')
+	expect(workerOf(item(9, { labels: ['ready-for-agent', 'ready-for-human'] }))).toBe('Human')
+	expect(workerOf(item(9, { labels: ['ready-for-agent', 'in-progress'] }))).toBeUndefined()
+	expect(workerOf(item(9))).toBeUndefined()
 })
 
 test('each view groups its own items', () => {
 	const seen = (view: 'active' | 'backlog' | 'done' | 'pulls') =>
 		groupsOf(ITEMS, view).map(group => [group.status, group.items.map(one => one.number)])
-	expect(seen('active')).toEqual([['Todo', [3]], ['In Review', [4]]])
+	expect(seen('active')).toEqual([['In Progress', [9]], ['Todo', [3, 4]], ['In Review', [10]]])
 	expect(seen('backlog')).toEqual([['Backlog', [1, 2]]])
 	expect(seen('done')).toEqual([['Done', [5]]])
 	expect(seen('pulls')).toEqual([['Open', [6]], ['Draft', [7]]])
@@ -102,7 +115,10 @@ test('/board fills the window, loads, and shows a picked item', async ($, on) =>
 		const ui = await $.ui.mount({ ...pane(160), surface })
 		await ui.press({ key: 'view-active' })
 		expect((await ui.find({ key: 'group-Todo' }))?.text).toContain('Title 3')
-		expect((await ui.find({ key: 'group-In Review' }))?.text).toContain('Title 4')
+		expect((await ui.find({ key: 'item-3' }))?.text).toContain('Agent')
+		expect((await ui.find({ key: 'item-4' }))?.text).toContain('Human')
+		expect((await ui.find({ key: 'group-In Progress' }))?.text).toContain('Title 9')
+		expect((await ui.find({ key: 'group-In Review' }))?.text).toContain('Title 10')
 		await ui.press({ key: 'item-3' })
 		expect((await ui.find({ key: 'detail' }))?.text).toContain('Body 3')
 		expect(await ui.find({ type: 'Link', text: /Open on GitHub/ })).toBeDefined()

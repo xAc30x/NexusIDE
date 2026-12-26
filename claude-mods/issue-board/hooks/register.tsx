@@ -8,7 +8,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Choice, Item, LoadState, Position, Snapshot, View } from '../types'
 import { fetchItems } from './github'
-import { groupsOf, statusOf, VIEWS } from './groups'
+import { groupsOf, statusOf, VIEWS, workerOf } from './groups'
 
 const PANE = 'issue-board'
 const TITLE = 'NexusIDE issues'
@@ -122,6 +122,7 @@ export const register: Register = on => {
 										>
 											{item.title}
 										</Text>
+										{workerOf(item) !== undefined && <Text dimColor> · {workerOf(item)}</Text>}
 									</Button>
 								))}
 						</Box>
