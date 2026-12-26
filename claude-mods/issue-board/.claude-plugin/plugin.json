@@ -1,6 +1,6 @@
 {
 	"name": "issue-board",
-	"version": "0.1.0",
-	"description": "Read-only board of the GitHub issues and pull requests of xAc30x/NexusIDE",
+	"version": "0.2.0",
+	"description": "Board of the GitHub issues and pull requests of xAc30x/NexusIDE",
 	"types": "./types/index.d.ts"
 }
