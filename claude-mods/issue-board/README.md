@@ -25,9 +25,10 @@ claude plugin test ./claude-mods/issue-board
 
 | Status | Rule |
 | --- | --- |
-| Backlog | Open, with `needs-triage` or without a `ready-` label |
-| Todo | Open, with `ready-for-agent` |
-| In Review | Open, with `ready-for-human` |
+| Backlog | Open, with `needs-triage` or with none of the labels below |
+| Todo | Open, with `ready-for-agent` or `ready-for-human`; the list says which |
+| In Progress | Open, with `in-progress` |
+| In Review | Open, with `in-review` |
 | Done | Closed |
 
-`needs-triage` wins over a `ready-` label, and `ready-for-human` wins over `ready-for-agent`.
+`needs-triage` wins over every other label. Otherwise the furthest step wins: `in-review`, then `in-progress`, then the `ready-` labels. An issue with both `ready-` labels is shown as ready for a human.
