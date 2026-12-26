@@ -181,7 +181,7 @@ This repository is public, and so is everything written in it: pull requests, is
 
 ### Issue tracker
 
-Issues live in Linear project NexusIDE (`P-DEV-1`) on team `DEV`, managed with the Linear MCP tools. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues for xAc30x/NexusIDE, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
