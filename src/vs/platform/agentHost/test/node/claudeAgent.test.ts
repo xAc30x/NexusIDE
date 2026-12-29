@@ -22,6 +22,7 @@ import {
 	makeContentBlockStop,
 	makeMessageStart,
 	makeMessageStop,
+	makeResultError,
 	makeResultSuccess,
 	makeStreamEvent,
 	makeSystemInitMessage,
@@ -3208,6 +3209,54 @@ suite('ClaudeAgent', () => {
 			});
 		});
 	}
+
+	test('resumeTurn continues the same Claude turn after a temporary failure', async () => {
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const workspace = URI.file('/work');
+		const created = await createSession(agent, { workingDirectories: [workspace] });
+		const chat = defaultChatUri(created.session);
+		const sessionId = created.sdkSessionId;
+		sdk.nextQueryMessages = [
+			makeSystemInitMessage(sessionId),
+			makeResultError(sessionId, ['socket hang up']),
+		];
+		const failed = new DeferredPromise<void>();
+		const releaseResume = new DeferredPromise<void>();
+		sdk.queryAdvance = async index => {
+			if (index === 2) {
+				failed.complete();
+				await releaseResume.p;
+			}
+		};
+		const signals: AgentSignal[] = [];
+		disposables.add(agent.onDidChatProgress(signal => signals.push(signal)));
+		const sendPromise = agent.chats.sendMessage(chat, 'keep going', [workspace], undefined, 'turn-resume', undefined, undefined, chatContext(chat));
+		await failed.p;
+		await sendPromise;
+
+		const errorSignal = signals.find(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatError);
+		assert.ok(errorSignal && errorSignal.kind === 'action' && errorSignal.action.type === ActionType.ChatError);
+		assert.strictEqual(errorSignal.action.turnId, 'turn-resume');
+		assert.strictEqual(errorSignal.action.part.resumable, true);
+
+		sdk.nextQueryMessages = [
+			...sdk.nextQueryMessages,
+			...makeTextResponseMessages(sessionId, 'continued'),
+		];
+		releaseResume.complete();
+		assert.ok(agent.chats.resumeTurn);
+		await agent.chats.resumeTurn(chat, 'turn-resume', chatContext(chat));
+
+		const resumeDeltas = signals.flatMap(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatDelta && signal.action.turnId === 'turn-resume'
+			? [signal.action.content] : []);
+		assert.deepStrictEqual(resumeDeltas, ['continued']);
+		const query = sdk.warmQueries.at(-1)?.produced;
+		assert.ok(query);
+		assert.ok(query.drainedPrompts.length >= 2);
+		assert.strictEqual(query.drainedPrompts[0]?.uuid, 'turn-resume');
+		assert.notStrictEqual(query.drainedPrompts.at(-1)?.uuid, 'turn-resume');
+	});
 
 	test('cancelling during SDK rebuild releases the late runtime and allows an independent retry', async () => {
 		const { agent, sdk } = createTestContext(disposables);

@@ -14,6 +14,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | --- | --- | --- |
 | Ask mode (read-only) | Done | Upstream + Agent Host |
 | Agent mode (edit/tools) | Done | Default doer; Claude first |
+| Chat resume / retry | Done | Cursor-style resume of the same turn for temporary failures; Claude and Copilot; automatic resume is off unless `chat.agentHost.automaticResume` is on (two tries, 2s then 4s); Try Again resumes; Retry resends when a turn cannot resume |
 | Plan mode | Done | Builtin `plan`; Claude `permissionMode: plan`; plan card accept |
 | Save Plan to Workspace | Done | Plan review **Save to Workspace** copies into `.cursor/plans` without overwriting (`plan-2.md`); command palette finds the current plan or says there is none |
 | Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |

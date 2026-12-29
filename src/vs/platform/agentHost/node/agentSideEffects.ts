@@ -6,6 +6,7 @@
 import { getTelemetryChatSessionId } from '../common/agentTelemetryCorrelation.js';
 import { readUsageInfoMeta } from '../common/meta/agentUsageMeta.js';
 import { getErrorCode, getErrorMessage } from '../../../base/common/errors.js';
+import { isTemporaryTurnFailure } from '../common/chatTurnRetry.js';
 import { RunOnceScheduler } from '../../../base/common/async.js';
 import { CancellationToken, CancellationTokenSource } from '../../../base/common/cancellation.js';
 import type { Event } from '../../../base/common/event.js';
@@ -2379,11 +2380,12 @@ export class AgentSideEffects extends Disposable {
 			const failure = buildTurnFailure(failureStage, err);
 			const error = failure.error;
 			this._logService.error(`[AgentSideEffects] ${failureStage} failed for session=${turnChannel}: code=${failure.errorCode}, message=${error.message}, type=${failure.errorName}`, err);
+			const resumable = !!agent.chats.resumeTurn && isTemporaryTurnFailure(error);
 			this._stateManager.dispatchServerAction(turnChannel, {
 				type: ActionType.ChatError,
 				turnId,
 				duration: this._turnDuration(turnStopWatch),
-				part: createErrorResponsePart(error),
+				part: createErrorResponsePart(error, resumable),
 			});
 			const endedTurn = this._completeTurn(turnChannel, turnId, 'error', failure);
 			this._toolCallTracker.clearSession(turnChannel);
@@ -2395,7 +2397,7 @@ export class AgentSideEffects extends Disposable {
 					session: sessionChannel,
 					channel: turnChannel,
 					turnId,
-					reason: { kind: 'error', error, resumable: false },
+					reason: { kind: 'error', error, resumable },
 					clientContext,
 				});
 			}
