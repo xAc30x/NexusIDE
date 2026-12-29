@@ -49,7 +49,11 @@ export interface ICodebaseIndexWorkerApi {
 	load(folderKey: string, files: readonly ICodebaseIndexStoredFile[]): void;
 	index(folderKey: string, files: readonly ICodebaseIndexFileRequest[], maxFileSize: number): Promise<ICodebaseIndexFileResult[]>;
 	remove(folderKey: string, relativePaths: readonly string[]): void;
-	search(folderKey: string, query: string, limit: number, pathPrefix: string | undefined): ICodebaseIndexHit[];
+	/**
+	 * Scores chunks for `query`. When `queryEmbedding` is set and chunks carry embeddings, lexical
+	 * TF-IDF scores are mixed with cosine similarity (index v2).
+	 */
+	search(folderKey: string, query: string, limit: number, pathPrefix: string | undefined, queryEmbedding?: readonly number[]): ICodebaseIndexHit[];
 	drop(folderKey: string): void;
 }
 

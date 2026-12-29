@@ -3825,6 +3825,34 @@ suite('Mission Control WPS', () => {
 		});
 	}
 
+	for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+		// Windows denies opening a file that another host is deleting or replacing.
+		(isWindows ? test : test.skip)(`retries transient ${code} when reading the compute identity on Windows`, async () => {
+			const path = await mkdtemp(join(process.cwd(), '.build', 'mission-control-read-'));
+			const computeIds: string[] = [];
+			const service = createIdentityService(path, computeIds);
+			const read = sinon.stub(fs, 'readFile').callThrough();
+			read.onFirstCall().rejects(Object.assign(new Error('Identity is being deleted'), { code }));
+			try {
+				await service.configure({ baseUrl: 'http://127.0.0.1:9999/', accountId: 'owner', credential: 'fake-token', roots: [path] });
+				const record: { id: string } = JSON.parse(await readFile(join(path, 'agent-host-mission-control-id'), 'utf8'));
+				assert.deepStrictEqual({
+					retriedPath: read.secondCall.args[0] === read.firstCall.args[0],
+					computeIds,
+					files: await readdir(path),
+				}, {
+					retriedPath: true,
+					computeIds: [record.id],
+					files: ['agent-host-mission-control-id'],
+				});
+			} finally {
+				read.restore();
+				service.dispose();
+				await rm(path, { recursive: true });
+			}
+		});
+	}
+
 	for (const initialState of ['missing', 'legacy', 'copied', 'interrupted', 'completed'] as const) {
 		test(`concurrent hosts converge on one compute identity with a ${initialState} record`, async () => {
 			const path = await mkdtemp(join(process.cwd(), '.build', 'mission-control-concurrent-'));
