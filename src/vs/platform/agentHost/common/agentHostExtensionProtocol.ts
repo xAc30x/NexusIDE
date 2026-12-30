@@ -14,6 +14,7 @@ import type { McpServerAuthenticateTarget } from './state/sessionProtocol.js';
 import type { InitializeResult } from './state/protocol/common/commands.js';
 import type { McpAuthRequirement } from './state/protocol/channels-session/state.js';
 import { AgentHostArtifactRemovalCapabilityMetaKey } from './meta/agentHostArtifactRemovalMeta.js';
+import { AgentHostTabCompletionCapabilityMetaKey } from './meta/agentHostTabCompletionMeta.js';
 import { AgentHostInlineEditCapabilityMetaKey } from './meta/agentHostInlineEditMeta.js';
 import { AgentHostSessionImportCapabilityMetaKey } from './meta/agentHostSessionImportMeta.js';
 import { AgentHostSessionMoveCapabilityMetaKey } from './meta/agentHostSessionMoveMeta.js';
@@ -42,6 +43,7 @@ import { AgentHostGitHubEnvironmentCapabilityMetaKey, type IAgentHostGitHubEnvir
 import { AgentHostBuildMetaKey, AgentHostUpgradeMethodCapabilityMetaKey, type IAgentHostBuild } from './meta/agentHostUpgradeMeta.js';
 
 export { supportsAgentHostArtifactRemoval } from './meta/agentHostArtifactRemovalMeta.js';
+export { supportsAgentHostTabCompletion } from './meta/agentHostTabCompletionMeta.js';
 export { supportsAgentHostInlineEdit } from './meta/agentHostInlineEditMeta.js';
 export { StageCreateSessionImportChunkExtensionMethod, stageCreateSessionImportChunkParamsValidator, supportsAgentHostCreateSessionImport };
 export { supportsAgentHostDevContainerEnvironments, supportsAgentHostDevContainers } from './meta/agentHostDevContainersMeta.js';
@@ -106,6 +108,8 @@ export const SetAgentHostDetachedWorktreeArchivedExtensionMethod = 'vscode/setAg
 export const RequestAgentHostWorkspaceTrustExtensionMethod = 'vscode/requestWorkspaceTrust';
 export const RequestAgentHostMcpAuthenticationExtensionMethod = 'vscode/requestMcpAuthentication';
 export const RemoveSessionArtifactExtensionMethod = 'vscode/removeSessionArtifact';
+/** One-shot Tab ghost-text completion (prefix/suffix → insertText). */
+export const RequestTabCompletionExtensionMethod = 'vscode/requestTabCompletion';
 /** One-shot Ctrl+K inline edit (prompt → model reply text). */
 export const RequestInlineEditExtensionMethod = 'vscode/requestInlineEdit';
 export const StopBackgroundWorkExtensionMethod = 'vscode/stopBackgroundWork';
@@ -179,6 +183,7 @@ export interface IAgentHostExtensionInitializeResultMeta extends Record<string, 
 	readonly [AgentHostSavedChatCapabilityMetaKey]?: true;
 	readonly [AgentHostSavedChatContinuationCapabilityMetaKey]?: true;
 	readonly [AgentHostArtifactRemovalCapabilityMetaKey]?: true;
+	readonly [AgentHostTabCompletionCapabilityMetaKey]?: true;
 	readonly [AgentHostInlineEditCapabilityMetaKey]?: true;
 	readonly [AgentHostSessionImportCapabilityMetaKey]?: true;
 	readonly [AgentHostSessionMoveCapabilityMetaKey]?: true;
@@ -224,6 +229,7 @@ export function getAgentHostExtensionInitializeResultMeta(artifactRemoval = true
 		[AgentHostCreateSessionImportCapabilityMetaKey]: true,
 		[AgentHostAutonomousAutomationsCapabilityMetaKey]: true,
 		[AgentHostArtifactRemovalCapabilityMetaKey]: artifactRemoval ? true : undefined,
+		[AgentHostTabCompletionCapabilityMetaKey]: true,
 		[AgentHostInlineEditCapabilityMetaKey]: true,
 		...(automationHistory ? {
 			[AgentHostAutomationHistoryCapabilityMetaKey]: true as const,
@@ -270,6 +276,18 @@ export type CollectAgentHostDebugLogsParams = ValidatorType<typeof collectAgentH
 export const removeSessionArtifactParamsValidator = vObj({
 	session: vString(),
 	artifactId: vString(),
+});
+
+export const requestTabCompletionParamsValidator = vObj({
+	resource: vString(),
+	languageId: vOptionalProp(vString()),
+	prefix: vString(),
+	suffix: vString(),
+	workspaceFolder: vOptionalProp(vString()),
+});
+
+export const requestTabCompletionResultValidator = vObj({
+	insertText: vOptionalProp(vString()),
 });
 
 export const requestInlineEditParamsValidator = vObj({
@@ -431,6 +449,10 @@ export interface IAgentHostExtensionCommandMap {
 	[RemoveSessionArtifactExtensionMethod]: {
 		params: ValidatorType<typeof removeSessionArtifactParamsValidator>;
 		result: void;
+	};
+	[RequestTabCompletionExtensionMethod]: {
+		params: ValidatorType<typeof requestTabCompletionParamsValidator>;
+		result: ValidatorType<typeof requestTabCompletionResultValidator>;
 	};
 	[RequestInlineEditExtensionMethod]: {
 		params: ValidatorType<typeof requestInlineEditParamsValidator>;

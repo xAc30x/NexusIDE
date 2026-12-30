@@ -1064,6 +1064,8 @@ export interface IAgentService {
 	importSession?(session: URI, options?: IAgentImportSessionOptions): Promise<URI | void>;
 	/** Removes a recorded artifact or reference, awaiting host metadata persistence, and resolves to the entry it removed, if any. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<ISessionArtifact | undefined>;
+	/** One-shot Tab ghost-text completion (prefix/suffix → insertText). */
+	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
 	/** One-shot Ctrl+K inline edit (prompt → model reply text). */
 	requestInlineEdit?(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }>;
 	/** Stops a chat's background work entry. Resolves false when it had already finished or is not tracked. */
@@ -1518,6 +1520,8 @@ export interface IAgentConnection {
 	moveChat(chat: URI, destination: AgentChatMoveDestination): Promise<URI>;
 	/** Requires the VS Code artifact removal capability advertised by initialize. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<void>;
+	/** Requires the VS Code Tab completion capability advertised by initialize. */
+	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
 	/** Requires the VS Code inline edit capability advertised by initialize. */
 	requestInlineEdit?(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }>;
 	/** Only for background work whose `_meta` the host marked stoppable. Resolves false when it had already finished. */
