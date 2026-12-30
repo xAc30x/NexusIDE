@@ -3489,6 +3489,25 @@ suite('ChatService', () => {
 			assert.deepStrictEqual((service.getSession(realResource) as ChatModel).inputModel.state.get()?.mode, selectedMode);
 		});
 
+		test('carries a builtin mode whose id differs from its kind to the materialized session', async () => {
+			const realResource = URI.from({ scheme: remoteScheme, path: '/real-debug-mode' });
+			const debugMode = { id: 'debug', kind: ChatModeKind.Agent };
+			const { service, untitledResource } = setupUntitledRemote({
+				createItem: async () => realItem(realResource),
+			});
+			const untitledRef = (await service.acquireOrLoadSession(untitledResource, ChatAgentLocation.Chat, CancellationToken.None))!;
+			testDisposables.add(untitledRef);
+			untitledRef.object.inputModel.setState({ mode: debugMode });
+			const result = await service.sendRequest(untitledResource, 'hello', {
+				agentId: remoteScheme,
+				modeInfo: { ...builtinModeInfo(ChatModeKind.Agent), modeId: debugMode.id },
+			});
+			ChatSendResult.assertSent(result);
+			await result.data.responseCompletePromise;
+
+			assert.deepStrictEqual((service.getSession(realResource) as ChatModel).inputModel.state.get()?.mode, debugMode);
+		});
+
 		test('carries the untitled mode when the materialized request is queued', async () => {
 			const realResource = URI.from({ scheme: remoteScheme, path: '/real-queued-mode' });
 			const selectedMode = { id: 'file:///workspace/data.agent.md', kind: ChatModeKind.Agent };

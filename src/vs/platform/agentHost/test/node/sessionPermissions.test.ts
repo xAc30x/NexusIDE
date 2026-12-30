@@ -2298,6 +2298,17 @@ suite('SessionPermissionManager', () => {
 			manager.createSession(makeSummary(multiUri, URI.file(workDir).toString(), URI.file(workDir2).toString()));
 		});
 
+		test('denies a file ignored by a non-primary workspace folder', async () => {
+			mkdirSync(join(workDir2, 'secrets'));
+			writeFileSync(join(workDir2, '.cursorignore'), 'secrets/\n');
+			writeFileSync(join(workDir2, 'secrets', 'token.env'), 'SECRET=1\n');
+			writeFileSync(join(workDir2, 'ok.ts'), 'export {}\n');
+
+			assert.strictEqual(await permissions.isDeniedByPermissions(readEvent(join(workDir2, 'secrets', 'token.env'), multiUri), multiUri), true);
+			assert.strictEqual(await permissions.isDeniedByPermissions(readEvent(join(workDir2, 'ok.ts'), multiUri), multiUri), false);
+			assert.strictEqual(await permissions.isDeniedByPermissions(readEvent(join(workDir, 'ok.ts'), multiUri), multiUri), false);
+		});
+
 		test('auto-approves reads and writes under any root, confirms outside all roots', async () => {
 			const results = [
 				await permissions.getAutoApproval(readEvent(join(workDir, 'a.txt'), multiUri), multiUri),

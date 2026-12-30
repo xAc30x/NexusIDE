@@ -1616,7 +1616,8 @@ export class ChatService extends Disposable implements IChatService {
 		let newSessionResource: URI | undefined;
 		let transferredMode: IChatModelInputState['mode'] | undefined;
 		const submittedModeKind = options?.modeInfo?.kind;
-		const submittedModeId = options?.modeInfo?.isBuiltin ? submittedModeKind : options?.modeInfo?.modeInstructions?.uri?.toString();
+		// A builtin mode's id is its kind except for Plan and Debug, which are of the Agent kind.
+		const submittedModeId = options?.modeInfo?.isBuiltin ? (options.modeInfo.modeId ?? submittedModeKind) : options?.modeInfo?.modeInstructions?.uri?.toString();
 		const submittedMode = submittedModeId && submittedModeKind ? { id: submittedModeId, kind: submittedModeKind } : undefined;
 
 		// A late send may arrive on a stale untitled resource after it already
