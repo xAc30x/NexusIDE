@@ -7,7 +7,7 @@ import { URI } from '../../../../../base/common/uri.js';
 import { basename, dirname } from '../../../../../base/common/path.js';
 import { IHookCommand, toHookType } from './hookSchema.js';
 import { parseClaudeHooks, extractHookCommandsFromItem, getClaudeHookTypeName } from './hookClaudeCompat.js';
-import { resolveCopilotCliHookType, getCopilotCliHookTypeName } from './hookCopilotCliCompat.js';
+import { resolveCopilotCliHookType, resolveCursorHookType, getCopilotCliHookTypeName } from './hookCopilotCliCompat.js';
 import { HookType, isLocalFormatHookEventName } from './hookTypes.js';
 
 /**
@@ -110,7 +110,7 @@ export function parseCopilotHooks(
 	const hooksObj = hooks as Record<string, unknown>;
 
 	for (const originalId of Object.keys(hooksObj)) {
-		const hookType = resolveCopilotCliHookType(originalId) ?? toHookType(originalId);
+		const hookType = resolveCopilotCliHookType(originalId) ?? resolveCursorHookType(originalId) ?? toHookType(originalId);
 		if (!hookType) {
 			continue;
 		}

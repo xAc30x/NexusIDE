@@ -83,6 +83,7 @@ export class NullAgentHostService implements IAgentHostService {
 			readonly new_line: string;
 		}[];
 	}): Promise<void> { }
+	async requestInlineEdit(_request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }): Promise<{ readonly text?: string; readonly error?: string }> { return { error: 'This agent host does not support inline edit.' }; }
 	async stopBackgroundWork(_chat: URI, _id: string): Promise<boolean> { return notSupported(); }
 	async answerShellAuthentication(_chat: URI, _requestId: string, _answer: string | undefined): Promise<boolean> { return notSupported(); }
 	async importSession(_session: URI): Promise<void> { return notSupported(); }
