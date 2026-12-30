@@ -565,6 +565,60 @@ function isFileEditTool(toolName: string): boolean {
 	return FILE_EDIT_TOOL_NAMES.has(toolName);
 }
 
+/** Cursor `subagentStart` — Copilot tools that spawn a child agent. */
+const SUBAGENT_START_TOOL_NAMES = new Set([
+	'task',
+	'execution_subagent',
+]);
+
+function isSubagentStartTool(toolName: string): boolean {
+	return SUBAGENT_START_TOOL_NAMES.has(toolName);
+}
+
+function cursorSubagentStartInput(input: PreToolUseHookInput): Record<string, unknown> {
+	const args = (input.toolArgs && typeof input.toolArgs === 'object' && !Array.isArray(input.toolArgs))
+		? input.toolArgs as Record<string, unknown>
+		: {};
+	const subagentType = typeof args.subagent_type === 'string' ? args.subagent_type
+		: typeof args.agent_type === 'string' ? args.agent_type
+			: typeof args.agent === 'string' ? args.agent
+				: input.toolName;
+	const task = typeof args.description === 'string' ? args.description
+		: typeof args.prompt === 'string' ? args.prompt
+			: typeof args.task === 'string' ? args.task
+				: '';
+	return {
+		...input,
+		subagent_type: subagentType,
+		task,
+		tool_call_id: input.toolCallId,
+	};
+}
+
+/**
+ * Cursor subagentStart → Copilot PreToolUse permissionDecision.
+ * {@code ask} is treated as deny (Cursor docs).
+ */
+function subagentStartPermissionResult(output: object | undefined): PreToolUseHookOutput | undefined {
+	if (!output || typeof output !== 'object') {
+		return undefined;
+	}
+	const parsed = output as { permission?: unknown; user_message?: unknown; permissionDecision?: unknown; permissionDecisionReason?: unknown };
+	if (parsed.permissionDecision === 'deny' || parsed.permissionDecision === 'ask') {
+		return {
+			permissionDecision: 'deny',
+			...(typeof parsed.permissionDecisionReason === 'string' ? { permissionDecisionReason: parsed.permissionDecisionReason } : {}),
+		};
+	}
+	if (parsed.permission === 'deny' || parsed.permission === 'ask') {
+		return {
+			permissionDecision: 'deny',
+			...(typeof parsed.user_message === 'string' ? { permissionDecisionReason: parsed.user_message } : {}),
+		};
+	}
+	return undefined;
+}
+
 /**
  * Combines VS Code's own post-tool-use output with a plugin hook's, the way the
  * runtime combines successive hooks: result changes merge, with the plugin's
@@ -597,6 +651,8 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * {@code AfterAgentResponse} and Cursor/Copilot {@code Stop} map to
  * {@link SessionHooks.onAgentStop} ({@code followup_message} → {@code decision: "block"});
  * {@code SubagentStop} maps to {@link SessionHooks.onSubagentStop} the same way;
+ * {@code SubagentStart} deny maps onto PreToolUse for {@code task}/{@code execution_subagent}
+ * (SDK {@code onSubagentStart} cannot deny);
  * {@code WorkspaceOpen} runs once at the start of {@link SessionHooks.onSessionStart}.
  * Other hook types that don't map to SDK handler keys are silently ignored.
  *
@@ -625,6 +681,7 @@ export function toSdkHooks(
 	const afterAgentResponseCommands: IParsedHookCommand[] = [];
 	const stopCommands: IParsedHookCommand[] = [];
 	const subagentStopCommands: IParsedHookCommand[] = [];
+	const subagentStartCommands: IParsedHookCommand[] = [];
 	const workspaceOpenCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
 		if (group.type === 'BeforeShellExecution') {
@@ -661,6 +718,10 @@ export function toSdkHooks(
 		}
 		if (group.type === 'SubagentStop') {
 			subagentStopCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'SubagentStart') {
+			subagentStartCommands.push(...group.commands);
 			continue;
 		}
 		if (group.type === 'WorkspaceOpen') {
@@ -704,9 +765,9 @@ export function toSdkHooks(
 		return true;
 	};
 
-	// Pre-tool-use handler (Cursor beforeShell / beforeReadFile for matching tools)
+	// Pre-tool-use handler (Cursor beforeShell / beforeReadFile / subagentStart for matching tools)
 	const preToolCommands = commandsByKey.get('onPreToolUse');
-	if (preToolCommands?.length || beforeShellCommands.length || beforeReadFileCommands.length || editTrackingHooks) {
+	if (preToolCommands?.length || beforeShellCommands.length || beforeReadFileCommands.length || subagentStartCommands.length || editTrackingHooks) {
 		hooks.onPreToolUse = async (input: PreToolUseHookInput) => {
 			const internalResult = await editTrackingHooks?.onPreToolUse(input);
 			if (internalResult !== undefined) {
@@ -722,6 +783,14 @@ export function toSdkHooks(
 				const readResult = await runHookCommands(beforeReadFileCommands, input);
 				if (readResult !== undefined) {
 					return readResult;
+				}
+			}
+			if (subagentStartCommands.length && isSubagentStartTool(input.toolName)) {
+				const denied = subagentStartPermissionResult(
+					await runHookCommands(subagentStartCommands, cursorSubagentStartInput(input)),
+				);
+				if (denied !== undefined) {
+					return denied;
 				}
 			}
 			return runHookCommands(preToolCommands, input);

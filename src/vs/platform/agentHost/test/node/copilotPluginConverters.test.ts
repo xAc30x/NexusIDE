@@ -1256,6 +1256,53 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('SubagentStart denies task tools via PreToolUse', async () => {
+			const { command, cleanup } = echoJsonCmd({
+				permission: 'deny',
+				user_message: 'no explore agents',
+			});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('SubagentStart', command)]);
+			const taskInput = {
+				toolName: 'task',
+				toolArgs: { description: 'Explore auth', subagent_type: 'explore' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			};
+			const otherInput = {
+				toolName: 'view',
+				toolArgs: { path: '/x' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			};
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(taskInput, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'no explore agents',
+			});
+			assert.strictEqual(await hooks.onPreToolUse!(otherInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('SubagentStart ask is treated as deny', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'ask', user_message: 'confirm first' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('SubagentStart', command)]);
+			const input = {
+				toolName: 'execution_subagent',
+				toolArgs: { prompt: 'do work' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			};
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(input, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'confirm first',
+			});
+		});
+
 		test('WorkspaceOpen runs once at session start before SessionStart commands', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
