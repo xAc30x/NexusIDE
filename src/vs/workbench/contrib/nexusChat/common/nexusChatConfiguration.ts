@@ -35,6 +35,10 @@ export const NEXUS_CHAT_CONFIGURATION_DEFAULTS: Readonly<Record<string, unknown>
 	[ChatConfiguration.WelcomePageCopilotSetupEnabled]: false,
 	'workbench.welcomePage.experimentalOnboarding': false,
 	[AgentHostShellToolInitScriptEnabledSettingId]: true,
+	// Cursor-shaped chrome: Nexus Dark theme + AI chat on the secondary side bar.
+	'workbench.colorTheme': 'Nexus Dark',
+	'workbench.preferredDarkColorTheme': 'Nexus Dark',
+	'workbench.secondarySideBar.defaultVisibility': 'visible',
 };
 
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE = 'NexusIDE';

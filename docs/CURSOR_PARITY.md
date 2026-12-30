@@ -79,7 +79,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Agents window + editor window | Done | Upstream windows; one Agent Host (ADR 0003) |
 | Hide Copilot setup prompts | Done | Narrow settings + Claude skips Agents sign-in dialog (ADR 0003) |
 | Stage 4 branding (Agent/IDE switch copy) | Partial | Permission picker uses agent-neutral copy; full Cursor chrome TBD |
-| Cursor-like dark chrome | Partial | Product rename; visual system not Cursor-identical |
+| Cursor-like dark chrome | Partial | Default `Nexus Dark` theme + secondary side bar visible; further visual polish TBD |
 | Packaged public download | Partial | Pass 0 gate exists; packaging in progress |
 
 ## Verification gates
