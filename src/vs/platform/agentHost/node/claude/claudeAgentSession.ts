@@ -11,6 +11,7 @@ import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { isEqual } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
+import { generateUuid } from '../../../../base/common/uuid.js';
 import { INativeEnvironmentService } from '../../../environment/common/environment.js';
 import { IFileService } from '../../../files/common/files.js';
 import { IInstantiationService } from '../../../instantiation/common/instantiation.js';
@@ -30,6 +31,7 @@ import { PendingMessage, ChatInputAnswer, ChatInputRequest, ChatInputResponseKin
 import type { ClientPluginCustomization, CustomizationEnablement } from '../../common/state/protocol/channels-session/state.js';
 import { CustomizationType, type Customization, type ToolCallResult } from '../../common/state/sessionState.js';
 import { IClaudeAgentSdkService } from './claudeAgentSdkService.js';
+import { claudeFileIgnorePreToolUse } from './claudeFileIgnore.js';
 import { buildClientMcpServers, buildOptions, toClaudeMcpServers, type ClaudeDeniedMcpServerSpec } from './claudeSdkOptions.js';
 import { claudeTransportForProvider, parseClaudeModelSelection, toClaudeSdkModelId } from './claudeModelSelection.js';
 import { buildServerToolMcpServer, CLAUDE_SERVER_TOOL_MCP_SERVER_NAME, serverToolAllowList } from './claudeServerToolMcpServer.js';
@@ -155,6 +157,7 @@ function toClaudeMcpToolServerName(serverName: string): string {
  */
 export class ClaudeAgentSession extends Disposable implements IRematerializer {
 	private _hostInstructions: readonly string[] | undefined;
+	private _lastSend: { turnId: string; prompt: SDKUserMessage; failed: boolean } | undefined;
 
 	private _pipeline: ClaudeSdkPipeline | undefined;
 	private _rebuildContext: {
@@ -669,7 +672,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				telemetry,
 				traceContext,
 				getUserPromptAdditionalContext: () => this._hostInstructions?.join('\n\n'),
-				onPreToolUse: (toolName, input) => this._restrictAgentMergeGitHubTool(toolName, input, agentMergeRestrictedMcpServerNames),
+				onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, agentMergeRestrictedMcpServerNames),
 			},
 			ctx.transport,
 			data => this._logService.error(`[Claude SDK stderr] ${data}`),
@@ -799,7 +802,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 					telemetry,
 					traceContext,
 					getUserPromptAdditionalContext: () => this._hostInstructions?.join('\n\n'),
-					onPreToolUse: (toolName, input) => this._restrictAgentMergeGitHubTool(toolName, input, rebuildAgentMergeRestrictedMcpServerNames),
+					onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, rebuildAgentMergeRestrictedMcpServerNames),
 				},
 				rebuildTransport,
 				data => this._logService.error(`[Claude SDK stderr] ${data}`),
@@ -1080,12 +1083,63 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		await this._reconcileMcpServerEnablement();
 		this._hostInstructions = hostInstructions;
 		this._agentMergeTurn = agentMergeTurn;
+		this._lastSend = { turnId, prompt, failed: false };
 		try {
 			await pipeline.send(prompt, turnId, clientContext);
+		} catch (error) {
+			if (this._lastSend?.turnId === turnId) {
+				this._lastSend.failed = true;
+			}
+			throw error;
 		} finally {
 			this._hostInstructions = undefined;
 			this._agentMergeTurn = false;
 		}
+	}
+
+	/**
+	 * Continues a failed turn without adding another protocol user message.
+	 * If the previous send never reached a result, the original prompt is
+	 * sent again. Otherwise Claude is asked to continue from the existing
+	 * conversation so completed work is not repeated.
+	 */
+	async resume(turnId: string, resource: URI, workingDirectories?: readonly URI[], switchTransport?: ClaudeTransport, hostInstructions?: readonly string[], clientContext?: IAgentHostClientTelemetryContext, agentMergeTurn = false): Promise<void> {
+		const last = this._lastSend;
+		const prompt = last?.failed && last.turnId === turnId
+			? { ...last.prompt, uuid: generateUuid() as `${string}-${string}-${string}-${string}-${string}` }
+			: this._buildResumePrompt();
+		await this.send(prompt, turnId, resource, workingDirectories, switchTransport, hostInstructions, clientContext, agentMergeTurn);
+	}
+
+	private _buildResumePrompt(): SDKUserMessage {
+		return {
+			type: 'user',
+			message: {
+				role: 'user',
+				content: [{
+					type: 'text',
+					text: 'The previous turn stopped because of a temporary failure. Continue the same request from where you left off. Do not repeat work that already finished.',
+				}],
+			},
+			session_id: this.sessionId,
+			parent_tool_use_id: null,
+			uuid: generateUuid() as `${string}-${string}-${string}-${string}-${string}`,
+		};
+	}
+
+	/**
+	 * PreToolUse runs for every SDK tool call, including tools auto-approved
+	 * without `canUseTool`. Ignore-file denial has to live here so an
+	 * auto-approved Read/Write cannot skip `.cursorignore` / `.nexusignore`.
+	 */
+	private async _onPreToolUse(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>): Promise<SyncHookJSONOutput | undefined> {
+		const workingDirectories = this.workingDirectories?.map(directory => directory.fsPath) ?? [];
+		const ignoreDeny = await claudeFileIgnorePreToolUse(workingDirectories, toolName, input);
+		if (ignoreDeny) {
+			this._logService.warn(`[Claude:${this.sessionId}] Denying ignored path tool: ${toolName}`);
+			return ignoreDeny;
+		}
+		return this._restrictAgentMergeGitHubTool(toolName, input, restrictedMcpServerNames);
 	}
 
 	private _restrictAgentMergeGitHubTool(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>): SyncHookJSONOutput | undefined {
