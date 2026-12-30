@@ -46,6 +46,8 @@ import {
 	AgentHostCodebaseIndexGlobalIgnoreSettingId,
 	AgentHostCodebaseIndexMaxFilesSettingId,
 	AgentHostCodebaseIndexMaxFileSizeSettingId,
+	AgentHostCodebaseIndexEmbeddingsUrlSettingId,
+	AgentHostCodebaseIndexEmbeddingsModelSettingId,
 	InstantGrepIndexRepositoriesSettingId,
 } from './agentService.js';
 import {
@@ -74,6 +76,8 @@ import {
 	AgentHostCodebaseIndexGlobalIgnoreConfigKey,
 	AgentHostCodebaseIndexMaxFilesConfigKey,
 	AgentHostCodebaseIndexMaxFileSizeConfigKey,
+	AgentHostCodebaseIndexEmbeddingsUrlConfigKey,
+	AgentHostCodebaseIndexEmbeddingsModelConfigKey,
 	InstantGrepIndexRepositoriesConfigKey,
 } from './agentHostSchema.js';
 import { AgentMergeConfigKey, AgentMergeSettingId, AGENT_MERGE_SETTING_TAG } from './agentMerge.js';
@@ -345,6 +349,22 @@ configurationRegistry.registerConfiguration({
 			scope: ConfigurationScope.APPLICATION,
 			tags: ['advanced'],
 			agentHost: { key: AgentHostCodebaseIndexMaxFileSizeConfigKey },
+		},
+		[AgentHostCodebaseIndexEmbeddingsUrlSettingId]: {
+			type: 'string',
+			markdownDescription: nls.localize('chat.agentHost.codebaseIndex.embeddingsUrl', "Base URL of an OpenAI-compatible embeddings server used by the Agent Host codebase index (for example a [llama.cpp](https://github.com/ggerganov/llama.cpp) server exposing `/v1/embeddings`). When set, search mixes dense embeddings with TF-IDF. Leave empty for lexical search only."),
+			default: '',
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['advanced'],
+			agentHost: { key: AgentHostCodebaseIndexEmbeddingsUrlConfigKey },
+		},
+		[AgentHostCodebaseIndexEmbeddingsModelSettingId]: {
+			type: 'string',
+			description: nls.localize('chat.agentHost.codebaseIndex.embeddingsModel', "Model id sent to the codebase index embeddings server's `/v1/embeddings` endpoint."),
+			default: 'nomic-embed-text-v1.5',
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['advanced'],
+			agentHost: { key: AgentHostCodebaseIndexEmbeddingsModelConfigKey },
 		},
 		[AgentHostPrewarmSessionsSettingId]: {
 			type: 'boolean',

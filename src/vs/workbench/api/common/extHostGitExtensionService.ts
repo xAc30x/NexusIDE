@@ -99,6 +99,7 @@ interface Repository {
 	isBranchProtected(branch?: Branch): boolean;
 	add(paths: string[]): Promise<void>;
 	commit(message: string, opts?: { noVerify?: boolean; signCommit?: boolean }): Promise<void>;
+	createWorktree(options?: { path?: string; commitish?: string; branch?: string; noTrack?: boolean }): Promise<string>;
 }
 
 interface Change {
@@ -367,6 +368,21 @@ export class ExtHostGitExtensionService extends Disposable implements IExtHostGi
 				return;
 			}
 			throw error;
+		}
+	}
+
+	async $createWorktree(handle: number, branch: string, path?: UriComponents): Promise<UriComponents> {
+		const repository = this._repositories.get(handle);
+		if (!repository) {
+			throw new Error(`Unknown git repository handle: ${handle}`);
+		}
+		const worktreePath = path ? URI.revive(path).fsPath : undefined;
+		try {
+			const created = await repository.createWorktree({ path: worktreePath, branch, commitish: 'HEAD' });
+			return URI.file(created);
+		} catch {
+			const created = await repository.createWorktree({ path: worktreePath, commitish: branch });
+			return URI.file(created);
 		}
 	}
 

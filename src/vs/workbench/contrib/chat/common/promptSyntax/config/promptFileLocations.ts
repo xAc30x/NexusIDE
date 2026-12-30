@@ -142,6 +142,26 @@ export const CLAUDE_AGENTS_SOURCE_FOLDER = '.claude/agents';
 export const COPILOT_USER_AGENTS_SOURCE_FOLDER = '~/.copilot/agents';
 
 /**
+ * Cursor project custom agents (`.cursor/agents/*.md`).
+ */
+export const CURSOR_AGENTS_SOURCE_FOLDER = '.cursor/agents';
+
+/**
+ * Cursor user custom agents under the home directory.
+ */
+export const CURSOR_USER_AGENTS_SOURCE_FOLDER = '~/.cursor/agents';
+
+/**
+ * NexusIDE project custom agents (Cursor-compatible layout).
+ */
+export const NEXUS_AGENTS_SOURCE_FOLDER = '.nexuside/agents';
+
+/**
+ * NexusIDE user custom agents under the home directory.
+ */
+export const NEXUS_USER_AGENTS_SOURCE_FOLDER = '~/.nexuside/agents';
+
+/**
  * Claude rules folder.
  */
 export const CLAUDE_RULES_SOURCE_FOLDER = '.claude/rules';
@@ -187,15 +207,51 @@ export interface IResolvedPromptSourceFolder {
 }
 
 /**
+ * Cursor project agent skills (`.cursor/skills/<name>/SKILL.md`).
+ */
+export const CURSOR_SKILLS_SOURCE_FOLDER = '.cursor/skills';
+
+/**
+ * NexusIDE project agent skills (Cursor-compatible layout).
+ */
+export const NEXUS_SKILLS_SOURCE_FOLDER = '.nexuside/skills';
+
+/**
+ * Cursor user-home agent skills.
+ */
+export const CURSOR_USER_SKILLS_SOURCE_FOLDER = '~/.cursor/skills';
+
+/**
+ * NexusIDE user-home agent skills.
+ */
+export const NEXUS_USER_SKILLS_SOURCE_FOLDER = '~/.nexuside/skills';
+
+/**
+ * Codex project skills (Cursor loads these for compatibility).
+ */
+export const CODEX_SKILLS_SOURCE_FOLDER = '.codex/skills';
+
+/**
+ * Codex user-home skills (Cursor loads these for compatibility).
+ */
+export const CODEX_USER_SKILLS_SOURCE_FOLDER = '~/.codex/skills';
+
+/**
  * All default skill source folders (both workspace and user home).
  */
 export const DEFAULT_SKILL_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 	{ path: '.agents/skills', source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: '.github/skills', source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
 	{ path: '.claude/skills', source: PromptFileSource.ClaudeWorkspace, storage: PromptsStorage.local },
+	{ path: CURSOR_SKILLS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
+	{ path: NEXUS_SKILLS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
+	{ path: CODEX_SKILLS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: '~/.agents/skills', source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 	{ path: '~/.copilot/skills', source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
 	{ path: '~/.claude/skills', source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
+	{ path: CURSOR_USER_SKILLS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
+	{ path: NEXUS_USER_SKILLS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
+	{ path: CODEX_USER_SKILLS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 ];
 
 /**
@@ -225,9 +281,28 @@ export const DEFAULT_PROMPT_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 export const DEFAULT_AGENT_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 	{ path: AGENTS_SOURCE_FOLDER, source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
 	{ path: CLAUDE_AGENTS_SOURCE_FOLDER, source: PromptFileSource.ClaudeWorkspace, storage: PromptsStorage.local },
+	{ path: CURSOR_AGENTS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
+	{ path: NEXUS_AGENTS_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: COPILOT_USER_AGENTS_SOURCE_FOLDER, source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
+	{ path: CURSOR_USER_AGENTS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
+	{ path: NEXUS_USER_AGENTS_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 	{ path: '~/' + CLAUDE_AGENTS_SOURCE_FOLDER, source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
 ];
+
+/**
+ * Cursor project hooks (`/.cursor/hooks.json`).
+ */
+export const CURSOR_HOOKS_FILE = '.cursor/hooks.json';
+
+/**
+ * NexusIDE project hooks (Cursor-compatible layout).
+ */
+export const NEXUS_HOOKS_FILE = '.nexuside/hooks.json';
+
+/**
+ * Cursor user-home hooks.
+ */
+export const CURSOR_USER_HOOKS_FILE = '~/.cursor/hooks.json';
 
 /**
  * Default hook file paths.
@@ -235,18 +310,25 @@ export const DEFAULT_AGENT_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
  */
 export const DEFAULT_HOOK_FILE_PATHS: readonly IPromptSourceFolder[] = [
 	{ path: '.github/hooks', source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
+	{ path: CURSOR_HOOKS_FILE, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
+	{ path: NEXUS_HOOKS_FILE, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: '.claude/settings.local.json', source: PromptFileSource.ClaudeWorkspaceLocal, storage: PromptsStorage.local },
 	{ path: '.claude/settings.json', source: PromptFileSource.ClaudeWorkspace, storage: PromptsStorage.local },
 	{ path: '~/.copilot/hooks', source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
+	{ path: CURSOR_USER_HOOKS_FILE, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 	{ path: '~/.claude/settings.json', source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
 ];
 
 /**
- * Helper function to check if a file is directly in the .github/agents/ folder (not in subfolders).
+ * Helper function to check if a file is directly in a known agents folder (not in subfolders).
  */
 function isInAgentsFolder(fileUri: URI): boolean {
 	const dir = dirname(fileUri).path;
-	return dir.endsWith('/' + AGENTS_SOURCE_FOLDER) || dir.endsWith('/' + CLAUDE_AGENTS_SOURCE_FOLDER) || isInCopilotAgentsFolder(fileUri);
+	return dir.endsWith('/' + AGENTS_SOURCE_FOLDER)
+		|| dir.endsWith('/' + CLAUDE_AGENTS_SOURCE_FOLDER)
+		|| dir.endsWith('/' + CURSOR_AGENTS_SOURCE_FOLDER)
+		|| dir.endsWith('/' + NEXUS_AGENTS_SOURCE_FOLDER)
+		|| isInCopilotAgentsFolder(fileUri);
 }
 
 /**
@@ -255,6 +337,15 @@ function isInAgentsFolder(fileUri: URI): boolean {
 export function isInClaudeAgentsFolder(fileUri: URI): boolean {
 	const dir = dirname(fileUri).path;
 	return dir.endsWith('/' + CLAUDE_AGENTS_SOURCE_FOLDER);
+}
+
+/**
+ * True when the file lives directly under `.cursor/agents/` or `.nexuside/agents/`.
+ */
+export function isInCursorAgentsFolder(fileUri: URI): boolean {
+	const dir = dirname(fileUri).path;
+	return dir.endsWith('/' + CURSOR_AGENTS_SOURCE_FOLDER)
+		|| dir.endsWith('/' + NEXUS_AGENTS_SOURCE_FOLDER);
 }
 
 /**
@@ -371,6 +462,21 @@ export function getPromptFileExtensionForFolder(folderUri: URI, type: PromptsTyp
 	}
 	const probe = URI.joinPath(folderUri, 'command.md');
 	if (isInCursorCommandsFolder(probe)) {
+		return '.md';
+	}
+	return undefined;
+}
+
+/**
+ * Folder-aware extension for a new custom agent file.
+ * Cursor / NexusIDE agent folders use plain `.md`.
+ */
+export function getAgentFileExtensionForFolder(folderUri: URI): string | undefined {
+	const probe = URI.joinPath(folderUri, 'agent.md');
+	if (isInCursorAgentsFolder(probe)) {
+		return '.md';
+	}
+	if (isInClaudeAgentsFolder(probe)) {
 		return '.md';
 	}
 	return undefined;
