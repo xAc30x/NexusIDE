@@ -534,5 +534,6 @@ import '../workbench/contrib/codeEditor/browser/diffEditorTryout.contribution.js
 import './contrib/onboardingTours/browser/onboardingTours.contribution.js';
 import './contrib/getStarted/browser/getStarted.contribution.js';
 import './contrib/worktreeSuggestion/browser/worktreeSuggestion.contribution.js';
+import '../workbench/contrib/nexusAgents/browser/nexusAgentsWindow.contribution.js';
 
 //#endregion

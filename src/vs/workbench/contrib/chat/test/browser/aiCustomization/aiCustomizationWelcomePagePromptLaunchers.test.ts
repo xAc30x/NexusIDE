@@ -174,5 +174,14 @@ suite('aiCustomizationWelcomePagePromptLaunchers', () => {
 			commandsCard?.querySelector('.welcome-prompts-card-description')?.textContent?.includes('.cursor/commands'),
 			'Commands welcome card should mention .cursor/commands',
 		);
+		assert.ok(
+			card?.querySelector('.welcome-prompts-card-description')?.textContent?.includes('.cursor/agents'),
+			'Agents welcome card should mention .cursor/agents',
+		);
+		const skillsCard = cards.find(candidate => candidate.getAttribute('aria-label') === 'Open Skills');
+		assert.ok(
+			skillsCard?.querySelector('.welcome-prompts-card-description')?.textContent?.includes('.cursor/skills'),
+			'Skills welcome card should mention .cursor/skills',
+		);
 	});
 });
