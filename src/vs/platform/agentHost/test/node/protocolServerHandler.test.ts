@@ -840,6 +840,7 @@ suite('ProtocolServerHandler', () => {
 				'vscode.getAgentHostSessionStateFile.chat': true,
 				'vscode.removeSessionArtifact': true,
 				'vscode.tabCompletion': true,
+				'vscode.inlineEdit': true,
 				'vscode.importSession': true,
 				'vscode.automationHistory': true,
 				'vscode.automationHistoryReceipts': true,

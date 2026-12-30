@@ -407,6 +407,11 @@ export const defaultChatResponseModelChangeReason: ChatResponseModelChangeReason
 export interface IChatRequestModeInfo {
 	kind: ChatModeKind | undefined; // is undefined in case of telemetryModeId === 'applyCodeBlock'
 	isBuiltin: boolean;
+	/**
+	 * The id of the chat mode the request was sent in, when the sender knows it. A builtin mode's
+	 * id can differ from its {@link kind}: Plan and Debug are builtin modes of the Agent kind.
+	 */
+	modeId?: string;
 	modeInstructions: IChatRequestModeInstructions | undefined;
 	telemetryModeId: 'ask' | 'agent' | 'edit' | 'custom' | 'applyCodeBlock' | undefined;
 	telemetryModeName?: string;

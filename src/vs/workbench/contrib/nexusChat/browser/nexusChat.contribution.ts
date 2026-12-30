@@ -7,11 +7,13 @@ import { registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/
 import { NexusLegacyAgentsStorageCleanup } from '../common/nexusLegacyAgentsStorage.js';
 import './nexusInlineEditController.js';
 import './nexusTabCompletionsProvider.js';
+import './nexusChatKeybindings.js';
 import '../common/nexusChatConfiguration.js';
 
 // The chat in the editor window and the Agents window are upstream's, both on the Agent Host
 // (docs/adr/0003-one-engine-upstream-windows.md). This contribution loads the Ctrl+K inline
-// edit (nexusInlineEditController.ts), Tab ghost-text autocomplete, the NexusIDE setting
-// defaults, and a cleanup of the storage the old NexusIDE Agents window left behind.
+// edit (nexusInlineEditController.ts), Tab ghost-text autocomplete, Cursor-shaped
+// Ctrl/Cmd+L Open Chat keybinding, the NexusIDE setting defaults, and a cleanup of
+// the storage the old NexusIDE Agents window left behind.
 
 registerWorkbenchContribution2(NexusLegacyAgentsStorageCleanup.ID, NexusLegacyAgentsStorageCleanup, WorkbenchPhase.Eventually);

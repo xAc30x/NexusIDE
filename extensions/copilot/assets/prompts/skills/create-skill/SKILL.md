@@ -19,6 +19,13 @@ If no clear workflow emerges from the conversation, clarify:
 - What outcome should this skill produce?
 - Workspace-scoped or personal?
 - Quick checklist or full multi-step workflow?
+- Cursor project skill (`.cursor/skills/`) or another discovered skills root?
+
+## Path and format (prefer Cursor)
+- Prefer workspace skills at `.cursor/skills/<name>/SKILL.md` (`name` must match the folder).
+- User-scoped Cursor skills go under `~/.cursor/skills/<name>/SKILL.md` when requested.
+- Use `.github/skills`, `.agents/skills`, or `.claude/skills` only when the user explicitly asks for those locations.
+- Keep optional `scripts/`, `references/`, and `assets/` beside `SKILL.md` when the workflow needs them.
 
 ## Iterate
 1. Draft the skill and save it.
