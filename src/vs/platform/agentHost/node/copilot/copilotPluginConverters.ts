@@ -37,6 +37,8 @@ type PreMcpToolCallHookInput = Parameters<NonNullable<SessionHooks['onPreMcpTool
 type PreMcpToolCallHookOutput = Awaited<ReturnType<NonNullable<SessionHooks['onPreMcpToolCall']>>>;
 type AgentStopHookInput = Parameters<NonNullable<SessionHooks['onAgentStop']>>[0];
 type AgentStopHookOutput = Awaited<ReturnType<NonNullable<SessionHooks['onAgentStop']>>>;
+type SubagentStopHookInput = Parameters<NonNullable<SessionHooks['onSubagentStop']>>[0];
+type SubagentStopHookOutput = Awaited<ReturnType<NonNullable<SessionHooks['onSubagentStop']>>>;
 
 /** The SDK-registered name for a client tool; only the tool-search tool differs. */
 export function toSdkClientToolName(name: string): string {
@@ -594,6 +596,7 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * calls previously seen in {@code onPreMcpToolCall};
  * {@code AfterAgentResponse} and Cursor/Copilot {@code Stop} map to
  * {@link SessionHooks.onAgentStop} ({@code followup_message} → {@code decision: "block"});
+ * {@code SubagentStop} maps to {@link SessionHooks.onSubagentStop} the same way;
  * {@code WorkspaceOpen} runs once at the start of {@link SessionHooks.onSessionStart}.
  * Other hook types that don't map to SDK handler keys are silently ignored.
  *
@@ -621,6 +624,7 @@ export function toSdkHooks(
 	const afterFileEditCommands: IParsedHookCommand[] = [];
 	const afterAgentResponseCommands: IParsedHookCommand[] = [];
 	const stopCommands: IParsedHookCommand[] = [];
+	const subagentStopCommands: IParsedHookCommand[] = [];
 	const workspaceOpenCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
 		if (group.type === 'BeforeShellExecution') {
@@ -653,6 +657,10 @@ export function toSdkHooks(
 		}
 		if (group.type === 'Stop') {
 			stopCommands.push(...group.commands);
+			continue;
+		}
+		if (group.type === 'SubagentStop') {
+			subagentStopCommands.push(...group.commands);
 			continue;
 		}
 		if (group.type === 'WorkspaceOpen') {
@@ -884,6 +892,39 @@ export function toSdkHooks(
 				}
 			}
 			return blocked;
+		};
+	}
+
+	// Cursor subagentStop → Copilot onSubagentStop (followup keeps the child alive)
+	if (subagentStopCommands.length) {
+		hooks.onSubagentStop = async (input: SubagentStopHookInput): Promise<SubagentStopHookOutput> => {
+			const cursorInput = {
+				...input,
+				subagent_type: input.agentType,
+				status: agentStopStatus(input.stopReason),
+				summary: input.response,
+				loop_count: 0,
+			};
+			const output = await runHookCommands(subagentStopCommands, cursorInput) as {
+				followup_message?: unknown;
+				decision?: unknown;
+				reason?: unknown;
+				modifiedResponse?: unknown;
+			} | undefined;
+			if (typeof output?.followup_message === 'string' && output.followup_message.trim()) {
+				return { decision: 'block', reason: output.followup_message };
+			}
+			if (output && output.decision === 'block' && typeof output.reason === 'string' && output.reason.trim()) {
+				return {
+					decision: 'block',
+					reason: output.reason,
+					...(typeof output.modifiedResponse === 'string' ? { modifiedResponse: output.modifiedResponse } : {}),
+				};
+			}
+			if (typeof output?.modifiedResponse === 'string') {
+				return { modifiedResponse: output.modifiedResponse };
+			}
+			return undefined;
 		};
 	}
 
