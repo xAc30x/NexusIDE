@@ -212,6 +212,8 @@ export const AgentHostCodebaseIndexEnabledSettingId = 'chat.agentHost.codebaseIn
 export const AgentHostCodebaseIndexGlobalIgnoreSettingId = 'chat.agentHost.codebaseIndex.globalIgnore';
 export const AgentHostCodebaseIndexMaxFilesSettingId = 'chat.agentHost.codebaseIndex.maxFiles';
 export const AgentHostCodebaseIndexMaxFileSizeSettingId = 'chat.agentHost.codebaseIndex.maxFileSize';
+export const AgentHostCodebaseIndexEmbeddingsUrlSettingId = 'chat.agentHost.codebaseIndex.embeddingsUrl';
+export const AgentHostCodebaseIndexEmbeddingsModelSettingId = 'chat.agentHost.codebaseIndex.embeddingsModel';
 
 // The Copilot-CLI-specific setting IDs (`customTerminalTool`, `opus48Prompt`,
 // `modelCapabilityOverrides`) live with their root-config keys in
@@ -1062,6 +1064,8 @@ export interface IAgentService {
 	importSession?(session: URI, options?: IAgentImportSessionOptions): Promise<URI | void>;
 	/** Removes a recorded artifact or reference, awaiting host metadata persistence, and resolves to the entry it removed, if any. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<ISessionArtifact | undefined>;
+	/** One-shot Ctrl+K inline edit (prompt → model reply text). */
+	requestInlineEdit?(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }>;
 	/** Stops a chat's background work entry. Resolves false when it had already finished or is not tracked. */
 	stopBackgroundWork?(chat: URI, id: string): Promise<boolean>;
 	/** Answers a chat's pending shell authentication prompt; `undefined` cancels it. Resolves false when it had already ended. */
@@ -1514,6 +1518,8 @@ export interface IAgentConnection {
 	moveChat(chat: URI, destination: AgentChatMoveDestination): Promise<URI>;
 	/** Requires the VS Code artifact removal capability advertised by initialize. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<void>;
+	/** Requires the VS Code inline edit capability advertised by initialize. */
+	requestInlineEdit?(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }>;
 	/** Only for background work whose `_meta` the host marked stoppable. Resolves false when it had already finished. */
 	stopBackgroundWork?(chat: URI, id: string): Promise<boolean>;
 	/** Only for shell authentication prompts. `undefined` cancels the prompt. Resolves false when it had already ended. */

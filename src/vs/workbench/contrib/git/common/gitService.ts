@@ -95,6 +95,12 @@ export interface IGitRepository {
 	 * Resolves without committing when there is nothing to commit.
 	 */
 	commitFiles(files: readonly URI[], message: string, options?: GitCommitOptions): Promise<void>;
+
+	/**
+	 * Adds a worktree of this repository checked out on `branch`. Creates the
+	 * branch from HEAD when it does not exist; reuses it when it already does.
+	 */
+	createWorktree(branch: string, path?: URI): Promise<URI>;
 }
 
 export interface IGitExtensionDelegate {
@@ -109,6 +115,7 @@ export interface IGitExtensionDelegate {
 	diffBetweenWithStats(root: URI, ref1: string, ref2: string, path?: string): Promise<GitDiffChange[]>;
 	diffBetweenWithStats2(root: URI, ref: string, path?: string): Promise<GitDiffChange[]>;
 	commitFiles(root: URI, files: readonly URI[], message: string, options?: GitCommitOptions): Promise<void>;
+	createWorktree(root: URI, branch: string, path?: URI): Promise<URI>;
 }
 
 export const IGitService = createDecorator<IGitService>('gitService');
