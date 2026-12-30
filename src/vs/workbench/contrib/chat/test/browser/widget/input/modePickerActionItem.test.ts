@@ -330,6 +330,61 @@ suite('ModePickerActionItem host Ask', () => {
 		enabled: true,
 	});
 
+	test('offers Plan and Debug next to Agent in a session type with a custom agent target', () => {
+		const configurationService = new TestConfigurationService({ [ChatConfiguration.AgentEnabled]: true });
+		store.add(configurationService.onDidChangeConfigurationEmitter);
+		const claudeOnly = new CustomChatMode({
+			id: 'other-host:/opaque/claude-only',
+			uri: URI.parse('other-host:/opaque/claude-only'),
+			name: 'ClaudeOnly',
+			source: { storage: PromptsStorage.local },
+			target: Target.Claude,
+			agentInstructions: { content: '', toolReferences: [] },
+			visibility: { userInvocable: true, agentInvocable: false },
+			enabled: true,
+		});
+		const modes = upcastPartial<IChatModes>({
+			builtin: [ChatMode.Agent, ChatMode.Plan, ChatMode.Debug, ChatMode.Ask, ChatMode.Edit],
+			custom: [ask, claudeOnly],
+		});
+		const contextKeyService = store.add(new MockContextKeyService());
+		const commandService = upcastPartial<ICommandService>({});
+		const action = new MenuItemAction({ id: 'test.modePicker', title: 'Mode' }, undefined, undefined, undefined, undefined, contextKeyService, commandService);
+		let labels: string[] | undefined;
+		const picker = store.add(new ModePickerActionItem(
+			action,
+			{
+				currentMode: constObservable(ChatMode.Plan),
+				currentChatModes: constObservable(modes),
+				sessionResource: () => undefined,
+				customAgentTarget: () => Target.GitHubCopilot,
+				setMode: () => { },
+			},
+			{ compact: constObservable(false) },
+			upcastPartial<IActionWidgetService>({
+				hide: () => { },
+				show: (_id, _preview, items) => {
+					labels = items.filter(item => item.item).map(item => item.label ?? '');
+				},
+			}),
+			upcastPartial<IChatAgentService>({ getDefaultAgent: () => undefined }),
+			new MockKeybindingService(),
+			configurationService,
+			contextKeyService,
+			upcastPartial<IMenuService>({ createMenu: () => upcastPartial<IMenu>({ getActions: () => [], dispose: () => { } }) }),
+			commandService,
+			TestProductService,
+			NullTelemetryService,
+			NullOpenerService,
+			upcastPartial<IWorkbenchAssignmentService>({ getTreatment: async () => undefined, onDidRefetchAssignments: Event.None }),
+		));
+		const container = append(document.body, $('div'));
+		store.add(toDisposable(() => container.remove()));
+		picker.render(container);
+		picker.show();
+		assert.deepStrictEqual(labels, ['Agent', 'Plan', 'Debug', 'Ask']);
+	});
+
 	for (const target of [Target.Undefined, Target.GitHubCopilot]) {
 		for (const policyDisabled of [false, true]) {
 			test(`shows selectable built-in Ask with Agent disabled (target ${target}, policy ${policyDisabled})`, () => {
