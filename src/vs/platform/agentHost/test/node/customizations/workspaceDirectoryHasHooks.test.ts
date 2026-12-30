@@ -42,6 +42,8 @@ suite('workspaceDirectoryHasHooks', () => {
 		await seedFile(fileService, '/ws/nonJson/.github/hooks/hook.txt', 'not a hook');
 		await seedFile(fileService, '/ws/deep/.github/hooks/1/2/3/4/5/6/7/8/hook.json', '{}');            // depth 8 → found
 		await seedFile(fileService, '/ws/tooDeep/.github/hooks/1/2/3/4/5/6/7/8/9/hook.json', '{}');       // depth 9 → not found
+		await seedFile(fileService, '/ws/cursorOnly/.cursor/hooks.json', '{}');
+		await seedFile(fileService, '/ws/nexusOnly/.nexuside/hooks.json', '{}');
 
 		const has = (path: string) => workspaceDirectoryHasHooks(fileService, URI.from({ scheme: Schemas.inMemory, path }));
 		assert.deepStrictEqual({
@@ -51,6 +53,8 @@ suite('workspaceDirectoryHasHooks', () => {
 			nonJsonIgnored: await has('/ws/nonJson'),
 			atDepthCap: await has('/ws/deep'),
 			beyondDepthCap: await has('/ws/tooDeep'),
+			cursorHooksJson: await has('/ws/cursorOnly'),
+			nexusHooksJson: await has('/ws/nexusOnly'),
 		}, {
 			missing: false,
 			topLevel: true,
@@ -58,6 +62,8 @@ suite('workspaceDirectoryHasHooks', () => {
 			nonJsonIgnored: false,
 			atDepthCap: true,
 			beyondDepthCap: false,
+			cursorHooksJson: true,
+			nexusHooksJson: true,
 		});
 	});
 

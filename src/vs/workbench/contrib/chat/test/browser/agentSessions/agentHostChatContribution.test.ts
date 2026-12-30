@@ -1095,6 +1095,9 @@ function createTestServices(disposables: DisposableStore, workingDirectoryResolv
 				if (key === 'chat.agentHost.clientTools') {
 					return [];
 				}
+				if (key === ChatConfiguration.AgentHostAutomaticResume) {
+					return false;
+				}
 				if (key === AgentHostMcpToolRoutingEnabledSettingId) {
 					return false;
 				}
@@ -2528,21 +2531,24 @@ suite('AgentHostChatContribution', () => {
 
 		const copilotMeta = { 'copilot.errorDetail': { errorCode: 'rateLimited', statusCode: 429, url: 'command:unsafe' } };
 		const vscodeMeta = { chatError: { fetchError: { type: 'rateLimited', retryAfter: 60 }, copilotPlan: 'free' } };
+		const retryButton = { data: undefined, label: 'Retry', resend: true };
 		const copilotError: IChatResponseErrorDetails = {
 			message: 'Slow&nbsp;down', code: 'rateLimited', isRateLimited: true, isQuotaExceeded: false, isExpectedError: true,
+			confirmationButtons: [retryButton],
 		};
 		const vscodeError: IChatResponseErrorDetails = {
 			code: 'rateLimited',
 			message: 'Sorry, your request was rate-limited. Please wait 60 seconds before trying again or consider switching to Auto. [Learn More](https://aka.ms/github-copilot-rate-limit-error)',
 			level: ChatErrorLevel.Info,
 			isRateLimited: true,
+			confirmationButtons: [retryButton],
 		};
 		const cases: { name: string; meta?: Record<string, unknown>; expected: IChatResponseErrorDetails }[] = [
 			{ name: 'Copilot D error detail reaches the live Chat result without enabling command links', meta: copilotMeta, expected: copilotError },
 			{ name: 'VS Code forwarded errors retain their existing live presentation', meta: vscodeMeta, expected: vscodeError },
 			{ name: 'valid VS Code error detail wins when both styles are present', meta: { ...copilotMeta, ...vscodeMeta }, expected: vscodeError },
 			{ name: 'malformed VS Code error detail falls back to Copilot D', meta: { ...copilotMeta, chatError: { fetchError: {} } }, expected: copilotError },
-			{ name: 'missing optional metadata keeps the ordinary error fallback', expected: { message: 'Error: (rate_limit) Slow down' } },
+			{ name: 'missing optional metadata keeps the ordinary error fallback', expected: { message: 'Error: (rate_limit) Slow down', confirmationButtons: [retryButton] } },
 		];
 
 		for (const { name, meta, expected } of cases) {
@@ -13279,6 +13285,110 @@ suite('AgentHostChatContribution', () => {
 				},
 			});
 		}));
+
+		test('automatic resume continues a temporary failure before any output', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const { sessionHandler, agentHostService, chatAgentService } = createContribution(disposables, {
+				configOverrides: { [ChatConfiguration.AgentHostAutomaticResume]: true },
+			});
+			agentHostService.setRootState({
+				agents: [{
+					provider: 'copilot',
+					displayName: 'Agent Host - Copilot',
+					description: 'test',
+					models: [],
+				}],
+				activeSessions: 1,
+			});
+			const sessionResource = URI.from({ scheme: 'agent-host-copilot', path: '/auto-resume-turn' });
+			const { turnPromise, session, turnId, fire } = await startTurn(sessionHandler, agentHostService, chatAgentService, disposables, { sessionResource });
+			fire({
+				type: ActionType.ChatError,
+				turnId,
+				duration: 100,
+				part: { kind: ResponsePartKind.Error, error: { errorType: 'requestFailed', message: 'failed' }, resumable: true },
+			});
+			await timeout(10);
+			await timeout(2000);
+
+			const resumeDispatch = agentHostService.dispatchedActions.find(entry => entry.action.type === ActionType.ChatTurnResume);
+			assert.ok(resumeDispatch?.action.type === ActionType.ChatTurnResume);
+			assert.strictEqual(resumeDispatch.action.turnId, turnId);
+			agentHostService.fireAction({
+				channel: resumeDispatch.channel.toString(),
+				action: resumeDispatch.action,
+				serverSeq: 100,
+				origin: { clientId: agentHostService.clientId, clientSeq: resumeDispatch.clientSeq },
+			});
+			fire({
+				type: ActionType.ChatResponsePart,
+				turnId,
+				part: { kind: ResponsePartKind.Markdown, id: 'resumed-part', content: 'continued response' },
+			});
+			fire(chatTurnComplete(turnId, 50));
+			const result = await turnPromise;
+			assert.strictEqual(result.errorDetails, undefined);
+			assert.strictEqual(session, resumeDispatch.channel.toString());
+		}));
+
+		test('automatic resume stays off by default and still offers Try Again', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const { sessionHandler, agentHostService, chatAgentService } = createContribution(disposables);
+			agentHostService.setRootState({
+				agents: [{
+					provider: 'copilot',
+					displayName: 'Agent Host - Copilot',
+					description: 'test',
+					models: [],
+				}],
+				activeSessions: 1,
+			});
+			const sessionResource = URI.from({ scheme: 'agent-host-copilot', path: '/auto-resume-off' });
+			const { turnPromise, turnId, fire } = await startTurn(sessionHandler, agentHostService, chatAgentService, disposables, { sessionResource });
+			fire({
+				type: ActionType.ChatError,
+				turnId,
+				duration: 100,
+				part: { kind: ResponsePartKind.Error, error: { errorType: 'requestFailed', message: 'failed' }, resumable: true },
+			});
+			await timeout(4000);
+			const failedResult = await turnPromise;
+			assert.strictEqual(agentHostService.dispatchedActions.some(entry => entry.action.type === ActionType.ChatTurnResume), false);
+			assert.deepStrictEqual(failedResult.errorDetails?.confirmationButtons?.at(-1), {
+				data: { agentHostResumeTurn: true },
+				label: 'Try Again',
+				resend: true,
+				preserveRequestId: true,
+			});
+		}));
+
+		test('non-resumable rate-limit errors offer Retry', async () => {
+			const { sessionHandler, agentHostService, chatAgentService } = createContribution(disposables);
+			agentHostService.setRootState({
+				agents: [{
+					provider: 'copilot',
+					displayName: 'Agent Host - Copilot',
+					description: 'test',
+					models: [],
+				}],
+				activeSessions: 1,
+			});
+			const sessionResource = URI.from({ scheme: 'agent-host-copilot', path: '/rate-limit-retry' });
+			const { turnPromise, turnId, fire } = await startTurn(sessionHandler, agentHostService, chatAgentService, disposables, { sessionResource });
+			fire({
+				type: ActionType.ChatError,
+				turnId,
+				duration: 100,
+				part: {
+					kind: ResponsePartKind.Error,
+					error: { errorType: 'rate_limit', message: 'Slow down', _meta: { chatError: { fetchError: { type: 'rateLimited' } } } },
+				},
+			});
+			const failedResult = await turnPromise;
+			assert.deepStrictEqual(failedResult.errorDetails?.confirmationButtons, [{
+				data: undefined,
+				label: 'Retry',
+				resend: true,
+			}]);
+		});
 
 		test('interrupted turn offers Keep Going as a warning', async () => {
 			const { sessionHandler, agentHostService, chatAgentService } = createContribution(disposables);
