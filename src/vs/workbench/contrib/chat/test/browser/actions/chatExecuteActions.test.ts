@@ -15,6 +15,8 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/
 import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { pasteWidgetVisibleCtx } from '../../../../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.js';
 import { dropWidgetVisibleCtx } from '../../../../../../editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.js';
+import { SnippetController2 } from '../../../../../../editor/contrib/snippet/browser/snippetController2.js';
+import { Context as SuggestContext } from '../../../../../../editor/contrib/suggest/browser/suggest.js';
 import { CommandsRegistry } from '../../../../../../platform/commands/common/commands.js';
 import { MenuId, registerAction2 } from '../../../../../../platform/actions/common/actions.js';
 import { ContextKeyValue } from '../../../../../../platform/contextkey/common/contextkey.js';
@@ -29,7 +31,7 @@ import { ILogService, NullLogService } from '../../../../../../platform/log/comm
 import { IsSessionsWindowContext } from '../../../../../common/contextkeys.js';
 import { AGENT_HOST_EXISTING_SESSION_HARNESS_PICKER_ENABLED_CONTEXT_KEY } from '../../../../../../platform/agentHost/common/agentHostEnablementService.js';
 import { type IChatAcceptInputOptions, IChatWidget, IChatWidgetService } from '../../../browser/chat.js';
-import { CancelAction, ChatEditingSessionSubmitAction, ChatSubmitAction, createChatInputToolbarContext, ExecuteHandoffActionId, GetHandoffsActionId, OpenDelegationPickerAction, OpenModePickerAction, OpenSessionTargetPickerAction, registerChatExecuteActions } from '../../../browser/actions/chatExecuteActions.js';
+import { CancelAction, ChatEditingSessionSubmitAction, ChatSubmitAction, createChatInputToolbarContext, ExecuteHandoffActionId, GetHandoffsActionId, OpenDelegationPickerAction, OpenModePickerAction, OpenSessionTargetPickerAction, registerChatExecuteActions, ToggleChatModeAction } from '../../../browser/actions/chatExecuteActions.js';
 import { ChatQueueMessageAction, ChatSteerWithMessageAction } from '../../../browser/actions/chatQueueActions.js';
 import { AgentSessionProviders } from '../../../browser/agentSessions/agentSessions.js';
 import { isChatViewTitleActionContext } from '../../../common/actions/chatActions.js';
@@ -129,6 +131,58 @@ suite('OpenModePickerAction keybinding', () => {
 			const customChord = resolved.getDispatchChords()[0];
 			assert.ok(customChord);
 			assert.strictEqual(resolve(resolver, customChord, { [pasteWidgetVisibleCtx.key]: true }), OpenModePickerAction.ID);
+		});
+	}
+});
+
+suite('ToggleChatModeAction keybinding', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	setup(() => {
+		store.add(registerAction2(ToggleChatModeAction));
+	});
+
+	function resolveShiftTab(os: OperatingSystem, values: Record<string, ContextKeyValue> = {}): string | undefined {
+		const items: ResolvedKeybindingItem[] = [];
+		for (const item of KeybindingsRegistry.getDefaultKeybindingsForOS(os)) {
+			if (item.command === ToggleChatModeAction.ID && item.keybinding) {
+				const resolved = USLayoutResolvedKeybinding.resolveKeybinding(item.keybinding, os)[0];
+				items.push(new ResolvedKeybindingItem(resolved, item.command, item.commandArgs, item.when ?? undefined, true, null, false));
+			}
+		}
+		const shiftTab = decodeKeybinding(KeyMod.Shift | KeyCode.Tab, os);
+		assert.ok(shiftTab);
+		const chord = USLayoutResolvedKeybinding.resolveKeybinding(shiftTab, os)[0].getDispatchChords()[0];
+		assert.ok(chord);
+		const resolver = new KeybindingResolver(items, [], () => { });
+		const context: Record<string, ContextKeyValue> = {
+			[ChatContextKeys.enabled.key]: true,
+			[ChatContextKeys.inChatInput.key]: true,
+			...values,
+		};
+		const result = resolver.resolve({
+			getValue: <T extends ContextKeyValue = ContextKeyValue>(key: string) => context[key] as T,
+		}, [], chord);
+		return result.kind === ResultKind.KbFound ? result.commandId ?? undefined : undefined;
+	}
+
+	for (const [os, platform] of [
+		[OperatingSystem.Windows, 'Windows'],
+		[OperatingSystem.Linux, 'Linux'],
+		[OperatingSystem.Macintosh, 'macOS'],
+	] as const) {
+		test(`Shift+Tab cycles modes in the chat input but yields to suggestions and snippets (${platform})`, () => {
+			assert.deepStrictEqual({
+				chatInput: resolveShiftTab(os),
+				suggestionListOpen: resolveShiftTab(os, { [SuggestContext.Visible.key]: true }),
+				snippetActive: resolveShiftTab(os, { [SnippetController2.InSnippetMode.key]: true }),
+				outsideChatInput: resolveShiftTab(os, { [ChatContextKeys.inChatInput.key]: false }),
+			}, {
+				chatInput: ToggleChatModeAction.ID,
+				suggestionListOpen: undefined,
+				snippetActive: undefined,
+				outsideChatInput: undefined,
+			});
 		});
 	}
 });
