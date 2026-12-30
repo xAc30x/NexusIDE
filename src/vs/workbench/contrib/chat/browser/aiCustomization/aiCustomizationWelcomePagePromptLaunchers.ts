@@ -66,14 +66,14 @@ export class PromptLaunchersAICustomizationWelcomePage extends Disposable implem
 			id: AICustomizationManagementSection.Agents,
 			label: localize('agents', "Agents"),
 			icon: agentIcon,
-			description: localize('agentsDesc', "Create specialized agents for focused development tasks. Control their instructions, tools, and behavior."),
+			description: localize('agentsDesc', "Custom agents under `.cursor/agents` (and `~/.cursor/agents`) with their own instructions, tools, and behavior."),
 			promptType: PromptsType.agent,
 		},
 		{
 			id: AICustomizationManagementSection.Skills,
 			label: localize('skills', "Skills"),
 			icon: skillIcon,
-			description: localize('skillsDesc', "Add reusable knowledge and workflows for specialized tasks. Agents load relevant skills when needed."),
+			description: localize('skillsDesc', "Folders of instructions, scripts, and resources under `.cursor/skills` (and `~/.cursor/skills`) loaded when relevant."),
 			promptType: PromptsType.skill,
 		},
 		{
