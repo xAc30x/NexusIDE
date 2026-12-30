@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { Emitter } from '../../../../../base/common/event.js';
 import { URI } from '../../../../../base/common/uri.js';
+import { upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
@@ -16,7 +17,7 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../../pla
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { TestStorageService } from '../../../../test/common/workbenchTestServices.js';
 import { IChatAgentService } from '../../common/participants/chatAgents.js';
-import { ChatMode, ChatModeService, CustomChatMode, getChatModeSourceLabel } from '../../common/chatModes.js';
+import { ChatMode, ChatModeService, CustomChatMode, getChatModeSourceLabel, getNextChatModeInCycle, IChatModes, isModeAvailableForCustomAgentTarget } from '../../common/chatModes.js';
 import { ChatModeKind } from '../../common/constants.js';
 import { IAgentSource, ICustomAgent, IPromptsService, PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { createVSCodeHarnessDescriptor, CustomizationHarnessServiceBase, ICustomizationHarnessService } from '../../common/customizationHarnessService.js';
@@ -139,15 +140,20 @@ suite('ChatModeService', () => {
 	test('should return builtin modes', async () => {
 		const modes = await chatModeService.getLocalModes();
 
-		assert.strictEqual(modes.builtin.length, 4);
+		assert.strictEqual(modes.builtin.length, 5);
 		assert.strictEqual(modes.custom.length, 0);
 
 		const planMode = modes.builtin.find(mode => mode.id === ChatMode.Plan.id);
 		assert.ok(planMode);
 		assert.strictEqual(planMode.kind, ChatModeKind.Agent);
 		assert.strictEqual(planMode.name.get(), 'plan');
+		const debugMode = modes.builtin.find(mode => mode.id === ChatMode.Debug.id);
+		assert.ok(debugMode);
+		assert.strictEqual(debugMode.kind, ChatModeKind.Agent);
+		assert.strictEqual(debugMode.name.get(), 'debug');
 		assert.strictEqual(modes.findModeByName('agent')?.id, ChatMode.Agent.id);
 		assert.strictEqual(modes.findModeByName('plan')?.id, ChatMode.Plan.id);
+		assert.strictEqual(modes.findModeByName('debug')?.id, ChatMode.Debug.id);
 
 		// Check that Ask mode is always present
 		const askMode = modes.builtin.find(mode => mode.id === ChatModeKind.Ask);
@@ -157,6 +163,61 @@ suite('ChatModeService', () => {
 		assert.strictEqual(askMode.kind, ChatModeKind.Ask);
 	});
 
+	test('Shift+Tab mode cycle includes Debug between Plan and Ask', async () => {
+		const modes = await chatModeService.getLocalModes();
+		assert.deepStrictEqual(modes.builtin.map(mode => mode.id), [
+			ChatMode.Agent.id,
+			ChatMode.Plan.id,
+			ChatMode.Debug.id,
+			ChatMode.Ask.id,
+			ChatMode.Edit.id,
+		]);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Agent.id, 1).id, ChatMode.Plan.id);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Plan.id, 1).id, ChatMode.Debug.id);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Debug.id, 1).id, ChatMode.Ask.id);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Ask.id, 1).id, ChatMode.Agent.id);
+		assert.strictEqual(getNextChatModeInCycle(modes, ChatMode.Ask.id, 0).id, ChatMode.Edit.id);
+	});
+
+	test('Shift+Tab mode cycle in a session type with a custom agent target visits the modes the picker offers', () => {
+		const customMode = (id: string, target: Target) => new CustomChatMode({
+			id,
+			uri: URI.parse(`file:///${id}.agent.md`),
+			name: id,
+			source: { storage: PromptsStorage.local },
+			target,
+			agentInstructions: { content: '', toolReferences: [] },
+			visibility: { userInvocable: true, agentInvocable: true },
+			enabled: true,
+		});
+		const data = customMode('data', Target.Undefined);
+		const claudeOnly = customMode('claude-only', Target.Claude);
+		const modes = upcastPartial<IChatModes>({
+			builtin: [ChatMode.Agent, ChatMode.Plan, ChatMode.Debug, ChatMode.Ask, ChatMode.Edit],
+			custom: [data, claudeOnly],
+		});
+		const cycle = (startId: string, requestCount: number) => {
+			const visited = [startId];
+			let next = getNextChatModeInCycle(modes, startId, requestCount, Target.GitHubCopilot);
+			while (next.id !== startId && visited.length < 10) {
+				visited.push(next.id);
+				next = getNextChatModeInCycle(modes, next.id, requestCount, Target.GitHubCopilot);
+			}
+			return visited;
+		};
+
+		assert.deepStrictEqual({
+			emptyChat: cycle(ChatMode.Agent.id, 0),
+			withHistory: cycle(ChatMode.Agent.id, 2),
+			availability: [ChatMode.Agent, ChatMode.Plan, ChatMode.Debug, ChatMode.Ask, ChatMode.Edit, data, claudeOnly]
+				.map(mode => `${mode.id}:${isModeAvailableForCustomAgentTarget(mode, Target.GitHubCopilot)}`),
+		}, {
+			emptyChat: [ChatMode.Agent.id, ChatMode.Plan.id, ChatMode.Debug.id, 'data'],
+			withHistory: [ChatMode.Agent.id, ChatMode.Plan.id, ChatMode.Debug.id, 'data'],
+			availability: ['agent:true', 'plan:true', 'debug:true', 'ask:false', 'edit:false', 'data:true', 'claude-only:false'],
+		});
+	});
+
 	test('should adjust builtin modes based on tools agent availability', async () => {
 		// Agent mode should always be present regardless of tools agent availability
 		chatAgentService.setHasToolsAgent(true);
@@ -164,12 +225,14 @@ suite('ChatModeService', () => {
 		assert.ok(agents.builtin.find(agent => agent.id === ChatModeKind.Agent));
 
 		assert.ok(agents.builtin.find(agent => agent.id === ChatMode.Plan.id));
+		assert.ok(agents.builtin.find(agent => agent.id === ChatMode.Debug.id));
 
-		// Without tools agent - Agent and Plan should not be present
+		// Without tools agent - Agent, Plan and Debug should not be present
 		chatAgentService.setHasToolsAgent(false);
 		agents = await chatModeService.getLocalModes();
 		assert.strictEqual(agents.builtin.find(agent => agent.id === ChatModeKind.Agent), undefined);
 		assert.strictEqual(agents.builtin.find(agent => agent.id === ChatMode.Plan.id), undefined);
+		assert.strictEqual(agents.builtin.find(agent => agent.id === ChatMode.Debug.id), undefined);
 
 		// Ask and Edit modes should always be present
 		assert.ok(agents.builtin.find(agent => agent.id === ChatModeKind.Ask));
