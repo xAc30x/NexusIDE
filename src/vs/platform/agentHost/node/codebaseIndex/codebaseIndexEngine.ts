@@ -10,6 +10,7 @@ import { TfIdfCalculator } from '../../../../base/common/tfIdf.js';
 import { chunkSyntaxTree, chunkUncoveredLines, getCodebaseIndexGrammar, type ICodebaseIndexChunk } from './codebaseIndexChunker.js';
 import { isIndexableContent } from './codebaseIndexIgnore.js';
 import type { ICodebaseIndexFileRequest, ICodebaseIndexFileResult, ICodebaseIndexHit, ICodebaseIndexStoredFile, ICodebaseIndexWorkerApi } from './codebaseIndexProtocol.js';
+import { cosineSimilarity, mixLexicalAndEmbeddingHits } from './codebaseIndexEmbeddings.js';
 import { rankCodebaseIndexHits } from './codebaseIndexRanking.js';
 import type { ICodebaseIndexParser } from './codebaseIndexTreeSitter.js';
 
@@ -57,12 +58,12 @@ export class CodebaseIndexEngine implements ICodebaseIndexWorkerApi {
 		}
 	}
 
-	search(folderKey: string, query: string, limit: number, pathPrefix: string | undefined): ICodebaseIndexHit[] {
+	search(folderKey: string, query: string, limit: number, pathPrefix: string | undefined, queryEmbedding?: readonly number[]): ICodebaseIndexHit[] {
 		const folder = this._folders.get(folderKey);
 		if (!folder) {
 			return [];
 		}
-		const hits: ICodebaseIndexHit[] = [];
+		const lexical: ICodebaseIndexHit[] = [];
 		for (const { key, score } of folder.scores.calculateScores(query, CancellationToken.None)) {
 			const separator = key.lastIndexOf(KEY_SEPARATOR);
 			const relativePath = key.slice(0, separator);
@@ -71,10 +72,30 @@ export class CodebaseIndexEngine implements ICodebaseIndexWorkerApi {
 			}
 			const chunk = folder.files.get(relativePath)?.[Number(key.slice(separator + 1))];
 			if (chunk) {
-				hits.push({ relativePath, startLine: chunk.startLine, endLine: chunk.endLine, symbol: chunk.symbol, score });
+				lexical.push({ relativePath, startLine: chunk.startLine, endLine: chunk.endLine, symbol: chunk.symbol, score });
 			}
 		}
-		return rankCodebaseIndexHits(hits, query, limit);
+		const embeddingHits = queryEmbedding?.length ? this._embeddingHits(folder, queryEmbedding, pathPrefix) : [];
+		return rankCodebaseIndexHits(mixLexicalAndEmbeddingHits(lexical, embeddingHits), query, limit);
+	}
+
+	private _embeddingHits(folder: IFolderIndex, queryEmbedding: readonly number[], pathPrefix: string | undefined): ICodebaseIndexHit[] {
+		const hits: ICodebaseIndexHit[] = [];
+		for (const [relativePath, chunks] of folder.files) {
+			if (pathPrefix && !relativePath.startsWith(pathPrefix)) {
+				continue;
+			}
+			for (const chunk of chunks) {
+				if (!chunk.embedding?.length) {
+					continue;
+				}
+				const score = cosineSimilarity(queryEmbedding, chunk.embedding);
+				if (score > 0) {
+					hits.push({ relativePath, startLine: chunk.startLine, endLine: chunk.endLine, symbol: chunk.symbol, score });
+				}
+			}
+		}
+		return hits;
 	}
 
 	drop(folderKey: string): void {
@@ -122,7 +143,7 @@ export class CodebaseIndexEngine implements ICodebaseIndexWorkerApi {
 			return;
 		}
 		folder.scores.updateDocuments(chunks.map((chunk, index) => ({ key: relativePath + KEY_SEPARATOR + index, textChunks: [chunk.text] })));
-		folder.files.set(relativePath, chunks.map(({ startLine, endLine, symbol }) => ({ startLine, endLine, symbol })));
+		folder.files.set(relativePath, chunks.map(({ startLine, endLine, symbol, embedding }) => ({ startLine, endLine, symbol, embedding })));
 	}
 
 	private _delete(folder: IFolderIndex | undefined, relativePath: string): void {

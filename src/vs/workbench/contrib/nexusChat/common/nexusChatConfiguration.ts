@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { AgentHostShellToolInitScriptEnabledSettingId } from '../../../../platform/agentHost/common/copilotCliConfig.js';
 import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { ChatConfiguration } from '../../chat/common/constants.js';
@@ -18,6 +19,13 @@ import { ChatConfiguration } from '../../chat/common/constants.js';
  * "Sign in to use GitHub Copilot...", walkthrough Copilot step) is off by default via
  * narrow settings — never `chat.disableAIFeatures` / `Setup.hidden`, which also hide the
  * Agents window (docs/adr/0003-one-engine-upstream-windows.md).
+ *
+ * Shell tool init scripts are on by default so Agent Host shell commands see the same
+ * profile PATH / Python env as the user's terminal (Cursor-shaped terminal tools).
+ *
+ * Nested `AGENTS.md` (`chat.useNestedAgentsMdFiles`) is turned on via the schema default in
+ * `chat.shared.contribution.ts` (Cursor discovers nested AGENTS.md). That setting sets
+ * `disallowConfigurationDefault`, so it cannot be listed here.
  */
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS: Readonly<Record<string, unknown>> = {
 	[ChatConfiguration.TitleBarSignInEnabled]: false,
@@ -26,6 +34,7 @@ export const NEXUS_CHAT_CONFIGURATION_DEFAULTS: Readonly<Record<string, unknown>
 	[ChatConfiguration.SetupFromAccountsEnabled]: false,
 	[ChatConfiguration.WelcomePageCopilotSetupEnabled]: false,
 	'workbench.welcomePage.experimentalOnboarding': false,
+	[AgentHostShellToolInitScriptEnabledSettingId]: true,
 };
 
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE = 'NexusIDE';
