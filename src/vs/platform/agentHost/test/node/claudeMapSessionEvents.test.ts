@@ -145,6 +145,22 @@ suite('claudeMapSessionEvents — direct mapper tests', () => {
 		const meta = error._meta as { chatError?: { fetchError?: { type?: string } } } | undefined;
 		assert.strictEqual(meta?.chatError?.fetchError?.type, 'quotaExceeded');
 		assert.ok(!error.message.includes(PROXY_ERROR_PREFIX), 'proxy marker should be stripped from the human-readable message');
+		assert.strictEqual(errorSignal.action.part.resumable, undefined);
+	});
+
+	test('temporary error_during_execution result marks the ChatError resumable', () => {
+		const signals = mapSDKMessageToAgentSignals(
+			makeResultError(SESSION_ID, ['socket hang up']),
+			SESSION,
+			TURN_ID,
+			new ClaudeMapperState(),
+			new NullLogService(),
+			r(),
+		);
+
+		const errorSignal = signals.find(s => s.kind === 'action' && s.action.type === ActionType.ChatError);
+		assert.ok(errorSignal && errorSignal.kind === 'action' && errorSignal.action.type === ActionType.ChatError);
+		assert.strictEqual(errorSignal.action.part.resumable, true);
 	});
 
 	test('successful result is_error with a proxy marker emits a ChatError carrying _meta', () => {
