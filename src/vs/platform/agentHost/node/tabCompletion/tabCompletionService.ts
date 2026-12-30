@@ -20,6 +20,7 @@ import { IAgentConfigurationService } from '../agentConfigurationService.js';
 import { IAgentHostAuthenticationService } from '../agentHostAuthenticationService.js';
 import { InstantGrepIgnore } from '../instantGrep/instantGrepIgnore.js';
 import { ICopilotApiService } from '../shared/copilotApiService.js';
+import { allowBeforeTabFileRead, collectBeforeTabFileReadCommands } from './tabCompletionCursorHooks.js';
 
 export const IAgentHostTabCompletionService = createDecorator<IAgentHostTabCompletionService>('agentHostTabCompletionService');
 
@@ -37,8 +38,9 @@ export interface IAgentHostTabCompletionResult {
 
 /**
  * One-shot Tab ghost-text completions for the workbench provider.
- * Enforces workspace trust and `.cursorignore` / `.nexusignore` on the host, then
- * prefers Anthropic (`ANTHROPIC_API_KEY`) and falls back to Copilot utility when a
+ * Enforces workspace trust and `.cursorignore` / `.nexusignore` on the host,
+ * runs Cursor {@code beforeTabFileRead} hooks when present, then prefers
+ * Anthropic (`ANTHROPIC_API_KEY`) and falls back to Copilot utility when a
  * GitHub token is available — never `IAIService` (ADR 0003).
  */
 export interface IAgentHostTabCompletionService {
@@ -57,6 +59,8 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 		@ILogService private readonly _logService: ILogService,
 		private readonly _fetch: typeof globalThis.fetch = globalThis.fetch,
 		private readonly _env: NodeJS.ProcessEnv = process.env,
+		private readonly _collectBeforeTabFileReadCommands: typeof collectBeforeTabFileReadCommands = collectBeforeTabFileReadCommands,
+		private readonly _allowBeforeTabFileRead: typeof allowBeforeTabFileRead = allowBeforeTabFileRead,
 	) { }
 
 	async complete(request: IAgentHostTabCompletionRequest, token: CancellationToken = CancellationToken.None): Promise<IAgentHostTabCompletionResult> {
@@ -83,6 +87,14 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 			}
 		}
 		if (token.isCancellationRequested) {
+			return {};
+		}
+
+		const filePath = resource.scheme === 'file' ? resource.fsPath : resource.toString();
+		const content = `${request.prefix}${request.suffix}`;
+		const beforeTabCommands = await this._collectBeforeTabFileReadCommands(folder);
+		const allowed = await this._allowBeforeTabFileRead(beforeTabCommands, { file_path: filePath, content });
+		if (!allowed || token.isCancellationRequested) {
 			return {};
 		}
 

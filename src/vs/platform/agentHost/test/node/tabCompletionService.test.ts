@@ -70,12 +70,38 @@ suite('AgentHostTabCompletionService', () => {
 		}), { insertText: '1;' });
 		assert.strictEqual(calls.length, 1);
 	});
+
+	test('skips completion when beforeTabFileRead denies the file', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-'));
+		const file = URI.file(join(root, 'main.ts'));
+		let fetchCalls = 0;
+		const service = createService({
+			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
+			env: { ANTHROPIC_API_KEY: 'test-key' },
+			fetch: async () => {
+				fetchCalls++;
+				return new Response(JSON.stringify({ content: [{ type: 'text', text: '1;' }] }), { status: 200 });
+			},
+			collectBeforeTabFileReadCommands: async () => ['deny-tab'],
+			allowBeforeTabFileRead: async () => false,
+		});
+
+		assert.deepStrictEqual(await service.complete({
+			resource: file.toString(),
+			prefix: 'const x = ',
+			suffix: '',
+			workspaceFolder: root,
+		}), {});
+		assert.strictEqual(fetchCalls, 0);
+	});
 });
 
 function createService(opts: {
 	trust: { enabled: boolean; trustedUris: string[] };
 	env?: NodeJS.ProcessEnv;
 	fetch?: typeof globalThis.fetch;
+	collectBeforeTabFileReadCommands?: () => Promise<readonly string[]>;
+	allowBeforeTabFileRead?: () => Promise<boolean>;
 }): AgentHostTabCompletionService {
 	const configurationService = {
 		getRootValue(_schema: unknown, key: string) {
@@ -103,5 +129,7 @@ function createService(opts: {
 		new NullLogService(),
 		opts.fetch ?? (async () => new Response('{}', { status: 500 })),
 		opts.env ?? {},
+		opts.collectBeforeTabFileReadCommands ?? (async () => []),
+		opts.allowBeforeTabFileRead ?? (async () => true),
 	);
 }

@@ -1,0 +1,130 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { spawn } from 'child_process';
+import { promises as fs } from 'fs';
+import { homedir } from 'os';
+import { join } from '../../../../base/common/path.js';
+import { isWindows } from '../../../../base/common/platform.js';
+
+/**
+ * Cursor `beforeTabFileRead` commands for Tab ghost-text. Project
+ * `.cursor`/`.nexuside` hooks.json plus `~/.cursor/hooks.json`. Kept out of
+ * Copilot SessionHooks — Tab is an IDE path, not an agent turn.
+ *
+ * @see https://cursor.com/docs/hooks
+ */
+export async function collectBeforeTabFileReadCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly string[]> {
+	const files: string[] = [];
+	if (workspaceFolder) {
+		files.push(join(workspaceFolder, '.cursor', 'hooks.json'));
+		files.push(join(workspaceFolder, '.nexuside', 'hooks.json'));
+	}
+	files.push(join(userHome, '.cursor', 'hooks.json'));
+
+	const commands: string[] = [];
+	const seen = new Set<string>();
+	for (const file of files) {
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		commands.push(...await readBeforeTabFileReadCommands(file));
+	}
+	return commands;
+}
+
+async function readBeforeTabFileReadCommands(filePath: string): Promise<readonly string[]> {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(await fs.readFile(filePath, 'utf8'));
+	} catch {
+		return [];
+	}
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return [];
+	}
+	const hooks = (raw as { hooks?: unknown }).hooks;
+	if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) {
+		return [];
+	}
+	const entries = (hooks as { beforeTabFileRead?: unknown }).beforeTabFileRead;
+	if (!Array.isArray(entries)) {
+		return [];
+	}
+	const commands: string[] = [];
+	for (const entry of entries) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+			continue;
+		}
+		const command = (entry as { command?: unknown }).command;
+		if (typeof command === 'string' && command.trim()) {
+			commands.push(command);
+		}
+	}
+	return commands;
+}
+
+export interface IBeforeTabFileReadInput {
+	readonly file_path: string;
+	readonly content: string;
+}
+
+/**
+ * Runs Cursor beforeTabFileRead commands. Fail-open on crash/timeout/non-schema
+ * output (Cursor default). Returns false only when a hook returns
+ * `{ permission: "deny" }`.
+ */
+export async function allowBeforeTabFileRead(
+	commands: readonly string[],
+	input: IBeforeTabFileReadInput,
+	runCommand: (command: string, stdin: string) => Promise<string> = runShellCommand,
+): Promise<boolean> {
+	if (!commands.length) {
+		return true;
+	}
+	const stdin = JSON.stringify(input);
+	for (const command of commands) {
+		try {
+			const output = await runCommand(command, stdin);
+			if (!output.trim()) {
+				continue;
+			}
+			const parsed = JSON.parse(output) as { permission?: unknown };
+			if (parsed && typeof parsed === 'object' && parsed.permission === 'deny') {
+				return false;
+			}
+		} catch {
+			// Fail-open: hook failures do not block Tab.
+		}
+	}
+	return true;
+}
+
+function runShellCommand(command: string, stdin: string): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
+		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
+		const child = spawn(shell, shellArgs, {
+			stdio: ['pipe', 'pipe', 'pipe'],
+			timeout: 30_000,
+		});
+		let stdout = '';
+		let stderr = '';
+		child.stdout.on('data', (data: Buffer) => { stdout += data.toString(); });
+		child.stderr.on('data', (data: Buffer) => { stderr += data.toString(); });
+		child.stdin.on('error', () => { /* hooks may exit without reading stdin */ });
+		child.stdin.write(stdin);
+		child.stdin.end();
+		child.on('error', reject);
+		child.on('close', code => {
+			if (code === 0) {
+				resolve(stdout);
+			} else {
+				reject(new Error(stderr || stdout || `exit ${code}`));
+			}
+		});
+	});
+}
