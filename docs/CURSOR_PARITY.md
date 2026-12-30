@@ -1,11 +1,12 @@
 # Cursor feature parity checklist
 
-Living checklist of Cursor product surface versus NexusIDE. Status is from the tree and `docs/PROGRESS_LOG.md` as of 2026-12-11. Update this file when a slice lands or a gap is found.
+Living checklist of Cursor product surface versus NexusIDE. Status is from `main` as of 2026-12-30. Work that sits in an open pull request is not counted as shipped. Update this file when a slice lands or a gap is found.
 
 | Status | Meaning |
 | --- | --- |
 | Done | Ships and matches Cursor's user-visible behavior for the listed scope |
 | Partial | Present but missing Cursor behavior, polish, or wiring |
+| In review | Not on `main`; the work is in the open pull request named in Notes |
 | Missing | Not started |
 
 ## Modes and chat
@@ -55,18 +56,18 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Codebase index (embeddings) | Partial | Mix TF-IDF + `/v1/embeddings` when `chat.agentHost.codebaseIndex.embeddingsUrl` (or `NEXUS_CODEBASE_EMBEDDINGS_URL`) is set; lexical-only otherwise |
 | Instant Grep / fast search | Done | Shared host service |
 | `.cursorignore` / `.nexusignore` | Done | Index, Instant Grep (including search with no path), every multi-root folder, and Claude PreToolUse for auto-approved path tools; not shell/other MCP |
-| Rules / AGENTS.md / CLAUDE.md | Partial | Nested `AGENTS.md` default-on; root AGENTS.md/CLAUDE.md on; Cursor Rules UX polish TBD |
-| Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands` |
+| Rules / AGENTS.md / CLAUDE.md | Partial | Nested `AGENTS.md` default-on; root AGENTS.md/CLAUDE.md on. Project `.cursor/rules` and `.cursorrules` discovery is on `main`. User `~/.cursor/rules` discovery in #60; Cursor Rules create and management UX in stacked PRs |
+| Cursor Commands (`.cursor/commands`) | Done | Default prompt folders include `.cursor/commands` + `.nexuside/commands`. User `~/.cursor/commands` discovery in #62 |
 | Cursor Agents (`.cursor/agents`) | Done | Project + user: `.cursor/agents`, `.nexuside/agents`, `~/.cursor/agents`, `~/.nexuside/agents`; **New Cursor Agent...**, **New Cursor User Agent...** (`~/.cursor/agents`), and **`/create-agent`** prefer plain `.md`; Customizations → Agents create prefers Cursor agent commands; welcome card copy uses `.cursor/agents` |
 | Cursor Skills (`.cursor/skills`) | Done | Default skill folders include `.cursor/skills`, `.nexuside/skills`, `.codex/skills`, `~/.cursor/skills`, `~/.nexuside/skills`, `~/.codex/skills`; **New Cursor Skill...** and **`/create-skill`** prefer `.cursor/skills/<name>/SKILL.md`; **New Cursor User Skill...** creates `~/.cursor/skills/<name>/SKILL.md`; Customizations → Skills create prefers Cursor skill commands; welcome card copy uses `.cursor/skills` |
-| Cursor Hooks (`.cursor/hooks.json`) | Partial | Discovers project and user hooks; overlapping lifecycle events map, including `stop`, `subagentStop`, `subagentStart`, `beforeSubmitPrompt`, `postToolUseFailure`, `beforeShellExecution`, `afterShellExecution`, `beforeMCPExecution`, `afterMCPExecution`, `beforeReadFile`, `afterFileEdit`, `afterAgentResponse`, `afterAgentThought`, `beforeTabFileRead`, `afterTabFileEdit`, and `workspaceOpen`; Agent Host detects `.cursor`/`.nexuside` hooks.json for folder picker / inventory; Copilot SessionHooks run overlapping lifecycle aliases (`sessionStart`/`stop`/`subagentStop`/`beforeSubmitPrompt`/`postToolUseFailure`/shared Copilot names), honor Cursor `beforeSubmitPrompt` deny (`continue: false` / exit 2 → SDK `decision: "block"`), shell before/after (`beforeShellExecution`/`afterShellExecution` filtered onto bash/powershell/local_shell tools), `beforeMCPExecution` (`onPreMcpToolCall`), `afterMCPExecution` (tracked MCP PostToolUse), file before/after (`beforeReadFile`/`afterFileEdit` filtered onto view and edit/create/apply_patch tools), `afterAgentResponse` (`onAgentStop`), Cursor `stop` `followup_message` (keep-alive via `onAgentStop` `decision: "block"`), Cursor `subagentStop` `followup_message` (keep-alive via `onSubagentStop` `decision: "block"`), Cursor `subagentStart` deny (`permission: "deny"` or `"ask"` → PreToolUse `permissionDecision: "deny"` on `task`/`execution_subagent`), and `workspaceOpen` (once at session start) from `.cursor`/`.nexuside`/`~/.cursor` hooks.json — not as `hookDirectories`. afterAgentThought/Tab events still discovery-only |
+| Cursor Hooks (`.cursor/hooks.json`) | Partial | Discovers project and user hooks; **`/create-hook`** prefers `.cursor/hooks.json`; overlapping lifecycle events map, including `stop`, `subagentStop`, `subagentStart`, `beforeSubmitPrompt`, `postToolUseFailure`, `beforeShellExecution`, `afterShellExecution`, `beforeMCPExecution`, `afterMCPExecution`, `beforeReadFile`, `afterFileEdit`, `afterAgentResponse`, `afterAgentThought`, `beforeTabFileRead`, `afterTabFileEdit`, and `workspaceOpen`; Agent Host detects `.cursor`/`.nexuside` hooks.json for folder picker / inventory; Copilot SessionHooks run overlapping lifecycle aliases (`sessionStart`/`stop`/`subagentStop`/`beforeSubmitPrompt`/`postToolUseFailure`/shared Copilot names), honor Cursor `beforeSubmitPrompt` deny (`continue: false` / exit 2 → SDK `decision: "block"`), shell before/after (`beforeShellExecution`/`afterShellExecution` filtered onto bash/powershell/local_shell tools), `beforeMCPExecution` (`onPreMcpToolCall`), `afterMCPExecution` (tracked MCP PostToolUse), file before/after (`beforeReadFile`/`afterFileEdit` filtered onto view and edit/create/apply_patch tools), `afterAgentResponse` (`onAgentStop`), Cursor `stop` `followup_message` (keep-alive via `onAgentStop` `decision: "block"`), Cursor `subagentStop` `followup_message` (keep-alive via `onSubagentStop` `decision: "block"`), Cursor `subagentStart` deny (`permission: "deny"` or `"ask"` → PreToolUse `permissionDecision: "deny"` on `task`/`execution_subagent`), Cursor `preCompact` (observational, on Copilot `session.compaction_start`), and `workspaceOpen` (once at session start) from `.cursor`/`.nexuside`/`~/.cursor` hooks.json — not as `hookDirectories`. afterAgentThought/Tab events still discovery-only. `afterAgentThought` firing is in #144 |
 | MCP | Partial | Cursor `.cursor/mcp.json` discovery on by default; Claude host scans Cursor/Nexus MCP; gallery polish TBD |
 
 ## Autocomplete and agents
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Tab autocomplete | Partial | Provider + Agent Host RPC; Anthropic/Copilot utility; trust + ignore |
+| Tab autocomplete | Partial | Provider + Agent Host RPC; Anthropic/Copilot utility; trust + ignore; Cursor `beforeTabFileRead` deny gate on host |
 | Terminal tools (shell profile) | Done | Agent Host shell init script default-on (profile PATH / Python env) |
 | Cloud agents | Missing | Planned slice 4 |
 | Worktree isolation | Done | Isolate Chat in Worktree |
