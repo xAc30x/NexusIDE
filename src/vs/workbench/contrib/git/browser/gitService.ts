@@ -95,4 +95,8 @@ export class GitRepository implements IGitRepository {
 	async commitFiles(files: readonly URI[], message: string, options?: GitCommitOptions): Promise<void> {
 		return this.delegate.commitFiles(this.rootUri, files, message, options);
 	}
+
+	async createWorktree(branch: string, path?: URI): Promise<URI> {
+		return this.delegate.createWorktree(this.rootUri, branch, path);
+	}
 }
