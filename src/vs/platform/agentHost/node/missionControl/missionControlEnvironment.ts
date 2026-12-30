@@ -4,8 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { createHash, randomUUID } from 'crypto';
-import { link, mkdir, open, readFile, realpath } from 'fs/promises';
+import { promises as fs } from 'fs';
+import { link, mkdir, open, realpath } from 'fs/promises';
 import { join } from '../../../../base/common/path.js';
+import { isWindows } from '../../../../base/common/platform.js';
 import { disposableLongTimeout, raceTimeout, Sequencer, timeout } from '../../../../base/common/async.js';
 import { CancellationToken, cancelOnDispose } from '../../../../base/common/cancellation.js';
 import { combinedDisposable, Disposable, DisposableStore, MutableDisposable, toDisposable, type IDisposable } from '../../../../base/common/lifecycle.js';
@@ -52,6 +54,8 @@ export interface IMissionControlRelayDiagnostic extends IConnectionDiagnosticEve
 	readonly relay?: IMissionControlRelayDetails;
 }
 const registrationMetadataTimeout = 60_000;
+/** How long Windows may deny access to the compute identity while another host replaces or deletes it. */
+const computeIdentityWindowsRetryTimeout = 5_000;
 
 export interface IMissionControlEnvironmentHost {
 	readonly userDataPath: string;
@@ -99,6 +103,28 @@ async function withErrorCategory<T>(code: CategorizedConnectionErrorCode, messag
 		return await operation();
 	} catch (error) {
 		throw new CategorizedConnectionError(code, message, { cause: error });
+	}
+}
+
+/**
+ * Reads a compute identity file. On Windows, a file that another host is replacing or deleting
+ * denies opening for a moment, so transient access errors are retried until the file can be read
+ * or is gone. An error that outlasts the retry timeout is thrown.
+ */
+async function readComputeIdentityFile(path: string): Promise<string> {
+	const startTime = Date.now();
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await fs.readFile(path, 'utf8');
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			const isTransient = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+			if (!isWindows || !isTransient || Date.now() - startTime >= computeIdentityWindowsRetryTimeout) {
+				throw error;
+			}
+			// Incremental backoff up to 100ms, as for the rename that publishes the identity.
+			await timeout(Math.min(100, attempt * 10));
+		}
 	}
 }
 
@@ -435,7 +461,7 @@ export class MissionControlEnvironment extends Disposable {
 	private async _readComputeIdentity(path: string): Promise<{ id: string; userDataDirectory?: string } | undefined> {
 		let contents: string;
 		try {
-			contents = (await readFile(path, 'utf8')).trim();
+			contents = (await readComputeIdentityFile(path)).trim();
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
 				throw error;
@@ -473,7 +499,7 @@ export class MissionControlEnvironment extends Disposable {
 				await file.close();
 			}
 			if (overwrite) {
-				await FSPromises.rename(temporaryPath, path, 5_000);
+				await FSPromises.rename(temporaryPath, path, computeIdentityWindowsRetryTimeout);
 			} else {
 				try {
 					await link(temporaryPath, path);
