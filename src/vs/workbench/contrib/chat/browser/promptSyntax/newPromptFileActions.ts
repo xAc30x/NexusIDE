@@ -22,6 +22,7 @@ import { IOpenerService } from '../../../../../platform/opener/common/opener.js'
 import { getLanguageIdForPromptsType, PromptsType, Target } from '../../common/promptSyntax/promptTypes.js';
 import { IUserDataSyncEnablementService, SyncResource } from '../../../../../platform/userDataSync/common/userDataSync.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
+import { IPathService } from '../../../../services/path/common/pathService.js';
 import { CONFIGURE_SYNC_COMMAND_ID } from '../../../../services/userDataSync/common/userDataSync.js';
 import { ChatContextKeys } from '../../common/actions/chatContextKeys.js';
 import { CHAT_CATEGORY } from '../actions/chatActions.js';
@@ -29,8 +30,7 @@ import { askForPromptFileName } from './pickers/askForPromptName.js';
 import { askForPromptSourceFolder } from './pickers/askForPromptSourceFolder.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
-import { IPathService } from '../../../../services/path/common/pathService.js';
-import { CURSOR_RULES_SOURCE_FOLDER, CURSOR_USER_RULES_SOURCE_FOLDER, getCleanPromptName, getInstructionsFileExtensionForFolder, MDC_FILE_EXTENSION, NEXUS_RULES_SOURCE_FOLDER, NEXUS_USER_RULES_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
+import { CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_RULES_SOURCE_FOLDER, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_RULES_SOURCE_FOLDER, CURSOR_USER_SKILLS_SOURCE_FOLDER, getAgentFileExtensionForFolder, getCleanPromptName, getInstructionsFileExtensionForFolder, isInCursorAgentsFolder, MDC_FILE_EXTENSION, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_RULES_SOURCE_FOLDER, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_RULES_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { type CursorRuleApplyMode, getCursorRuleApplyModeLabel } from '../../common/promptSyntax/cursorRuleApplyMode.js';
 import { PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
@@ -105,7 +105,8 @@ class AbstractNewPromptFileAction extends Action2 {
 		}
 
 		const fileExtension = options?.fileExtension
-			?? (this.type === PromptsType.instructions ? getInstructionsFileExtensionForFolder(folderUri) : undefined);
+			?? (this.type === PromptsType.instructions ? getInstructionsFileExtensionForFolder(folderUri) : undefined)
+			?? (this.type === PromptsType.agent ? getAgentFileExtensionForFolder(folderUri) : undefined);
 		const fileName = await instaService.invokeFunction(askForPromptFileName, this.type, folderUri, undefined, fileExtension);
 		if (!fileName) {
 			return;
@@ -115,14 +116,7 @@ class AbstractNewPromptFileAction extends Action2 {
 		await fileService.createFolder(folderUri);
 
 		const promptUri = URI.joinPath(folderUri, fileName);
-		const contentSnippet = getDefaultContentSnippet(
-			this.type,
-			getCleanPromptName(promptUri),
-			getTarget(this.type, promptUri),
-			options?.cursorRuleApplyMode,
-			options?.cursorRuleGlobs,
-			options?.cursorRuleDescription,
-		);
+		const contentSnippet = getDefaultContentSnippet(this.type, getCleanPromptName(promptUri), getTarget(this.type, promptUri), promptUri, options?.cursorRuleApplyMode, options?.cursorRuleGlobs, options?.cursorRuleDescription);
 		// Write the template before open so non-text openers still get Cursor/Claude/default content.
 		await fileService.createFile(promptUri, VSBuffer.fromString(SnippetParser.asInsertText(contentSnippet)));
 
@@ -256,17 +250,14 @@ export function getCursorRuleContentSnippet(mode: CursorRuleApplyMode = 'always'
 				``,
 				body,
 			].join('\n');
+		default: {
+			const _exhaustive: never = mode;
+			return _exhaustive;
+		}
 	}
 }
 
-function getDefaultContentSnippet(
-	promptType: PromptsType,
-	name: string | undefined,
-	target: Target,
-	cursorRuleApplyMode?: CursorRuleApplyMode,
-	cursorRuleGlobs?: string,
-	cursorRuleDescription?: string,
-): string {
+function getDefaultContentSnippet(promptType: PromptsType, name: string | undefined, target: Target, uri?: URI, cursorRuleApplyMode?: CursorRuleApplyMode, cursorRuleGlobs?: string, cursorRuleDescription?: string): string {
 	switch (promptType) {
 		case PromptsType.prompt:
 			return [
@@ -310,6 +301,18 @@ function getDefaultContentSnippet(
 				].join('\n');
 			}
 		case PromptsType.agent:
+			if (uri && isInCursorAgentsFolder(uri)) {
+				return [
+					`---`,
+					`name: ${name ?? '${1:agent-name}'}`,
+					`description: \${2:Describe what this custom agent does and when to use it.}`,
+					`---`,
+					``,
+					`<!-- Tip: Use /create-agent in chat to generate content with agent assistance -->`,
+					``,
+					`\${3:Define the agent's behavior and instructions.}`,
+				].join('\n');
+			}
 			if (target === Target.Claude) {
 				return [
 					`---`,
@@ -361,6 +364,24 @@ export const NEW_SKILL_COMMAND_ID = 'workbench.command.new.skill';
 /** Cursor-shaped project rule (`.cursor/rules/*.mdc`). */
 export const NEW_CURSOR_RULE_COMMAND_ID = 'workbench.command.new.cursorRule';
 export const NEW_CURSOR_USER_RULE_COMMAND_ID = 'workbench.command.new.cursorUserRule';
+/** Cursor-shaped project skill (`.cursor/skills/<name>/SKILL.md`). */
+export const NEW_CURSOR_SKILL_COMMAND_ID = 'workbench.command.new.cursorSkill';
+/** Cursor-shaped user skill (`~/.cursor/skills/<name>/SKILL.md`). */
+export const NEW_CURSOR_USER_SKILL_COMMAND_ID = 'workbench.command.new.cursorUserSkill';
+/** Cursor-shaped project custom agent (`.cursor/agents/*.md`). */
+export const NEW_CURSOR_AGENT_COMMAND_ID = 'workbench.command.new.cursorAgent';
+/** Cursor-shaped user custom agent (`~/.cursor/agents/*.md`). */
+export const NEW_CURSOR_USER_AGENT_COMMAND_ID = 'workbench.command.new.cursorUserAgent';
+
+/** Customizations → Agents create prefers Cursor project/user agent commands. */
+export function getCursorAgentCreateCommandId(isUser: boolean): string {
+	return isUser ? NEW_CURSOR_USER_AGENT_COMMAND_ID : NEW_CURSOR_AGENT_COMMAND_ID;
+}
+
+/** Customizations → Skills create prefers Cursor project/user skill commands. */
+export function getCursorSkillCreateCommandId(isUser: boolean): string {
+	return isUser ? NEW_CURSOR_USER_SKILL_COMMAND_ID : NEW_CURSOR_SKILL_COMMAND_ID;
+}
 
 class NewPromptFileAction extends AbstractNewPromptFileAction {
 	constructor() {
@@ -581,6 +602,259 @@ async function askForCursorRuleCreateDetails(
 }
 
 /**
+ * Creates a Cursor skill under `.cursor/skills/<name>/SKILL.md`.
+ */
+class NewCursorSkillFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_SKILL_COMMAND_ID,
+			title: localize2('commands.new.cursorSkill.title', "New Cursor Skill..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+			keybinding: {
+				weight: KeybindingWeight.WorkbenchContrib
+			},
+			menu: {
+				id: MenuId.CommandPalette,
+				when: ChatContextKeys.enabled
+			}
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor, options?: INewPromptOptions) {
+		const commandService = accessor.get(ICommandService);
+		const workspaceService = accessor.get(IWorkspaceContextService);
+		const quickInputService = accessor.get(IQuickInputService);
+
+		let targetFolder = options?.targetFolder;
+		if (!targetFolder) {
+			const folders = workspaceService.getWorkspace().folders;
+			if (folders.length === 0) {
+				return;
+			}
+			if (folders.length === 1) {
+				targetFolder = URI.joinPath(folders[0].uri, CURSOR_SKILLS_SOURCE_FOLDER);
+			} else {
+				type FolderPick = IQuickPickItem & { folder: URI };
+				const picks: FolderPick[] = folders.flatMap(folder => ([
+					{
+						label: localize('commands.new.cursorSkill.cursorFolder', "{0}/.cursor/skills", folder.name),
+						folder: URI.joinPath(folder.uri, CURSOR_SKILLS_SOURCE_FOLDER),
+					},
+					{
+						label: localize('commands.new.cursorSkill.nexusFolder', "{0}/.nexuside/skills", folder.name),
+						folder: URI.joinPath(folder.uri, NEXUS_SKILLS_SOURCE_FOLDER),
+					},
+				]));
+				const picked = await quickInputService.pick(picks, {
+					placeHolder: localize('commands.new.cursorSkill.location', "Select a folder for the new Cursor skill"),
+				});
+				if (!picked) {
+					return;
+				}
+				targetFolder = picked.folder;
+			}
+		}
+
+		await commandService.executeCommand(NEW_SKILL_COMMAND_ID, {
+			...options,
+			targetFolder,
+			targetStorage: options?.targetStorage ?? PromptsStorage.local,
+		} satisfies INewPromptOptions);
+	}
+}
+
+/**
+ * Creates a Cursor custom agent under `.cursor/agents` (plain `.md`).
+ */
+class NewCursorAgentFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_AGENT_COMMAND_ID,
+			title: localize2('commands.new.cursorAgent.title', "New Cursor Agent..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+			keybinding: {
+				weight: KeybindingWeight.WorkbenchContrib
+			},
+			menu: {
+				id: MenuId.CommandPalette,
+				when: ChatContextKeys.enabled
+			}
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor, options?: INewPromptOptions) {
+		const commandService = accessor.get(ICommandService);
+		const workspaceService = accessor.get(IWorkspaceContextService);
+		const quickInputService = accessor.get(IQuickInputService);
+
+		let targetFolder = options?.targetFolder;
+		if (!targetFolder) {
+			const folders = workspaceService.getWorkspace().folders;
+			if (folders.length === 0) {
+				return;
+			}
+			if (folders.length === 1) {
+				targetFolder = URI.joinPath(folders[0].uri, CURSOR_AGENTS_SOURCE_FOLDER);
+			} else {
+				type FolderPick = IQuickPickItem & { folder: URI };
+				const picks: FolderPick[] = folders.flatMap(folder => ([
+					{
+						label: localize('commands.new.cursorAgent.cursorFolder', "{0}/.cursor/agents", folder.name),
+						folder: URI.joinPath(folder.uri, CURSOR_AGENTS_SOURCE_FOLDER),
+					},
+					{
+						label: localize('commands.new.cursorAgent.nexusFolder', "{0}/.nexuside/agents", folder.name),
+						folder: URI.joinPath(folder.uri, NEXUS_AGENTS_SOURCE_FOLDER),
+					},
+				]));
+				const picked = await quickInputService.pick(picks, {
+					placeHolder: localize('commands.new.cursorAgent.location', "Select a folder for the new Cursor agent"),
+				});
+				if (!picked) {
+					return;
+				}
+				targetFolder = picked.folder;
+			}
+		}
+
+		await commandService.executeCommand(NEW_AGENT_COMMAND_ID, {
+			...options,
+			targetFolder,
+			targetStorage: options?.targetStorage ?? PromptsStorage.local,
+			fileExtension: options?.fileExtension ?? '.md',
+		} satisfies INewPromptOptions);
+	}
+}
+
+/**
+ * Creates a Cursor user custom agent under `~/.cursor/agents` (plain `.md`).
+ * Optionally offers `~/.nexuside/agents`. Works without a workspace folder.
+ */
+class NewCursorUserAgentFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_USER_AGENT_COMMAND_ID,
+			title: localize2('commands.new.cursorUserAgent.title', "New Cursor User Agent..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+			keybinding: {
+				weight: KeybindingWeight.WorkbenchContrib
+			},
+			menu: {
+				id: MenuId.CommandPalette,
+				when: ChatContextKeys.enabled
+			}
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor, options?: INewPromptOptions) {
+		const commandService = accessor.get(ICommandService);
+		const pathService = accessor.get(IPathService);
+		const quickInputService = accessor.get(IQuickInputService);
+
+		let targetFolder = options?.targetFolder;
+		if (!targetFolder) {
+			const userHome = await pathService.userHome();
+			const cursorFolder = URI.joinPath(userHome, '.cursor', 'agents');
+			const nexusFolder = URI.joinPath(userHome, '.nexuside', 'agents');
+			type FolderPick = IQuickPickItem & { folder: URI };
+			const picks: FolderPick[] = [
+				{
+					label: localize('commands.new.cursorUserAgent.cursorFolder', CURSOR_USER_AGENTS_SOURCE_FOLDER),
+					folder: cursorFolder,
+					description: localize('commands.new.cursorUserAgent.cursorDefault', "Default"),
+				},
+				{
+					label: localize('commands.new.cursorUserAgent.nexusFolder', NEXUS_USER_AGENTS_SOURCE_FOLDER),
+					folder: nexusFolder,
+				},
+			];
+			const picked = await quickInputService.pick(picks, {
+				placeHolder: localize('commands.new.cursorUserAgent.location', "Select a folder for the new Cursor user agent"),
+			});
+			if (!picked) {
+				return;
+			}
+			targetFolder = picked.folder;
+		}
+
+		await commandService.executeCommand(NEW_AGENT_COMMAND_ID, {
+			...options,
+			targetFolder,
+			targetStorage: options?.targetStorage ?? PromptsStorage.user,
+			fileExtension: options?.fileExtension ?? '.md',
+		} satisfies INewPromptOptions);
+	}
+}
+
+/**
+ * Creates a Cursor user skill under `~/.cursor/skills/<name>/SKILL.md`.
+ * Optionally offers `~/.nexuside/skills`. Works without a workspace folder.
+ */
+class NewCursorUserSkillFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_USER_SKILL_COMMAND_ID,
+			title: localize2('commands.new.cursorUserSkill.title', "New Cursor User Skill..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+			keybinding: {
+				weight: KeybindingWeight.WorkbenchContrib
+			},
+			menu: {
+				id: MenuId.CommandPalette,
+				when: ChatContextKeys.enabled
+			}
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor, options?: INewPromptOptions) {
+		const commandService = accessor.get(ICommandService);
+		const pathService = accessor.get(IPathService);
+		const quickInputService = accessor.get(IQuickInputService);
+
+		let targetFolder = options?.targetFolder;
+		if (!targetFolder) {
+			const userHome = await pathService.userHome();
+			const cursorFolder = URI.joinPath(userHome, '.cursor', 'skills');
+			const nexusFolder = URI.joinPath(userHome, '.nexuside', 'skills');
+			type FolderPick = IQuickPickItem & { folder: URI };
+			const picks: FolderPick[] = [
+				{
+					label: localize('commands.new.cursorUserSkill.cursorFolder', CURSOR_USER_SKILLS_SOURCE_FOLDER),
+					folder: cursorFolder,
+					description: localize('commands.new.cursorUserSkill.cursorDefault', "Default"),
+				},
+				{
+					label: localize('commands.new.cursorUserSkill.nexusFolder', NEXUS_USER_SKILLS_SOURCE_FOLDER),
+					folder: nexusFolder,
+				},
+			];
+			const picked = await quickInputService.pick(picks, {
+				placeHolder: localize('commands.new.cursorUserSkill.location', "Select a folder for the new Cursor user skill"),
+			});
+			if (!picked) {
+				return;
+			}
+			targetFolder = picked.folder;
+		}
+
+		await commandService.executeCommand(NEW_SKILL_COMMAND_ID, {
+			...options,
+			targetFolder,
+			targetStorage: options?.targetStorage ?? PromptsStorage.user,
+		} satisfies INewPromptOptions);
+	}
+}
+
+
+/**
  * Creates a Cursor project rule under `.cursor/rules` (`.mdc` + apply-mode frontmatter).
  * Falls back to `.nexuside/rules` when the user picks that destination in multi-root workspaces.
  */
@@ -740,6 +1014,10 @@ export function registerNewPromptFileActions(): DisposableStore {
 	store.add(registerAction2(NewSkillFileAction));
 	store.add(registerAction2(NewCursorRuleFileAction));
 	store.add(registerAction2(NewCursorUserRuleFileAction));
+	store.add(registerAction2(NewCursorSkillFileAction));
+	store.add(registerAction2(NewCursorUserSkillFileAction));
+	store.add(registerAction2(NewCursorAgentFileAction));
+	store.add(registerAction2(NewCursorUserAgentFileAction));
 	store.add(registerAction2(NewUntitledPromptFileAction));
 
 	return store;
