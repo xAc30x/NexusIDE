@@ -914,21 +914,52 @@ suite('AgentHostGitStateService', () => {
 		});
 		const overlapping = addChats('overlapping');
 		const forced = addChats('forced');
-		// Reading Git takes a while, so the chats' refreshes overlap. Each refresh then pauses before it can repeat, so they stay pending until the service is disposed.
+		// Hold each Git probe open so concurrent refreshes coalesce. Do not await the
+		// refresh promises until dispose: each refresh then sleeps five seconds.
 		const realTimeout = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-		const read = new DeferredPromise<ISessionGitState | undefined>();
-		h.setGitResultPromise(read.p);
+		const waitUntil = async (predicate: () => boolean, timeoutMs = 5_000) => {
+			const deadline = Date.now() + timeoutMs;
+			while (!predicate()) {
+				if (Date.now() >= deadline) {
+					throw new Error('Timed out waiting for Git refresh progress');
+				}
+				await realTimeout(10);
+			}
+		};
+		const sharedRead = new DeferredPromise<ISessionGitState | undefined>();
+		h.setGitResultPromise(sharedRead.p);
 
 		const refreshes = overlapping.map(chat => h.service.refreshSessionGitState(chat, undefined));
-		await realTimeout(50);
-		await read.complete({ branchName: 'feature', baseBranchName: 'main' });
-		await realTimeout(50);
+		await waitUntil(() => h.gitCalls.length >= 1);
+		await sharedRead.complete({ branchName: 'feature', baseBranchName: 'main' });
+		await waitUntil(() => h.gitCalls.length >= 1);
 		const sharedReads = h.gitCalls.length;
-		h.setGitResultPromise(undefined);
-		h.setGitResult({ branchName: 'feature', baseBranchName: 'main' });
+
+		// Overlapping chats keep running after the shared probe (state writes,
+		// pull-request reconcile). Those paths call `_computeGitState` directly
+		// and would inflate the forced-batch counter if we snapshot too early.
+		// Wait until Git call volume is quiet before measuring forced coalescing.
+		let quietCalls = h.gitCalls.length;
+		for (; ;) {
+			await realTimeout(30);
+			if (h.gitCalls.length === quietCalls) {
+				break;
+			}
+			quietCalls = h.gitCalls.length;
+		}
+		const gitCallsBeforeForced = h.gitCalls.length;
+
+		// Forced reads only share with other forced probes — keep that probe pending
+		// too. A sync result lets each forced refresh finish before the next starts.
+		const forcedRead = new DeferredPromise<ISessionGitState | undefined>();
+		h.setGitResultPromise(forcedRead.p);
 		refreshes.push(...forced.map(chat => h.service.refreshSessionGitState(chat, undefined, undefined, { force: true })));
-		await realTimeout(50);
-		const forcedReads = h.gitCalls.length - sharedReads;
+		await waitUntil(() => h.gitCalls.length > gitCallsBeforeForced);
+		// Stragglers that finished `_resolveSessionBaseBranchFullName` late must join
+		// the in-flight forced probe before we count.
+		await realTimeout(30);
+		const forcedReads = h.gitCalls.length - gitCallsBeforeForced;
+		await forcedRead.complete({ branchName: 'feature', baseBranchName: 'main' });
 
 		h.service.dispose();
 		await Promise.all(refreshes);

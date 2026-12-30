@@ -800,6 +800,23 @@ const HOOK_TYPE_MAP: Record<string, string> = {
 	'agentStop': 'Stop',
 	'subagentStop': 'SubagentStop',
 	'errorOccurred': 'ErrorOccurred',
+	// Cursor `.cursor/hooks.json` aliases that overlap Copilot lifecycle events.
+	'stop': 'Stop',
+	'beforeSubmitPrompt': 'UserPromptSubmit',
+	'postToolUseFailure': 'ErrorOccurred',
+	// Cursor shell events — Copilot fires them via PreToolUse/PostToolUse for shell tools.
+	'beforeShellExecution': 'BeforeShellExecution',
+	'afterShellExecution': 'AfterShellExecution',
+	// Cursor MCP hooks — before via onPreMcpToolCall; after via PostToolUse for tracked MCP calls.
+	'beforeMCPExecution': 'BeforeMCPExecution',
+	'afterMCPExecution': 'AfterMCPExecution',
+	// Cursor file events — filtered onto PreToolUse/PostToolUse for view/edit tools.
+	'beforeReadFile': 'BeforeReadFile',
+	'afterFileEdit': 'AfterFileEdit',
+	// Cursor afterAgentResponse — closest Copilot SessionHooks is onAgentStop.
+	'afterAgentResponse': 'AfterAgentResponse',
+	// Cursor workspaceOpen — Agent Host fires once at session start with a workspace.
+	'workspaceOpen': 'WorkspaceOpen',
 };
 
 /**
