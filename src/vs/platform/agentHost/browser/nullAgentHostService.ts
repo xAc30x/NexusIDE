@@ -67,6 +67,7 @@ export class NullAgentHostService implements IAgentHostService {
 	async createSession(_config?: IAgentCreateSessionConfig): Promise<URI> { return notSupported(); }
 	async removeSessionArtifact(_session: URI, _artifactId: string): Promise<void> { return notSupported(); }
 	async requestTabCompletion(_request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }): Promise<{ readonly insertText?: string }> { return {}; }
+	async requestInlineEdit(_request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }): Promise<{ readonly text?: string; readonly error?: string }> { return { error: 'This agent host does not support inline edit.' }; }
 	async stopBackgroundWork(_chat: URI, _id: string): Promise<boolean> { return notSupported(); }
 	async answerShellAuthentication(_chat: URI, _requestId: string, _answer: string | undefined): Promise<boolean> { return notSupported(); }
 	async importSession(_session: URI): Promise<void> { return notSupported(); }

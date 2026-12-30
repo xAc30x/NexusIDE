@@ -1,0 +1,90 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.nexus-agents-view {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 8px 4px 24px;
+	color: var(--vscode-foreground);
+}
+
+.nexus-agents-view p,
+.nexus-agents-view h3 {
+	margin: 0;
+}
+
+.nexus-grill-choices {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.nexus-grill-choice,
+.nexus-board-button {
+	appearance: none;
+	text-align: left;
+	border: 1px solid var(--vscode-button-border, var(--vscode-widget-border, transparent));
+	background: var(--vscode-button-secondaryBackground);
+	color: var(--vscode-button-secondaryForeground);
+	padding: 8px 10px;
+	border-radius: 6px;
+	cursor: pointer;
+}
+
+.nexus-grill-choice.selected {
+	outline: 1px solid var(--vscode-focusBorder);
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+}
+
+.nexus-grill-text {
+	width: 100%;
+	min-height: 64px;
+	box-sizing: border-box;
+	background: var(--vscode-input-background);
+	color: var(--vscode-input-foreground);
+	border: 1px solid var(--vscode-input-border, transparent);
+	padding: 8px;
+}
+
+.nexus-grill-actions,
+.nexus-board-row-actions,
+.nexus-board-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.nexus-board-module {
+	border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: 8px;
+	padding: 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.nexus-board-task {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	align-items: center;
+	padding: 6px 0;
+	border-top: 1px solid var(--vscode-widget-border, transparent);
+}
+
+.nexus-board-task-state {
+	opacity: 0.8;
+	font-size: 12px;
+}
+
+.nexus-restricted {
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: var(--vscode-inputValidation-warningBackground);
+	color: var(--vscode-inputValidation-warningForeground);
+	border: 1px solid var(--vscode-inputValidation-warningBorder);
+}
