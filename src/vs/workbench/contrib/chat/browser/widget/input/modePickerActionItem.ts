@@ -27,7 +27,7 @@ import { observableConfigValue } from '../../../../../../platform/observable/com
 import { logSettingExperimentTrigger } from '../../../../../../platform/telemetry/common/experimentTrigger.js';
 import { ITelemetryService } from '../../../../../../platform/telemetry/common/telemetry.js';
 import { IChatAgentService } from '../../../common/participants/chatAgents.js';
-import { ChatMode, getChatModeSourceLabel, IChatMode, IChatModes } from '../../../common/chatModes.js';
+import { ChatMode, getChatModeSourceLabel, IChatMode, IChatModes, isModeAvailableForCustomAgentTarget } from '../../../common/chatModes.js';
 import { getCompactCodicon } from '../../chatIcons.js';
 import { isOrganizationPromptFile } from '../../../common/promptSyntax/utils/promptsServiceUtils.js';
 import { ChatAgentLocation, ChatConfiguration, ChatModeKind } from '../../../common/constants.js';
@@ -197,21 +197,22 @@ export class ModePickerActionItem extends ChatInputPickerActionViewItem {
 		const getActionsForCustomAgentTarget = (currentTarget: Target): IActionWidgetDropdownAction[] => {
 			const modes = delegate.currentChatModes.get();
 			const currentMode = delegate.currentMode.get();
-			const filteredCustomModes = modes.custom.filter(mode => {
-				const target = mode.target.get();
-				if (target !== currentTarget && target !== Target.Undefined) {
-					return false;
-				}
-				return true;
-			});
+			// Agent, Plan and Debug share the Agent setting, as in the picker of other sessions.
+			const agentModesShown = configurationService.getValue<boolean>(ChatConfiguration.AgentEnabled) !== false || agentModeDisabledViaPolicy;
+			const otherBuiltinModes = agentModesShown
+				? modes.builtin.filter(mode => mode.id !== ChatMode.Agent.id && isModeAvailableForCustomAgentTarget(mode, currentTarget))
+				: [];
+			const filteredCustomModes = modes.custom.filter(mode => isModeAvailableForCustomAgentTarget(mode, currentTarget));
 			const customModes = groupBy(
 				filteredCustomModes,
 				mode => isModeConsideredBuiltIn(mode, this._productService) ? 'builtin' : 'custom');
-			const offeredModes = [ChatMode.Agent, ...filteredCustomModes];
+			const offeredModes = [ChatMode.Agent, ...otherBuiltinModes, ...filteredCustomModes];
 			// Always include the default "Agent" option first
 			const checked = currentMode.id === ChatMode.Agent.id;
 			const defaultAction = { ...makeAction(ChatMode.Agent, ChatMode.Agent), checked };
 			defaultAction.category = builtInCategory;
+			// Then the builtin modes that the session type supports next to Agent (Plan, Debug)
+			const otherBuiltinActions = otherBuiltinModes.map(mode => makeAction(mode, currentMode));
 			const builtInActions = customModes.builtin?.map(mode => {
 				const action = makeActionFromCustomMode(mode, currentMode, offeredModes);
 				action.category = builtInCategory;
@@ -220,8 +221,8 @@ export class ModePickerActionItem extends ChatInputPickerActionViewItem {
 			// Add filtered custom modes
 			const customActions = customModes.custom?.map(mode => makeActionFromCustomMode(mode, currentMode, offeredModes)) ?? [];
 			return [
-				...(configurationService.getValue<boolean>(ChatConfiguration.AgentEnabled) !== false || agentModeDisabledViaPolicy ? [defaultAction] : []),
-				...builtInActions, ...customActions
+				...(agentModesShown ? [defaultAction] : []),
+				...otherBuiltinActions, ...builtInActions, ...customActions
 			];
 		};
 
@@ -235,7 +236,7 @@ export class ModePickerActionItem extends ChatInputPickerActionViewItem {
 					if (mode.id === ChatMode.Ask.id && modes.custom.some(mode => mode.kind === ChatModeKind.Ask)) {
 						return false;
 					}
-					if (mode.id === ChatMode.Plan.id && configurationService.getValue<boolean>(ChatConfiguration.AgentEnabled) === false && !agentModeDisabledViaPolicy) {
+					if ((mode.id === ChatMode.Plan.id || mode.id === ChatMode.Debug.id) && configurationService.getValue<boolean>(ChatConfiguration.AgentEnabled) === false && !agentModeDisabledViaPolicy) {
 						return false;
 					}
 					return mode.id !== ChatMode.Agent.id && shouldShowBuiltInMode(mode, assignments.get(), agentModeDisabledViaPolicy);
