@@ -4281,7 +4281,14 @@ suite('CopilotSessionLauncher resume config', () => {
 		} as unknown as IAgentConfigurationService);
 		if (fileContents !== undefined) {
 			services.set(IFileService, upcastPartial<IFileService>({
-				readFile: async () => upcastPartial<IFileContent>({ value: VSBuffer.fromString(typeof fileContents === 'function' ? fileContents() : fileContents) }),
+				readFile: async (resource: URI) => {
+					// Cursor/NexusIDE hook scans also call readFile. Missing hook files must not
+					// look like custom-agent markdown, or launch-only remapping counts extra reads.
+					if (basename(resource) === 'hooks.json') {
+						throw new FileOperationError(`File not found: ${resource.toString()}`, FileOperationResult.FILE_NOT_FOUND);
+					}
+					return upcastPartial<IFileContent>({ value: VSBuffer.fromString(typeof fileContents === 'function' ? fileContents() : fileContents) });
+				},
 			}));
 		}
 		// The launcher's other dependencies are unused by this path and resolve
