@@ -41,16 +41,17 @@ export const allDiscoverySources = Object.keys({
 } satisfies Record<ExternalDiscoverySource, true>) as ExternalDiscoverySource[];
 
 /**
- * Default enablement for each {@link ExternalDiscoverySource}. The Copilot CLI
- * user configuration is on by default because MCP server migration moves user
- * servers there; other applications' configurations remain opt-in.
+ * Default enablement for each {@link ExternalDiscoverySource}. Copilot CLI and
+ * Cursor MCP configs are on by default so NexusIDE matches Cursor's out-of-box
+ * discovery of `.cursor/mcp.json` and `~/.cursor/mcp.json`. Claude Desktop and
+ * Windsurf stay opt-in.
  */
 export const defaultDiscoverySourceEnablement: Readonly<Record<ExternalDiscoverySource, boolean>> = {
 	[ExternalDiscoverySource.ClaudeDesktop]: false,
 	[ExternalDiscoverySource.Copilot]: true,
 	[ExternalDiscoverySource.Windsurf]: false,
-	[ExternalDiscoverySource.CursorGlobal]: false,
-	[ExternalDiscoverySource.CursorWorkspace]: false,
+	[ExternalDiscoverySource.CursorGlobal]: true,
+	[ExternalDiscoverySource.CursorWorkspace]: true,
 };
 
 /**

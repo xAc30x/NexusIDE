@@ -300,4 +300,56 @@ suite('HookCompatibility', () => {
 			});
 		});
 	});
+
+	suite('Cursor hooks.json', () => {
+		const workspaceRoot = URI.file('/workspace');
+		const userHome = '/home/user';
+
+		test('parses Cursor command entries without an explicit type field', () => {
+			const result = parseHooksFromFile(
+				URI.file('/workspace/.cursor/hooks.json'),
+				{
+					version: 1,
+					hooks: {
+						sessionStart: [{ command: '.cursor/hooks/init.sh' }],
+						stop: [{ command: '.cursor/hooks/cleanup.sh' }],
+						beforeSubmitPrompt: [{ command: '.cursor/hooks/guard-prompt.sh' }],
+						postToolUseFailure: [{ command: '.cursor/hooks/on-tool-fail.sh' }],
+						beforeShellExecution: [{ command: '.cursor/hooks/approve-network.sh' }],
+						afterShellExecution: [{ command: '.cursor/hooks/audit-shell.sh' }],
+						beforeMCPExecution: [{ command: '.cursor/hooks/guard-mcp.sh' }],
+						afterMCPExecution: [{ command: '.cursor/hooks/audit-mcp.sh' }],
+						beforeReadFile: [{ command: '.cursor/hooks/guard-read.sh' }],
+						afterFileEdit: [{ command: '.cursor/hooks/format.sh' }],
+						afterAgentResponse: [{ command: '.cursor/hooks/log-response.sh' }],
+						afterAgentThought: [{ command: '.cursor/hooks/log-thought.sh' }],
+						beforeTabFileRead: [{ command: '.cursor/hooks/guard-tab-read.sh' }],
+						afterTabFileEdit: [{ command: '.cursor/hooks/audit-tab-edit.sh' }],
+						workspaceOpen: [{ command: '.cursor/hooks/on-workspace-open.sh' }],
+					}
+				},
+				workspaceRoot,
+				userHome,
+			);
+
+			assert.strictEqual(result.format, HookSourceFormat.Copilot);
+			assert.strictEqual(result.hooks.get(HookType.SessionStart)?.hooks[0].command, '.cursor/hooks/init.sh');
+			assert.strictEqual(result.hooks.get(HookType.Stop)?.hooks[0].command, '.cursor/hooks/cleanup.sh');
+			assert.strictEqual(result.hooks.get(HookType.UserPromptSubmit)?.hooks[0].command, '.cursor/hooks/guard-prompt.sh');
+			assert.strictEqual(result.hooks.get(HookType.ErrorOccurred)?.hooks[0].command, '.cursor/hooks/on-tool-fail.sh');
+			assert.strictEqual(result.hooks.get(HookType.BeforeShellExecution)?.hooks[0].command, '.cursor/hooks/approve-network.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterShellExecution)?.hooks[0].command, '.cursor/hooks/audit-shell.sh');
+			assert.strictEqual(result.hooks.get(HookType.BeforeMCPExecution)?.hooks[0].command, '.cursor/hooks/guard-mcp.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterMCPExecution)?.hooks[0].command, '.cursor/hooks/audit-mcp.sh');
+			assert.strictEqual(result.hooks.get(HookType.BeforeReadFile)?.hooks[0].command, '.cursor/hooks/guard-read.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterFileEdit)?.hooks[0].command, '.cursor/hooks/format.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterAgentResponse)?.hooks[0].command, '.cursor/hooks/log-response.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterAgentThought)?.hooks[0].command, '.cursor/hooks/log-thought.sh');
+			assert.strictEqual(result.hooks.get(HookType.BeforeTabFileRead)?.hooks[0].command, '.cursor/hooks/guard-tab-read.sh');
+			assert.strictEqual(result.hooks.get(HookType.AfterTabFileEdit)?.hooks[0].command, '.cursor/hooks/audit-tab-edit.sh');
+			assert.strictEqual(result.hooks.get(HookType.WorkspaceOpen)?.hooks[0].command, '.cursor/hooks/on-workspace-open.sh');
+			assert.strictEqual(result.hooks.has(HookType.PreToolUse), false);
+			assert.strictEqual(result.hooks.size, 15);
+		});
+	});
 });
