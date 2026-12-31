@@ -9475,6 +9475,76 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		assert.strictEqual(stdin.loop_count, 0);
 		assert.strictEqual(stdin.hook_event_name, 'stop');
 	});
+
+	test('Stop skips Cursor stop when matcher is not Stop', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-stop-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/stop-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('stop-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { stop: [{ command: 'node stop-hook.cjs', matcher: 'AgentResponse' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'stop-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/stop-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/stop-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/stop-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/stop-matcher-id')),
+		});
+		const stop = sdk.capturedStartupOptions[0]?.hooks?.Stop?.[0]?.hooks?.[0];
+		assert.ok(stop);
+		assert.deepStrictEqual(await stop({
+			hook_event_name: 'Stop',
+			stop_hook_active: false,
+			session_id: 'stop-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		await assert.rejects(() => fs.readFile(`${workspace}/stop-stdin.json`, 'utf8'));
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
