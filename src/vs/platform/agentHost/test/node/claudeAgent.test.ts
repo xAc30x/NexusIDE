@@ -4190,7 +4190,10 @@ suite('ClaudeAgent', () => {
 
 	test('thinking block stop fires plugin afterAgentThought after the project hook with CURSOR_PLUGIN_ROOT', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-plugin-`);
-		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-plugin-dir-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-thought-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
 		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
 		await fs.writeFile(`${workspace}/thought-hook.cjs`, `require('fs').appendFileSync('thought-order.log', 'project\\n');\n`);
 		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
@@ -4198,9 +4201,9 @@ suite('ClaudeAgent', () => {
 		}), 'utf8');
 		await fs.writeFile(`${pluginDir}/thought-plugin.cjs`, `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(`${workspace}/thought-order.log`)}, 'plugin\\n'); fs.writeFileSync(${JSON.stringify(`${workspace}/plugin-root.log`)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
 		const { agent, sdk, fileService } = createTestContext(disposables);
-		await fileService.createFolder(URI.file(pluginDir));
-		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'thought-plugin' })));
-		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'thought-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
 			hooks: { afterAgentThought: [{ command: 'node thought-plugin.cjs' }] },
 		})));
 		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
@@ -4228,7 +4231,7 @@ suite('ClaudeAgent', () => {
 				name: 'thought-plugin',
 				load: { kind: CustomizationLoadStatus.Loaded },
 			},
-			pluginDir: URI.file(pluginDir),
+			pluginDir: pluginFolder,
 		}], [{
 			type: CustomizationType.Plugin,
 			id: customizationId(pluginUri),
