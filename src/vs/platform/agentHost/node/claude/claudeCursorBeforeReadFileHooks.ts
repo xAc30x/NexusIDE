@@ -8,7 +8,9 @@ import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { isAbsolute, join } from '../../../../base/common/path.js';
 import { isWindows } from '../../../../base/common/platform.js';
+import { URI } from '../../../../base/common/uri.js';
 import product from '../../../product/common/product.js';
+import type { IParsedHookGroup } from '../../../agentPlugins/common/pluginParsers.js';
 import { type ICursorCompatHookCommand } from './claudeCursorSessionStartHooks.js';
 import { getClaudeToolPath } from './claudeToolDisplay.js';
 
@@ -118,6 +120,39 @@ export async function collectClaudeCursorBeforeReadFileCommands(workspaceFolder:
 	return commands;
 }
 
+/** Plugin beforeReadFile hooks run after project and user hooks. */
+export function collectClaudeCursorBeforeReadFilePluginCommands(plugins: readonly { readonly hooks: readonly IParsedHookGroup[]; readonly pluginDir?: URI }[]): readonly ICursorCompatHookCommand[] {
+	const commands: ICursorCompatHookCommand[] = [];
+	for (const plugin of plugins) {
+		const pluginDir = plugin.pluginDir;
+		if (!pluginDir || pluginDir.scheme !== 'file') {
+			continue;
+		}
+		for (const group of plugin.hooks) {
+			if (group.originalId !== 'beforeReadFile' && group.type !== 'BeforeReadFile') {
+				continue;
+			}
+			for (const entry of group.commands) {
+				const command = entry.command?.trim();
+				if (!command) {
+					continue;
+				}
+				commands.push({
+					command,
+					cwd: entry.cwd?.fsPath ?? pluginDir.fsPath,
+					...(entry.matcher ? { matcher: entry.matcher } : {}),
+					...(entry.failClosed ? { failClosed: true } : {}),
+					env: {
+						...(entry.env ?? {}),
+						CURSOR_PLUGIN_ROOT: pluginDir.fsPath,
+					},
+				});
+			}
+		}
+	}
+	return commands;
+}
+
 async function readBeforeReadFileCommands(filePath: string): Promise<readonly { readonly command: string; readonly matcher?: string; readonly failClosed?: boolean }[]> {
 	let raw: unknown;
 	try {
@@ -180,7 +215,7 @@ function beforeReadFileMatcherMatches(matcher: string | undefined, toolName: str
 export async function runClaudeCursorBeforeReadFileHooks(
 	commands: readonly (string | ICursorCompatHookCommand)[],
 	input: IClaudeCursorBeforeReadFileInput,
-	runCommand?: (command: string, stdin: string, cwd?: string) => Promise<IHookCommandResult>,
+	runCommand?: (command: string, stdin: string, cwd?: string, env?: Readonly<Record<string, string>>) => Promise<IHookCommandResult>,
 	codeRemote?: boolean,
 	sessionEnv?: Readonly<Record<string, string>>,
 	toolName: string = 'Read',
@@ -189,17 +224,18 @@ export async function runClaudeCursorBeforeReadFileHooks(
 		return undefined;
 	}
 	const stdin = JSON.stringify(input);
-	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, cwd, codeRemote, sessionEnv));
+	const runner = runCommand ?? ((command, hookStdin, cwd, env) => runShellCommand(command, hookStdin, cwd, codeRemote, { ...sessionEnv, ...env }));
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
 		const matcher = typeof entry === 'string' ? undefined : entry.matcher;
 		const failClosed = typeof entry === 'string' ? false : entry.failClosed === true;
+		const env = typeof entry === 'string' ? undefined : entry.env;
 		if (!beforeReadFileMatcherMatches(matcher, toolName)) {
 			continue;
 		}
 		try {
-			const result = await runner(command, stdin, cwd);
+			const result = await runner(command, stdin, cwd, env);
 			if (result.code === 2) {
 				const reason = result.stdout.trim() || result.stderr.trim();
 				return { permissionDecision: 'deny', ...(reason ? { permissionDecisionReason: reason } : {}) };
