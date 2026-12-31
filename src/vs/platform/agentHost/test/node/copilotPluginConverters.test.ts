@@ -2649,6 +2649,75 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(readFileSync(logPath, 'utf8'), pluginRoot);
 		});
 
+		test('Plugin stop hook processes run from the workspace root', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const pluginDir = `${dir}/vscode-test-plugin-stop-cwd-plugin-${stamp}`;
+			const workspaceDir = `${dir}/vscode-test-plugin-stop-cwd-ws-${stamp}`;
+			mkdirSync(pluginDir, { recursive: true });
+			mkdirSync(workspaceDir, { recursive: true });
+			const scriptPath = `${pluginDir}/log-cwd.cjs`;
+			const logPath = `${workspaceDir}/cwd.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.cwd());\n`);
+			disposables.add(toDisposable(() => {
+				try { rmSync(pluginDir, { recursive: true, force: true }); } catch { /* ignore */ }
+				try { rmSync(workspaceDir, { recursive: true, force: true }); } catch { /* ignore */ }
+			}));
+			const hooks = toSdkHooks([{
+				type: 'Stop',
+				originalId: 'stop',
+				uri: URI.file(`${pluginDir}/hooks.json`),
+				customization: stubHookCustomization('Stop'),
+				commands: [{
+					command: `node ${scriptPath}`,
+					cwd: URI.file(pluginDir),
+					env: { PLUGIN_ROOT: pluginDir, CURSOR_PLUGIN_ROOT: pluginDir },
+				}],
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: workspaceDir, sessionId: 'test', stopReason: 'end_turn' };
+			await hooks.onAgentStop!(input, { sessionId: 'test' });
+			assert.strictEqual(realpathSync(readFileSync(logPath, 'utf8')), realpathSync(workspaceDir));
+		});
+
+		test('Plugin subagentStop hook processes run from the workspace root', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const pluginDir = `${dir}/vscode-test-plugin-subagent-stop-cwd-plugin-${stamp}`;
+			const workspaceDir = `${dir}/vscode-test-plugin-subagent-stop-cwd-ws-${stamp}`;
+			mkdirSync(pluginDir, { recursive: true });
+			mkdirSync(workspaceDir, { recursive: true });
+			const scriptPath = `${pluginDir}/log-cwd.cjs`;
+			const logPath = `${workspaceDir}/cwd.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.cwd());\n`);
+			disposables.add(toDisposable(() => {
+				try { rmSync(pluginDir, { recursive: true, force: true }); } catch { /* ignore */ }
+				try { rmSync(workspaceDir, { recursive: true, force: true }); } catch { /* ignore */ }
+			}));
+			const hooks = toSdkHooks([{
+				type: 'SubagentStop',
+				originalId: 'subagentStop',
+				uri: URI.file(`${pluginDir}/hooks.json`),
+				customization: stubHookCustomization('SubagentStop'),
+				commands: [{
+					command: `node ${scriptPath}`,
+					cwd: URI.file(pluginDir),
+					env: { PLUGIN_ROOT: pluginDir, CURSOR_PLUGIN_ROOT: pluginDir },
+				}],
+			}]);
+			const input = {
+				timestamp: new Date(0),
+				workingDirectory: workspaceDir,
+				sessionId: 'test',
+				transcriptPath: '/tmp/t',
+				agentName: 'explore',
+				agentType: 'explore',
+				stopReason: 'end_turn' as const,
+				response: 'found auth',
+			};
+			await hooks.onSubagentStop!(input, { sessionId: 'test' });
+			assert.strictEqual(realpathSync(readFileSync(logPath, 'utf8')), realpathSync(workspaceDir));
+		});
+
 		test('Plugin hook processes run from the plugin install directory', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
