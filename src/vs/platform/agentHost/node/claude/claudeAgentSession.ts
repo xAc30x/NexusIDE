@@ -64,6 +64,7 @@ import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrus
 import product from '../../../product/common/product.js';
 import { claudeSessionTranscriptPath, collectClaudeCursorSessionStartCommands, isClaudeCursorRemoteConnectionKind, runClaudeCursorSessionStartHooks, toClaudeCursorModelParams } from './claudeCursorSessionStartHooks.js';
 import { collectClaudeCursorBeforeSubmitPromptCommands, runClaudeCursorBeforeSubmitPromptHooks } from './claudeCursorBeforeSubmitPromptHooks.js';
+import { collectClaudeCursorSessionEndCommands, runClaudeCursorSessionEndHooks } from './claudeCursorSessionEndHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -168,6 +169,8 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 	private _cursorSessionStartContext: string | undefined;
 	private _cursorSessionStartEnv: Readonly<Record<string, string>> | undefined;
 	private _cursorHookConnectionKind: string | undefined;
+	private _cursorSessionStartMs: number | undefined;
+	private _cursorSessionEndFired = false;
 
 	/** Records the client connection before sessionStart so a remote launch can set {@code CURSOR_CODE_REMOTE}. */
 	recordCursorHookConnectionKind(kind: string | undefined): void {
@@ -813,6 +816,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		}
 		this._transportKind = ctx.transport.kind;
 		this._materializedTransport = ctx.transport;
+		this._cursorSessionStartMs ??= Date.now();
 
 		const permissionMode = resolveCurrentPermissionMode(this._configurationService, launchOwner, this._chatChannelUri, this._inheritedPermissionMode, this._permissionModeFallback);
 		if (!ctx.isResume && !this._cursorSessionStartPromise) {
@@ -1198,6 +1202,52 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 	 */
 	async shutdownLiveQuery(): Promise<void> {
 		await this._pipeline?.shutdownAndWait();
+	}
+
+	/** Fires Cursor sessionEnd once when a materialized Claude conversation ends. */
+	async fireCursorSessionEndHooks(reason: string): Promise<void> {
+		if (this._cursorSessionEndFired || !this.isPipelineReady) {
+			return;
+		}
+		this._cursorSessionEndFired = true;
+		if (this._cursorSessionStartPromise) {
+			await this._cursorSessionStartPromise;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorSessionEndCommands>>;
+		try {
+			commands = await collectClaudeCursorSessionEndCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] sessionEnd collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		const durationMs = this._cursorSessionStartMs !== undefined ? Math.max(0, Date.now() - this._cursorSessionStartMs) : undefined;
+		try {
+			await runClaudeCursorSessionEndHooks(commands, {
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'sessionEnd',
+				reason,
+				is_background_agent: false,
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] sessionEnd failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
 	}
 
 	/**
