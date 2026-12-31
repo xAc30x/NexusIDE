@@ -181,6 +181,43 @@ suite('claudeCursorBeforeReadFileHooks', () => {
 		}
 	});
 
+	test('collects beforeReadFile failClosed from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-read-fail-closed-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-read-fail-closed-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeReadFile: [{ command: '.cursor/hooks/guard.sh', failClosed: true }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorBeforeReadFileCommands(workspace, home),
+			[{ command: '.cursor/hooks/guard.sh', cwd: workspace, failClosed: true }],
+		);
+	});
+
+	test('runClaudeCursorBeforeReadFileHooks denies a crash when failClosed is set', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-read-fail-closed-crash-'));
+		const crashPath = join(dir, 'crash.cjs');
+		writeFileSync(crashPath, `process.stderr.write('hook crashed');process.exit(1);\n`);
+		try {
+			assert.deepStrictEqual(await runClaudeCursorBeforeReadFileHooks(
+				[{ command: `node ${crashPath}`, cwd: dir, failClosed: true }],
+				{
+					file_path: join(dir, 'readme.md'),
+					content: 'hello',
+					attachments: [],
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeReadFile',
+				},
+			), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'hook crashed',
+			});
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorBeforeReadFileHooks allows permission allow and fails open on crash', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-read-allow-'));
 		const allowPath = join(dir, 'allow.cjs');
