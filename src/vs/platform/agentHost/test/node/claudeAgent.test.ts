@@ -7547,6 +7547,85 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		}
 		assert.deepStrictEqual({ model: stdin?.model, model_id: stdin?.model_id }, { model: 'claude-opus-4-6', model_id: 'claude-opus-4-6' });
 	});
+
+	test('materialize sends model_params on Cursor sessionStart stdin', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-params-`);
+		const stdinPath = `${workspace}/session-start-stdin.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-start-stdin-hook.cjs`, [
+			`let d = '';`,
+			`process.stdin.on('data', chunk => { d += chunk; });`,
+			`process.stdin.on('end', () => { require('fs').writeFileSync('session-start-stdin.json', d); });`,
+			``,
+		].join('\n'));
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-stdin-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-params-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-params-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-params-id')),
+			URI.file(workspace),
+			undefined,
+			{ id: 'claude-opus-4.6', config: { thinkingLevel: 'high' } },
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-params-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-params-id')),
+		});
+		const deadline = Date.now() + 10000;
+		let stdin: { model_params?: readonly { id: string; value: string }[] } | undefined;
+		while (!stdin && Date.now() < deadline) {
+			try {
+				stdin = JSON.parse(await fs.readFile(stdinPath, 'utf8'));
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.deepStrictEqual(stdin?.model_params, [
+			{ id: 'thinking', value: 'true' },
+			{ id: 'effort', value: 'high' },
+		]);
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
