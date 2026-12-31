@@ -58,6 +58,23 @@ export function resolveSignedOutWindowGate(authRequirements: readonly SessionTyp
 		: SignedOutWindowGate.ForceGitHubSignIn;
 }
 
+/**
+ * Whether the Agents window may skip the "Sign in to use Agents" dialog.
+ *
+ * True when a session type can initialize without GitHub (Codex account setup), or
+ * when a type is already usable without GitHub ({@link SessionTypeAuthRequirement.None},
+ * e.g. Claude with local credentials). Does not treat {@link SessionTypeAuthRequirement.Unusable}
+ * as enough — that agent cannot serve requests yet.
+ */
+export function canSkipAgentsGitHubSignInDialog(
+	sessionTypes: readonly { readonly authRequirement: SessionTypeAuthRequirement; readonly initializationOnSelection?: { readonly canInitializeWithoutGitHub?: boolean } }[],
+): boolean {
+	return sessionTypes.some(sessionType =>
+		sessionType.initializationOnSelection?.canInitializeWithoutGitHub === true
+		|| sessionType.authRequirement === SessionTypeAuthRequirement.None
+	);
+}
+
 /** Whether the GitHub workspace group should offer sign-in. */
 export function shouldShowGitHubWorkspaceGroupSignIn(signedIn: boolean): boolean {
 	return !signedIn && !isWeb;
