@@ -239,6 +239,18 @@ function cursorVersionEnv(): Record<string, string> | undefined {
 	return undefined;
 }
 
+function cursorTranscriptPathEnvFromStdin(stdin: string): Record<string, string> | undefined {
+	try {
+		const parsed = JSON.parse(stdin) as { transcript_path?: unknown };
+		if (typeof parsed.transcript_path === 'string' && parsed.transcript_path.trim()) {
+			return { CURSOR_TRANSCRIPT_PATH: parsed.transcript_path };
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return undefined;
+}
+
 function cursorUserEmailEnvFromStdin(stdin: string): Record<string, string> | undefined {
 	try {
 		const parsed = JSON.parse(stdin) as { user_email?: unknown };
@@ -256,9 +268,13 @@ function runShellCommand(command: string, stdin: string, cwd?: string): Promise<
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const userEmailEnv = cursorUserEmailEnvFromStdin(stdin);
-		const env: NodeJS.ProcessEnv = { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorVersionEnv(), ...userEmailEnv };
+		const transcriptEnv = cursorTranscriptPathEnvFromStdin(stdin);
+		const env: NodeJS.ProcessEnv = { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorVersionEnv(), ...userEmailEnv, ...transcriptEnv };
 		if (!userEmailEnv) {
 			delete env.CURSOR_USER_EMAIL;
+		}
+		if (!transcriptEnv) {
+			delete env.CURSOR_TRANSCRIPT_PATH;
 		}
 		const child = spawn(shell, shellArgs, {
 			...(cwd ? { cwd } : {}),
