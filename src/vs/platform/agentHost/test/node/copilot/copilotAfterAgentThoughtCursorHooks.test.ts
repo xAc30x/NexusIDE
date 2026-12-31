@@ -293,4 +293,54 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
 	});
+
+	test('runAfterAgentThoughtHooks forwards Cursor common stdin user_email', async () => {
+		const seen: string[] = [];
+		await runAfterAgentThoughtHooks(
+			['thought'],
+			{
+				text: 'think',
+				duration_ms: 7,
+				conversation_id: 'conv-9',
+				hook_event_name: 'afterAgentThought',
+				user_email: 'dev@example.com',
+			},
+			async (_cmd, stdin) => {
+				seen.push(stdin);
+				return '';
+			},
+		);
+		assert.deepStrictEqual(JSON.parse(seen[0]), {
+			text: 'think',
+			duration_ms: 7,
+			conversation_id: 'conv-9',
+			hook_event_name: 'afterAgentThought',
+			user_email: 'dev@example.com',
+		});
+	});
+
+	test('runAfterAgentThoughtHooks forwards Cursor common stdin user_email null', async () => {
+		const seen: string[] = [];
+		await runAfterAgentThoughtHooks(
+			['thought'],
+			{
+				text: 'think',
+				duration_ms: 7,
+				conversation_id: 'conv-9',
+				hook_event_name: 'afterAgentThought',
+				user_email: null,
+			},
+			async (_cmd, stdin) => {
+				seen.push(stdin);
+				return '';
+			},
+		);
+		assert.deepStrictEqual(JSON.parse(seen[0]), {
+			text: 'think',
+			duration_ms: 7,
+			conversation_id: 'conv-9',
+			hook_event_name: 'afterAgentThought',
+			user_email: null,
+		});
+	});
 });

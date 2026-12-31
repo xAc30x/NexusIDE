@@ -3808,6 +3808,7 @@ export class CopilotAgentSession extends Disposable {
 			...(modelParams ? { model_params: modelParams } : {}),
 			...(generationId ? { generation_id: generationId } : {}),
 			transcript_path: transcriptPath,
+			user_email: this._cursorHookUserEmail ?? null,
 		});
 	}
 
