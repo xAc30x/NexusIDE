@@ -123,6 +123,64 @@ suite('claudeCursorBeforeReadFileHooks', () => {
 		}
 	});
 
+	test('collects beforeReadFile matcher from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-read-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-read-matcher-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeReadFile: [{ command: '.cursor/hooks/guard.sh', matcher: 'Read' }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorBeforeReadFileCommands(workspace, home),
+			[{ command: '.cursor/hooks/guard.sh', cwd: workspace, matcher: 'Read' }],
+		);
+	});
+
+	test('runClaudeCursorBeforeReadFileHooks skips a matcher that is not Read', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-read-matcher-skip-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		try {
+			assert.strictEqual(await runClaudeCursorBeforeReadFileHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'Write' }],
+				{
+					file_path: join(dir, 'secret.env'),
+					content: 'TOKEN=1',
+					attachments: [],
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeReadFile',
+				},
+			), undefined);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorBeforeReadFileHooks runs a Read matcher', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-read-matcher-run-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		try {
+			assert.deepStrictEqual(await runClaudeCursorBeforeReadFileHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'Read' }],
+				{
+					file_path: join(dir, 'secret.env'),
+					content: 'TOKEN=1',
+					attachments: [],
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeReadFile',
+				},
+			), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by matcher',
+			});
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorBeforeReadFileHooks allows permission allow and fails open on crash', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-read-allow-'));
 		const allowPath = join(dir, 'allow.cjs');
