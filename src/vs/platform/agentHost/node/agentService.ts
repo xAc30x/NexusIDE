@@ -2465,13 +2465,14 @@ export class AgentService extends Disposable implements IAgentService {
 		});
 	}
 
-	requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken, connectionKind?: string): Promise<{ readonly insertText?: string }> {
+	requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string; readonly workspaceRoots?: readonly string[] }, token?: CancellationToken, connectionKind?: string): Promise<{ readonly insertText?: string }> {
 		return this._tabCompletions.complete(request, token, connectionKind);
 	}
 
 	reportTabFileEdit(request: {
 		readonly resource: string;
 		readonly workspaceFolder?: string;
+		readonly workspaceRoots?: readonly string[];
 		readonly edits: readonly {
 			readonly old_string: string;
 			readonly new_string: string;

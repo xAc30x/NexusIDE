@@ -2406,16 +2406,20 @@ export class AgentHostProtocolClient extends Disposable implements IAgentConnect
 		await this._sendExtensionRequest(RemoveSessionArtifactExtensionMethod, { session: session.toString(), artifactId });
 	}
 
-	async requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, _token?: CancellationToken): Promise<{ readonly insertText?: string }> {
+	async requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string; readonly workspaceRoots?: readonly string[] }, _token?: CancellationToken): Promise<{ readonly insertText?: string }> {
 		if (!supportsAgentHostTabCompletion(this._initializeResult.get())) {
 			return {};
 		}
-		return this._sendExtensionRequest(RequestTabCompletionExtensionMethod, request);
+		return this._sendExtensionRequest(RequestTabCompletionExtensionMethod, {
+			...request,
+			workspaceRoots: request.workspaceRoots ? [...request.workspaceRoots] : undefined,
+		});
 	}
 
 	async reportTabFileEdit(request: {
 		readonly resource: string;
 		readonly workspaceFolder?: string;
+		readonly workspaceRoots?: readonly string[];
 		readonly edits: readonly {
 			readonly old_string: string;
 			readonly new_string: string;
@@ -2435,6 +2439,7 @@ export class AgentHostProtocolClient extends Disposable implements IAgentConnect
 		// Validator params require a mutable edits array; callers may pass readonly.
 		await this._sendExtensionRequest(ReportTabFileEditExtensionMethod, {
 			...request,
+			workspaceRoots: request.workspaceRoots ? [...request.workspaceRoots] : undefined,
 			edits: request.edits.map(edit => ({ ...edit, range: { ...edit.range } })),
 		});
 	}

@@ -66,10 +66,11 @@ export class NullAgentHostService implements IAgentHostService {
 	async listSessions(): Promise<IAgentSessionMetadata[]> { return []; }
 	async createSession(_config?: IAgentCreateSessionConfig): Promise<URI> { return notSupported(); }
 	async removeSessionArtifact(_session: URI, _artifactId: string): Promise<void> { return notSupported(); }
-	async requestTabCompletion(_request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }): Promise<{ readonly insertText?: string }> { return {}; }
+	async requestTabCompletion(_request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string; readonly workspaceRoots?: readonly string[] }): Promise<{ readonly insertText?: string }> { return {}; }
 	async reportTabFileEdit(_request: {
 		readonly resource: string;
 		readonly workspaceFolder?: string;
+		readonly workspaceRoots?: readonly string[];
 		readonly edits: readonly {
 			readonly old_string: string;
 			readonly new_string: string;
