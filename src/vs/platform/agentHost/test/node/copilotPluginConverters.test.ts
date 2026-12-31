@@ -2676,7 +2676,7 @@ suite('copilotPluginConverters', () => {
 			}]);
 			const input = { timestamp: new Date(0), workingDirectory: workspaceDir, sessionId: 'test', stopReason: 'end_turn' };
 			await hooks.onAgentStop!(input, { sessionId: 'test' });
-			assert.strictEqual(realpathSync(readFileSync(logPath, 'utf8')), realpathSync(workspaceDir));
+			assertSameRealPath(readFileSync(logPath, 'utf8'), workspaceDir);
 		});
 
 		test('Plugin subagentStop hook processes run from the workspace root', async () => {
@@ -2715,7 +2715,7 @@ suite('copilotPluginConverters', () => {
 				response: 'found auth',
 			};
 			await hooks.onSubagentStop!(input, { sessionId: 'test' });
-			assert.strictEqual(realpathSync(readFileSync(logPath, 'utf8')), realpathSync(workspaceDir));
+			assertSameRealPath(readFileSync(logPath, 'utf8'), workspaceDir);
 		});
 
 		test('Plugin hook processes run from the plugin install directory', async () => {
