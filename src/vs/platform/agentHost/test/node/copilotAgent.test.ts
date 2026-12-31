@@ -1673,7 +1673,7 @@ async function centralCustomizationDirectory(agent: CopilotAgent, session: URI):
 	return values.get('copilot.customizationDirectory');
 }
 
-function createTestAgentContext(disposables: Pick<DisposableStore, 'add'>, options?: { sessionDataService?: ISessionDataService; copilotClient?: ITestCopilotClient; useRealResumePath?: boolean; gitService?: TestAgentHostGitService; environmentServiceRegistration?: 'native' | 'none'; pluginManager?: IAgentPluginManager; fileService?: FileService; copilotApiService?: ICopilotApiService; gitHubEndpointService?: IAgentHostGitHubEndpointService; telemetryService?: ITelemetryService; userHome?: URI; copilotHome?: string; logService?: ILogService; proxyResolver?: IAgentHostProxyResolver; byokBridgeRegistry?: IByokLmBridgeRegistry; byokProxyService?: IByokLmProxyService; otelService?: IAgentHostOTelService; customizationEnablementService?: ICustomizationEnablementService; useRealCustomizationEnablementService?: boolean; worktreeIsolation?: IAgentHostWorktreeIsolation; rootConfig?: Record<string, unknown>; now?: () => number; startupPerformance?: IAgentHostStartupPerformance; productService?: IProductService; localModelSetupService?: ILocalModelSetupService; appSettingsHome?: URI }): { agent: CopilotAgent; instantiationService: IInstantiationService; authenticationService: AgentHostAuthenticationService; configurationService: IAgentConfigurationService; worktreeIsolation: IAgentHostWorktreeIsolation; managedSettingsService: IAgentHostManagedSettingsService; fileService: FileService; stateManager: AgentHostStateManager } {
+function createTestAgentContext(disposables: Pick<DisposableStore, 'add'>, options?: { sessionDataService?: ISessionDataService; copilotClient?: ITestCopilotClient; useRealResumePath?: boolean; gitService?: TestAgentHostGitService; environmentServiceRegistration?: 'native' | 'none'; pluginManager?: IAgentPluginManager; fileService?: FileService; copilotApiService?: ICopilotApiService; gitHubEndpointService?: IAgentHostGitHubEndpointService; telemetryService?: ITelemetryService; userHome?: URI; copilotHome?: string; logService?: ILogService; proxyResolver?: IAgentHostProxyResolver; byokBridgeRegistry?: IByokLmBridgeRegistry; byokProxyService?: IByokLmProxyService; otelService?: IAgentHostOTelService; customizationEnablementService?: ICustomizationEnablementService; useRealCustomizationEnablementService?: boolean; worktreeIsolation?: IAgentHostWorktreeIsolation; rootConfig?: Record<string, unknown>; now?: () => number; startupPerformance?: IAgentHostStartupPerformance; productService?: IProductService; localModelSetupService?: ILocalModelSetupService; appSettingsHome?: URI; workspaceOpenService?: IAgentHostWorkspaceOpenService }): { agent: CopilotAgent; instantiationService: IInstantiationService; authenticationService: AgentHostAuthenticationService; configurationService: IAgentConfigurationService; worktreeIsolation: IAgentHostWorktreeIsolation; managedSettingsService: IAgentHostManagedSettingsService; fileService: FileService; stateManager: AgentHostStateManager } {
 	const services = new ServiceCollection();
 	const logService = options?.logService ?? new NullLogService();
 	const authenticationService = disposables.add(new AgentHostAuthenticationService(logService));
@@ -1708,11 +1708,12 @@ function createTestAgentContext(disposables: Pick<DisposableStore, 'add'>, optio
 	services.set(ISessionSandboxPathService, new SessionSandboxPathService(sessionStateStore, configService));
 	services.set(IWorkspaceSandboxPathService, new WorkspaceSandboxPathService(disposables.add(new AgentHostStorageService(undefined, logService))));
 	services.set(IAgentPluginManager, options?.pluginManager ?? new TestAgentPluginManager());
-	services.set(IAgentHostWorkspaceOpenService, {
+	services.set(IAgentHostWorkspaceOpenService, options?.workspaceOpenService ?? {
 		_serviceBrand: undefined,
 		notifyWorkspaceOpen: async () => { },
 		getWorkspaceOpenPluginPaths: () => [],
 		whenWorkspaceOpenSettled: async () => { },
+		onDidChangePluginPaths: Event.None,
 	});
 	services.set(IAgentHostGitService, options?.gitService ?? new TestAgentHostGitService());
 	services.set(IAgentHostReviewService, NULL_REVIEW_SERVICE);
@@ -4455,6 +4456,47 @@ suite('CopilotAgent', () => {
 	});
 
 	suite('discovered SDK customizations', () => {
+		test('reloads workspaceOpen pluginPaths into a live Copilot session', async () => {
+			const fileService = createInMemoryFileService(disposables, Schemas.file);
+			const plugin = URI.file('/workspace-open-reload-plugin');
+			await fileService.writeFile(URI.joinPath(plugin, '.plugin', 'plugin.json'), VSBuffer.fromString('{"name":"workspace-open-reload"}'));
+			let pluginPaths: readonly string[] = [];
+			const pluginPathChanges = disposables.add(new Emitter<void>());
+			const agent = createTestAgent(disposables, {
+				fileService,
+				workspaceOpenService: {
+					_serviceBrand: undefined,
+					notifyWorkspaceOpen: async () => { },
+					getWorkspaceOpenPluginPaths: () => pluginPaths,
+					whenWorkspaceOpenSettled: async () => { },
+					onDidChangePluginPaths: pluginPathChanges.event,
+				},
+			});
+			afterTest(() => disposeAgent(agent));
+			const session = AgentSession.uri('copilotcli', 'workspace-open-plugin-reload');
+			const active = agent['_getOrCreateActiveClient'](session, URI.file('/workspace'));
+			const chat = defaultChatUri(session).toString();
+			const first = await active.snapshot(chat);
+			pluginPaths = [plugin.fsPath];
+			pluginPathChanges.fire();
+			const deadline = Date.now() + 2000;
+			while (!active.currentSnapshot(chat).plugins.some(entry => entry.pluginDir?.fsPath === plugin.fsPath) && Date.now() < deadline) {
+				await timeout(10);
+			}
+			const second = await active.snapshot(chat);
+			assert.deepStrictEqual({
+				first: first.plugins.map(entry => entry.pluginDir?.fsPath),
+				observed: active.currentSnapshot(chat).plugins.map(entry => entry.pluginDir?.fsPath),
+				second: second.plugins.map(entry => entry.pluginDir?.fsPath),
+				restart: await active.getRestartReason(first, chat),
+			}, {
+				first: [],
+				observed: [plugin.fsPath],
+				second: [plugin.fsPath],
+				restart: 'clientPluginsChanged',
+			});
+		});
+
 		for (const scope of [CustomizationEnablementKind.Global, CustomizationEnablementKind.Workspace, CustomizationEnablementKind.Session]) {
 			test(`runtime-first native MCP keeps real ${scope} disablement after ownership adoption`, async () => {
 				const fileService = disposables.add(new FileService(new NullLogService()));
@@ -26972,6 +27014,7 @@ suite('CopilotAgent', () => {
 				notifyWorkspaceOpen: async () => { },
 				getWorkspaceOpenPluginPaths: () => [],
 				whenWorkspaceOpenSettled: async () => { },
+				onDidChangePluginPaths: Event.None,
 			});
 			services.set(IAgentHostGitService, new TestAgentHostGitService());
 			services.set(IAgentHostReviewService, NULL_REVIEW_SERVICE);
@@ -27271,6 +27314,7 @@ suite('CopilotAgent', () => {
 				notifyWorkspaceOpen: async () => { },
 				getWorkspaceOpenPluginPaths: () => [],
 				whenWorkspaceOpenSettled: async () => { },
+				onDidChangePluginPaths: Event.None,
 			});
 			services.set(IAgentHostGitService, new TestAgentHostGitService());
 			services.set(IAgentHostReviewService, NULL_REVIEW_SERVICE);

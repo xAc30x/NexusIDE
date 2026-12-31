@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { promises as fs } from 'fs';
+import { Emitter, Event } from '../../../../base/common/event.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
 import { URI } from '../../../../base/common/uri.js';
 import { createDecorator } from '../../../instantiation/common/instantiation.js';
 import { ILogService } from '../../../log/common/log.js';
@@ -36,11 +38,16 @@ export interface IAgentHostWorkspaceOpenService {
 	getWorkspaceOpenPluginPaths(): readonly string[];
 	/** Resolves after any in-flight workspaceOpen fire finishes. */
 	whenWorkspaceOpenSettled(): Promise<void>;
+	/** Fires after workspaceOpen stores a new pluginPaths result. */
+	readonly onDidChangePluginPaths: Event<void>;
 }
 
-export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenService {
+export class AgentHostWorkspaceOpenService extends Disposable implements IAgentHostWorkspaceOpenService {
 
 	declare readonly _serviceBrand: undefined;
+
+	private readonly _onDidChangePluginPaths = this._register(new Emitter<void>());
+	readonly onDidChangePluginPaths = this._onDidChangePluginPaths.event;
 
 	private _lastFiredKey: string | undefined;
 	private _queue: Promise<void> = Promise.resolve();
@@ -53,7 +60,9 @@ export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenSer
 		@ILogService private readonly _logService: ILogService,
 		private readonly _collectCommands: typeof collectCursorWorkspaceOpenHookCommands = collectCursorWorkspaceOpenHookCommands,
 		private readonly _runHooks: typeof runCursorWorkspaceOpenHooks = runCursorWorkspaceOpenHooks,
-	) { }
+	) {
+		super();
+	}
 
 	notifyWorkspaceOpen(request: IAgentHostWorkspaceOpenRequest, connectionKind?: string): Promise<void> {
 		const run = this._queue.then(() => this._notifyWorkspaceOpen(request, connectionKind));
@@ -91,6 +100,7 @@ export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenSer
 				code_remote: isCursorWorkspaceOpenRemoteConnectionKind(connectionKind),
 			});
 			this._pluginPaths = await existingPluginDirectories(pluginPaths);
+			this._onDidChangePluginPaths.fire();
 		} catch (err) {
 			this._lastFiredKey = undefined;
 			this._logService.warn('[WorkspaceOpen] Cursor workspaceOpen hooks failed', err);
