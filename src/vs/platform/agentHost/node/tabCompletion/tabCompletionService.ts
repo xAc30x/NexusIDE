@@ -112,7 +112,7 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 
 		const filePath = resource.scheme === 'file' ? resource.fsPath : resource.toString();
 		const content = `${request.prefix}${request.suffix}`;
-		const beforeTabCommands = await this._collectBeforeTabFileReadCommands(folder);
+		const beforeTabCommands = await this._collectBeforeTabFileReadCommands(request.workspaceRoots?.length ? request.workspaceRoots : folder);
 		const allowed = await this._allowBeforeTabFileRead(beforeTabCommands, { file_path: filePath, content }, undefined, await this._cursorTabHookCommon(folder, request.workspaceRoots, connectionKind));
 		if (!allowed || token.isCancellationRequested) {
 			return {};
@@ -167,7 +167,7 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 			return;
 		}
 		const filePath = resource.scheme === 'file' ? resource.fsPath : resource.toString();
-		const commands = await this._collectAfterTabFileEditCommands(request.workspaceFolder);
+		const commands = await this._collectAfterTabFileEditCommands(request.workspaceRoots?.length ? request.workspaceRoots : request.workspaceFolder);
 		await this._runAfterTabFileEdit(commands, { file_path: filePath, edits: request.edits }, undefined, await this._cursorTabHookCommon(request.workspaceFolder, request.workspaceRoots, connectionKind));
 	}
 
