@@ -1,0 +1,122 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { spawn } from 'child_process';
+import { promises as fs } from 'fs';
+import { homedir } from 'os';
+import { join } from '../../../../base/common/path.js';
+import { isWindows } from '../../../../base/common/platform.js';
+
+/**
+ * Cursor `afterAgentThought` commands. Project `.cursor`/`.nexuside` hooks.json
+ * plus `~/.cursor/hooks.json`. Kept out of Copilot SessionHooks — the SDK has no
+ * thought handler; we fire when a reasoning block finishes.
+ *
+ * @see https://cursor.com/docs/hooks
+ */
+export async function collectAfterAgentThoughtCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly string[]> {
+	const files: string[] = [];
+	if (workspaceFolder) {
+		files.push(join(workspaceFolder, '.cursor', 'hooks.json'));
+		files.push(join(workspaceFolder, '.nexuside', 'hooks.json'));
+	}
+	files.push(join(userHome, '.cursor', 'hooks.json'));
+
+	const commands: string[] = [];
+	const seen = new Set<string>();
+	for (const file of files) {
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		commands.push(...await readAfterAgentThoughtCommands(file));
+	}
+	return commands;
+}
+
+async function readAfterAgentThoughtCommands(filePath: string): Promise<readonly string[]> {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(await fs.readFile(filePath, 'utf8'));
+	} catch {
+		return [];
+	}
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return [];
+	}
+	const hooks = (raw as { hooks?: unknown }).hooks;
+	if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) {
+		return [];
+	}
+	const entries = (hooks as { afterAgentThought?: unknown }).afterAgentThought;
+	if (!Array.isArray(entries)) {
+		return [];
+	}
+	const commands: string[] = [];
+	for (const entry of entries) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+			continue;
+		}
+		const command = (entry as { command?: unknown }).command;
+		if (typeof command === 'string' && command.trim()) {
+			commands.push(command);
+		}
+	}
+	return commands;
+}
+
+/** Cursor afterAgentThought stdin — observational; no output fields. */
+export interface IAfterAgentThoughtHookInput {
+	readonly text: string;
+	readonly duration_ms?: number;
+}
+
+/**
+ * Runs Cursor afterAgentThought commands. Fail-open on crash/timeout/non-schema
+ * output (Cursor default). No supported output fields.
+ */
+export async function runAfterAgentThoughtHooks(
+	commands: readonly string[],
+	input: IAfterAgentThoughtHookInput,
+	runCommand: (command: string, stdin: string) => Promise<string> = runShellCommand,
+): Promise<void> {
+	if (!commands.length) {
+		return;
+	}
+	const stdin = JSON.stringify(input);
+	for (const command of commands) {
+		try {
+			await runCommand(command, stdin);
+		} catch {
+			// Fail-open: hook failures do not affect the agent turn.
+		}
+	}
+}
+
+function runShellCommand(command: string, stdin: string): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
+		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
+		const child = spawn(shell, shellArgs, {
+			stdio: ['pipe', 'pipe', 'pipe'],
+			timeout: 30_000,
+		});
+		let stdout = '';
+		let stderr = '';
+		child.stdout.on('data', (data: Buffer) => { stdout += data.toString(); });
+		child.stderr.on('data', (data: Buffer) => { stderr += data.toString(); });
+		child.stdin.on('error', () => { /* hooks may exit without reading stdin */ });
+		child.stdin.write(stdin);
+		child.stdin.end();
+		child.on('error', reject);
+		child.on('close', code => {
+			if (code === 0) {
+				resolve(stdout);
+			} else {
+				reject(new Error(stderr || stdout || `exit ${code}`));
+			}
+		});
+	});
+}

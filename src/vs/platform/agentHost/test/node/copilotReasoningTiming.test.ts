@@ -34,15 +34,17 @@ suite('CopilotReasoningTiming', () => {
 	function createTiming() {
 		const actions: { action: ChatReasoningAction; parentToolCallId: string | undefined }[] = [];
 		const recorded = new Map<string, readonly StoredAssistantResponsePart[]>();
+		const thoughts: { text: string; duration_ms: number }[] = [];
 		const timing = store.add(new CopilotReasoningTiming(
 			(action, parentToolCallId) => actions.push({ action, parentToolCallId }),
 			(_turnId, responseId, parts) => recorded.set(responseId, parts),
+			thought => thoughts.push(thought),
 		));
-		return { timing, actions, recorded };
+		return { timing, actions, recorded, thoughts };
 	}
 
 	test('keeps 5s and 12s runs separate within one SDK message', () => {
-		const { timing, actions, recorded } = createTiming();
+		const { timing, actions, recorded, thoughts } = createTiming();
 		timing.start('turn', 'first', undefined);
 		timing.append('First', undefined);
 		clock.tick(5000);
@@ -57,6 +59,7 @@ suite('CopilotReasoningTiming', () => {
 		assert.deepStrictEqual({
 			durations: actions.map(({ action }) => ({ id: action.partId, duration: action.duration })),
 			parts: recorded.get('message'),
+			thoughts,
 		}, {
 			durations: [{ id: 'first', duration: 5000 }, { id: 'second', duration: 12_000 }],
 			parts: [
@@ -64,6 +67,10 @@ suite('CopilotReasoningTiming', () => {
 				{ kind: ResponsePartKind.Markdown, id: 'between', content: 'Between' },
 				{ kind: ResponsePartKind.Reasoning, id: 'second', content: 'Second', startedAt: '1970-01-01T00:00:26.000Z', duration: 12_000 },
 				{ kind: ResponsePartKind.Markdown, id: 'answer', content: 'Done' },
+			],
+			thoughts: [
+				{ text: 'First', duration_ms: 5000 },
+				{ text: 'Second', duration_ms: 12_000 },
 			],
 		});
 	});

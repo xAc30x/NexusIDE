@@ -37,8 +37,8 @@ export function resolveCopilotCliHookType(name: string): HookType | undefined {
  * (`agentStop`, `userPromptSubmitted`). Overlapping aliases, shell, file, before/after MCP,
  * afterAgentResponse, and workspaceOpen also live in Agent Host `HOOK_TYPE_MAP` so Copilot
  * SessionHooks can execute them. preCompact fires on Copilot `session.compaction_start`
- * (dedicated host path). afterAgentThought and Tab remain discovery-only until
- * dedicated runtime firing.
+ * (dedicated host path). afterAgentThought fires when a reasoning block finishes
+ * (dedicated host path). Tab remains discovery-only until dedicated runtime firing.
  *
  * @see https://cursor.com/docs/hooks
  */
