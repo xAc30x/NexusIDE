@@ -7,10 +7,13 @@ import assert from 'assert';
 import { promises as fs, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { CustomizationType, type HookCustomization } from '../../../common/state/protocol/state.js';
 import {
 	claudeCursorPreCompactTrigger,
 	collectClaudeCursorPreCompactCommands,
+	collectClaudeCursorPreCompactPluginCommands,
 	runClaudeCursorPreCompactHooks,
 } from '../../../node/claude/claudeCursorPreCompactHooks.js';
 
@@ -45,10 +48,60 @@ suite('claudeCursorPreCompactHooks', () => {
 		);
 	});
 
+	test('collects preCompact from plugin hooks after project and user hooks', () => {
+		const pluginDir = URI.file('/plugins/example');
+		assert.deepStrictEqual(
+			collectClaudeCursorPreCompactPluginCommands([{
+				pluginDir,
+				hooks: [{
+					type: 'PreCompact',
+					originalId: 'preCompact',
+					uri: URI.joinPath(pluginDir, 'hooks.json'),
+					customization: { type: CustomizationType.Hook, id: 'hook:preCompact', uri: pluginDir.toString(), name: 'hooks.json' } satisfies HookCustomization,
+					commands: [
+						{ command: 'keep-compact.sh', cwd: pluginDir, env: { PLUGIN_ROOT: pluginDir.fsPath } },
+					],
+				}],
+			}]),
+			[{
+				command: 'keep-compact.sh',
+				cwd: pluginDir.fsPath,
+				env: { PLUGIN_ROOT: pluginDir.fsPath, CURSOR_PLUGIN_ROOT: pluginDir.fsPath },
+			}],
+		);
+	});
+
 	test('maps Claude PreCompact trigger onto Cursor auto or manual', () => {
 		assert.strictEqual(claudeCursorPreCompactTrigger('manual'), 'manual');
 		assert.strictEqual(claudeCursorPreCompactTrigger('auto'), 'auto');
 		assert.strictEqual(claudeCursorPreCompactTrigger(undefined), 'auto');
+	});
+
+	test('runClaudeCursorPreCompactHooks sets CURSOR_PLUGIN_ROOT for a plugin hook', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-precompact-plugin-root-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
+		try {
+			await runClaudeCursorPreCompactHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, env: { CURSOR_PLUGIN_ROOT: dir } }],
+				{
+					trigger: 'auto',
+					context_usage_percent: 0,
+					context_tokens: 0,
+					context_window_size: 0,
+					message_count: 0,
+					messages_to_compact: 0,
+					is_first_compaction: true,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'preCompact',
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), dir);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 
 	test('runClaudeCursorPreCompactHooks sends Cursor stdin and fails open', async () => {

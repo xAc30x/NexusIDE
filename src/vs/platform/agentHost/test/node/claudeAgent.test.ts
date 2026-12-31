@@ -10213,6 +10213,105 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		assert.strictEqual(stdin.is_first_compaction, true);
 		assert.strictEqual(stdin.hook_event_name, 'preCompact');
 	});
+
+	test('PreCompact fires plugin preCompact after the project hook with CURSOR_PLUGIN_ROOT', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-precompact-plugin-`);
+		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-precompact-plugin-dir-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/precompact-hook.cjs`, `require('fs').appendFileSync('precompact-order.log', 'project\\n');\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { preCompact: [{ command: 'node precompact-hook.cjs' }] },
+		}), 'utf8');
+		await fs.writeFile(`${pluginDir}/precompact-plugin.cjs`, `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(`${workspace}/precompact-order.log`)}, 'plugin\\n'); fs.writeFileSync(${JSON.stringify(`${workspace}/plugin-root.log`)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const fileService = createInMemoryFileService(disposables, Schemas.file);
+		await fileService.createFolder(URI.file(pluginDir));
+		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'precompact-plugin' })));
+		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+			hooks: { preCompact: [{ command: 'node precompact-plugin.cjs' }] },
+		})));
+		const services = new ServiceCollection(
+			[IFileService, fileService],
+			[INativeEnvironmentService, { userHome: URI.file('/mock-home') } as INativeEnvironmentService],
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'precompact-plugin-id',
+			URI.parse(buildDefaultChatUri('claude:/precompact-plugin-id')),
+			fixedChatOwnerRef(URI.parse('claude:/precompact-plugin-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/precompact-plugin-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/precompact-plugin-id')),
+		});
+		const pluginUri = 'https://precompact-plugin';
+		session.adoptClientCustomizations('client-1', [{
+			customization: {
+				type: CustomizationType.Plugin,
+				id: customizationId(pluginUri),
+				uri: pluginUri,
+				name: 'precompact-plugin',
+				load: { kind: CustomizationLoadStatus.Loaded },
+			},
+			pluginDir: URI.file(pluginDir),
+		}], [{
+			type: CustomizationType.Plugin,
+			id: customizationId(pluginUri),
+			uri: pluginUri,
+			name: 'precompact-plugin',
+		}]);
+		const preCompact = sdk.capturedStartupOptions[0]?.hooks?.PreCompact?.[0]?.hooks?.[0];
+		assert.ok(preCompact);
+		assert.deepStrictEqual(await preCompact({
+			hook_event_name: 'PreCompact',
+			trigger: 'manual',
+			custom_instructions: null,
+			session_id: 'precompact-plugin-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		assert.deepStrictEqual({
+			order: await fs.readFile(`${workspace}/precompact-order.log`, 'utf8'),
+			pluginRoot: await fs.readFile(`${workspace}/plugin-root.log`, 'utf8'),
+		}, { order: 'project\nplugin\n', pluginRoot: pluginDir });
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
