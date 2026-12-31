@@ -8676,6 +8676,77 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			cwd: workspace,
 		}, undefined, { signal: new AbortController().signal }), {});
 	});
+
+	test('PreToolUse skips Cursor beforeMCPExecution when matcher misses the MCP server', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-mcp-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-mcp-hook.cjs`, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeMCPExecution: [{ command: 'node before-mcp-hook.cjs', matcher: 'github' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-mcp-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/before-mcp-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-mcp-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-mcp-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-mcp-matcher-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'mcp__linear__list_issues',
+			tool_input: { id: 1 },
+			tool_use_id: 'tool-1',
+			session_id: 'before-mcp-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {

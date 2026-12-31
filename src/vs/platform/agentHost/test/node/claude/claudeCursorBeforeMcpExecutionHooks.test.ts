@@ -130,6 +130,64 @@ suite('claudeCursorBeforeMcpExecutionHooks', () => {
 		}
 	});
 
+	test('collects beforeMCPExecution matcher from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-mcp-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-mcp-matcher-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeMCPExecution: [{ command: '.cursor/hooks/guard.sh', matcher: 'linear' }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorBeforeMcpExecutionCommands(workspace, home),
+			[{ command: '.cursor/hooks/guard.sh', cwd: workspace, matcher: 'linear' }],
+		);
+	});
+
+	test('runClaudeCursorBeforeMcpExecutionHooks skips a matcher that misses the MCP server', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-mcp-matcher-skip-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		try {
+			assert.strictEqual(await runClaudeCursorBeforeMcpExecutionHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'github' }],
+				{
+					tool_name: 'list_issues',
+					tool_input: '{"id":1}',
+					mcp_server_name: 'linear',
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeMCPExecution',
+				},
+			), undefined);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorBeforeMcpExecutionHooks runs a matcher that hits the MCP server', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-mcp-matcher-run-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		try {
+			assert.deepStrictEqual(await runClaudeCursorBeforeMcpExecutionHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'linear' }],
+				{
+					tool_name: 'list_issues',
+					tool_input: '{"id":1}',
+					mcp_server_name: 'linear',
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeMCPExecution',
+				},
+			), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by matcher',
+			});
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorBeforeMcpExecutionHooks allows permission allow and fails open on crash', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-mcp-allow-'));
 		const allowPath = join(dir, 'allow.cjs');
