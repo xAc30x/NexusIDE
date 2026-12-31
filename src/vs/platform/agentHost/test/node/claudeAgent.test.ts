@@ -9236,6 +9236,98 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			cwd: workspace,
 		}, undefined, { signal: new AbortController().signal }), {});
 	});
+
+	test('PostToolUse fires Cursor subagentStop after Task', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-subagent-stop-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/subagent-stop-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('subagent-stop-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { subagentStop: [{ command: 'node subagent-stop-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'subagent-stop-id',
+			URI.parse(buildDefaultChatUri('claude:/subagent-stop-id')),
+			fixedChatOwnerRef(URI.parse('claude:/subagent-stop-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/subagent-stop-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/subagent-stop-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Task',
+			tool_input: { description: 'Count files', subagent_type: 'Explore', prompt: 'go' },
+			tool_response: 'done',
+			tool_use_id: 'tool-1',
+			session_id: 'subagent-stop-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+			duration_ms: 12,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/subagent-stop-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.subagent_type, 'Explore');
+		assert.strictEqual(stdin.status, 'completed');
+		assert.strictEqual(stdin.task, 'go');
+		assert.strictEqual(stdin.description, 'Count files');
+		assert.strictEqual(stdin.summary, 'done');
+		assert.strictEqual(stdin.duration_ms, 12);
+		assert.strictEqual(stdin.hook_event_name, 'subagentStop');
+		await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/readme.md` },
+			tool_response: 'hello\n',
+			tool_use_id: 'tool-2',
+			session_id: 'subagent-stop-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.strictEqual(JSON.parse(await fs.readFile(`${workspace}/subagent-stop-stdin.json`, 'utf8')).subagent_type, 'Explore');
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
