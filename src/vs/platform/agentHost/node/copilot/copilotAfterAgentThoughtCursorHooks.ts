@@ -121,6 +121,22 @@ export async function runAfterAgentThoughtHooks(
 	}
 }
 
+function cursorProjectDirEnvFromStdin(stdin: string): Record<string, string> | undefined {
+	try {
+		const parsed = JSON.parse(stdin) as { workspace_roots?: unknown };
+		if (Array.isArray(parsed.workspace_roots) && typeof parsed.workspace_roots[0] === 'string' && parsed.workspace_roots[0].trim()) {
+			const dir = parsed.workspace_roots[0];
+			return {
+				CURSOR_PROJECT_DIR: dir,
+				CLAUDE_PROJECT_DIR: dir,
+			};
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return undefined;
+}
+
 function cursorTranscriptPathEnvFromStdin(stdin: string): Record<string, string> | undefined {
 	try {
 		const parsed = JSON.parse(stdin) as { transcript_path?: unknown };
@@ -145,7 +161,7 @@ function runShellCommand(command: string, stdin: string): Promise<string> {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
-			env: { ...process.env, ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorVersionEnv() },
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorVersionEnv() },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});
