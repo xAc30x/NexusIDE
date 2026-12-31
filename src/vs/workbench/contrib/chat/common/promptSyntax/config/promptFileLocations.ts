@@ -167,6 +167,36 @@ export const NEXUS_USER_AGENTS_SOURCE_FOLDER = '~/.nexuside/agents';
 export const CLAUDE_RULES_SOURCE_FOLDER = '.claude/rules';
 
 /**
+ * Cursor project rules folder (`.mdc` / `.md` with alwaysApply / globs frontmatter).
+ */
+export const CURSOR_RULES_SOURCE_FOLDER = '.cursor/rules';
+
+/**
+ * Cursor user rules folder under the home directory.
+ */
+export const CURSOR_USER_RULES_SOURCE_FOLDER = '~/.cursor/rules';
+
+/**
+ * NexusIDE project rules folder (Cursor-compatible `.mdc` / `.md` layout).
+ */
+export const NEXUS_RULES_SOURCE_FOLDER = '.nexuside/rules';
+
+/**
+ * NexusIDE user rules folder under the home directory.
+ */
+export const NEXUS_USER_RULES_SOURCE_FOLDER = '~/.nexuside/rules';
+
+/**
+ * Legacy single-file Cursor rules at the workspace root.
+ */
+export const CURSOR_RULES_FILENAME = '.cursorrules';
+
+/**
+ * Cursor / Open Plugins rule file extension.
+ */
+export const MDC_FILE_EXTENSION = '.mdc';
+
+/**
  * Hooks folder.
  */
 export const HOOKS_SOURCE_FOLDER = '.github/hooks';
@@ -260,8 +290,12 @@ export const DEFAULT_SKILL_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 export const DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS: readonly IPromptSourceFolder[] = [
 	{ path: INSTRUCTIONS_DEFAULT_SOURCE_FOLDER, source: PromptFileSource.GitHubWorkspace, storage: PromptsStorage.local },
 	{ path: CLAUDE_RULES_SOURCE_FOLDER, source: PromptFileSource.ClaudeWorkspace, storage: PromptsStorage.local },
+	{ path: CURSOR_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
+	{ path: NEXUS_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsWorkspace, storage: PromptsStorage.local },
 	{ path: '~/.copilot/instructions', source: PromptFileSource.CopilotPersonal, storage: PromptsStorage.user },
 	{ path: '~/' + CLAUDE_RULES_SOURCE_FOLDER, source: PromptFileSource.ClaudePersonal, storage: PromptsStorage.user },
+	{ path: CURSOR_USER_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
+	{ path: NEXUS_USER_RULES_SOURCE_FOLDER, source: PromptFileSource.AgentsPersonal, storage: PromptsStorage.user },
 ];
 
 /**
@@ -366,6 +400,16 @@ export function isInClaudeRulesFolder(fileUri: URI): boolean {
 }
 
 /**
+ * True when the file lives under `.cursor/rules/` or `.nexuside/rules/` (including nested folders).
+ * Those files use Cursor-shaped frontmatter (`alwaysApply`, `globs`) and are treated as instructions.
+ */
+export function isInCursorRulesFolder(fileUri: URI): boolean {
+	const path = fileUri.path;
+	return path.includes('/' + CURSOR_RULES_SOURCE_FOLDER + '/')
+		|| path.includes('/' + NEXUS_RULES_SOURCE_FOLDER + '/');
+}
+
+/**
  * True when the file lives under project or user `.cursor/commands/` / `.nexuside/commands/`
  * (Cursor-shaped slash-command prompts).
  */
@@ -411,6 +455,12 @@ export function getPromptFileType(fileUri: URI): PromptsType | undefined {
 	// Check if it's a .md file inside the .claude/rules/ folder (including subfolders)
 	// These are treated as instruction files
 	if (filename.endsWith('.md') && filename !== 'README.md' && isInClaudeRulesFolder(fileUri)) {
+		return PromptsType.instructions;
+	}
+
+	// Cursor / NexusIDE project rules: `.mdc` or `.md` under `.cursor/rules` / `.nexuside/rules`
+	if (filename !== 'README.md' && isInCursorRulesFolder(fileUri)
+		&& (filename.endsWith(MDC_FILE_EXTENSION) || filename.endsWith('.md'))) {
 		return PromptsType.instructions;
 	}
 
@@ -468,6 +518,22 @@ export function getPromptFileExtensionForFolder(folderUri: URI, type: PromptsTyp
 }
 
 /**
+ * File extension for a new instructions/rules file in {@link folderUri}.
+ * Cursor / NexusIDE rules folders use `.mdc`; Claude rules use `.md`;
+ * otherwise the Copilot `.instructions.md` default.
+ */
+export function getInstructionsFileExtensionForFolder(folderUri: URI): string {
+	const probe = URI.joinPath(folderUri, 'rule.mdc');
+	if (isInCursorRulesFolder(probe)) {
+		return MDC_FILE_EXTENSION;
+	}
+	if (isInClaudeRulesFolder(probe)) {
+		return '.md';
+	}
+	return INSTRUCTION_FILE_EXTENSION;
+}
+
+/**
  * Folder-aware extension for a new custom agent file.
  * Cursor / NexusIDE agent folders use plain `.md`.
  */
@@ -514,6 +580,7 @@ export function getCleanPromptName(fileUri: URI): string {
 		INSTRUCTION_FILE_EXTENSION,
 		LEGACY_MODE_FILE_EXTENSION,
 		AGENT_FILE_EXTENSION,
+		MDC_FILE_EXTENSION,
 	];
 
 	for (const ext of extensions) {
@@ -539,6 +606,11 @@ export function getCleanPromptName(fileUri: URI): string {
 
 	// For .md files in .claude/rules/ folder, treat them as instruction files
 	if (fileName.endsWith('.md') && fileName !== 'README.md' && isInClaudeRulesFolder(fileUri)) {
+		return basename(fileUri, '.md');
+	}
+
+	// For .md files in Cursor / NexusIDE rules folders, treat them as instruction files
+	if (fileName.endsWith('.md') && fileName !== 'README.md' && isInCursorRulesFolder(fileUri)) {
 		return basename(fileUri, '.md');
 	}
 
