@@ -44,6 +44,11 @@ import { OS } from '../../../../../base/common/platform.js';
  */
 const CONFIGURE_HOOKS_ACTION_ID = 'workbench.action.chat.configure.hooks';
 
+/** Cursor-shaped project hooks file (`.cursor/hooks.json`). */
+export const NEW_CURSOR_HOOK_COMMAND_ID = 'workbench.command.new.cursorHook';
+
+const CURSOR_HOOKS_STARTER = '{\n\t"version": 1,\n\t"hooks": {}\n}\n';
+
 interface IHookTypeQuickPickItem extends IQuickPickItem {
 	readonly hookType: HookType;
 	readonly hookTypeMeta: IHookTypeMeta;
@@ -839,11 +844,68 @@ class ManageHooksAction extends Action2 {
 }
 
 /**
+ * Creates or opens Cursor project hooks at `.cursor/hooks.json`.
+ */
+class NewCursorHookFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_HOOK_COMMAND_ID,
+			title: localize2('commands.new.cursorHook.title', "New Cursor Hook..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor): Promise<void> {
+		const workspaceService = accessor.get(IWorkspaceContextService);
+		const quickInputService = accessor.get(IQuickInputService);
+		const fileService = accessor.get(IFileService);
+		const editorService = accessor.get(IEditorService);
+		const notificationService = accessor.get(INotificationService);
+
+		const folders = workspaceService.getWorkspace().folders;
+		if (folders.length === 0) {
+			notificationService.error(localize('commands.new.cursorHook.noFolder', "Please open a workspace folder to create Cursor hooks."));
+			return;
+		}
+
+		let workspaceRoot = folders[0].uri;
+		if (folders.length > 1) {
+			type FolderPick = IQuickPickItem & { folder: URI };
+			const picks: FolderPick[] = folders.map(folder => ({
+				label: localize('commands.new.cursorHook.cursorFile', "{0}/.cursor/hooks.json", folder.name),
+				folder: folder.uri,
+			}));
+			const picked = await quickInputService.pick(picks, {
+				placeHolder: localize('commands.new.cursorHook.location', "Select a workspace for the Cursor hooks file"),
+			});
+			if (!picked) {
+				return;
+			}
+			workspaceRoot = picked.folder;
+		}
+
+		const hookFileUri = URI.joinPath(workspaceRoot, '.cursor', 'hooks.json');
+		if (!(await fileService.exists(hookFileUri))) {
+			await fileService.createFolder(URI.joinPath(workspaceRoot, '.cursor'));
+			await fileService.writeFile(hookFileUri, VSBuffer.fromString(CURSOR_HOOKS_STARTER));
+		}
+
+		await editorService.openEditor({
+			resource: hookFileUri,
+			options: { pinned: true },
+		});
+	}
+}
+
+/**
  * Helper to register the `Manage Hooks` action.
  */
 export function registerHookActions(): DisposableStore {
 	const store = new DisposableStore();
 	store.add(registerAction2(ManageHooksAction));
+	store.add(registerAction2(NewCursorHookFileAction));
 
 	return store;
 }
