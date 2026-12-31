@@ -69,6 +69,7 @@ import { claudeCursorBeforeShellDeny, claudeCursorShellCommandFromToolInput, col
 import { claudeCursorBeforeReadFileResult, claudeCursorReadFileContent, claudeCursorReadFilePathFromToolInput, claudeCursorResolveReadFilePath, collectClaudeCursorBeforeReadFileCommands, isClaudeCursorReadFileTool, runClaudeCursorBeforeReadFileHooks } from './claudeCursorBeforeReadFileHooks.js';
 import { claudeCursorShellOutputFromToolResponse, collectClaudeCursorAfterShellExecutionCommands, runClaudeCursorAfterShellExecutionHooks } from './claudeCursorAfterShellExecutionHooks.js';
 import { claudeCursorBeforeMcpDeny, claudeCursorMcpCallFromToolName, claudeCursorMcpToolInputString, collectClaudeCursorBeforeMcpExecutionCommands, runClaudeCursorBeforeMcpExecutionHooks } from './claudeCursorBeforeMcpExecutionHooks.js';
+import { claudeCursorMcpResultJson, collectClaudeCursorAfterMcpExecutionCommands, runClaudeCursorAfterMcpExecutionHooks } from './claudeCursorAfterMcpExecutionHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -1391,6 +1392,51 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 
 	private async _onPostToolUse(toolName: string, input: unknown, response: unknown, durationMs?: number): Promise<void> {
 		await this._runCursorAfterShellExecutionHooks(toolName, input, response, durationMs);
+		await this._runCursorAfterMcpExecutionHooks(toolName, input, response, durationMs);
+	}
+
+	private async _runCursorAfterMcpExecutionHooks(toolName: string, input: unknown, response: unknown, durationMs?: number): Promise<void> {
+		const mcpCall = claudeCursorMcpCallFromToolName(toolName);
+		if (!mcpCall) {
+			return;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorAfterMcpExecutionCommands>>;
+		try {
+			commands = await collectClaudeCursorAfterMcpExecutionCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterMCPExecution collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorAfterMcpExecutionHooks(commands, {
+				tool_name: mcpCall.toolName,
+				tool_input: claudeCursorMcpToolInputString(input),
+				mcp_server_name: mcpCall.serverName,
+				result_json: claudeCursorMcpResultJson(response),
+				duration: typeof durationMs === 'number' && Number.isFinite(durationMs) ? durationMs : 0,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'afterMCPExecution',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterMCPExecution failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
 	}
 
 	private async _runCursorAfterShellExecutionHooks(toolName: string, input: unknown, response: unknown, durationMs?: number): Promise<void> {
