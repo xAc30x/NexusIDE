@@ -40,6 +40,33 @@ suite('tabCompletionCursorHooks', () => {
 		);
 	});
 
+	test('collects Tab hooks from every workspace root', async () => {
+		const primary = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-multi-a-'));
+		const extra = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-multi-b-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-multi-home-'));
+		await fs.mkdir(join(primary, '.cursor'), { recursive: true });
+		await fs.mkdir(join(extra, '.nexuside'), { recursive: true });
+		await fs.mkdir(join(home, '.cursor'), { recursive: true });
+		await fs.writeFile(join(primary, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeTabFileRead: [{ command: 'primary-tab' }] },
+		}), 'utf8');
+		await fs.writeFile(join(extra, '.nexuside', 'hooks.json'), JSON.stringify({
+			hooks: { beforeTabFileRead: [{ command: 'extra-tab' }] },
+		}), 'utf8');
+		await fs.writeFile(join(home, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeTabFileRead: [{ command: 'user-tab' }] },
+		}), 'utf8');
+
+		assert.deepStrictEqual(
+			await collectBeforeTabFileReadCommands([primary, extra], home),
+			[
+				{ command: 'primary-tab', cwd: primary },
+				{ command: 'extra-tab', cwd: extra },
+				{ command: 'user-tab', cwd: join(home, '.cursor') },
+			],
+		);
+	});
+
 	test('collects afterTabFileEdit from project and user hooks.json', async () => {
 		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-after-'));
 		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-after-home-'));
