@@ -171,6 +171,31 @@ suite('claudeCursorBeforeSubmitPromptHooks', () => {
 		}
 	});
 
+	test('runClaudeCursorBeforeSubmitPromptHooks merges sessionStart env into the hook process', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-submit-session-env-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.SESSION_FLAG || '');\n`);
+		try {
+			await runClaudeCursorBeforeSubmitPromptHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{
+					prompt: 'hello',
+					attachments: [],
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeSubmitPrompt',
+				},
+				undefined,
+				undefined,
+				{ SESSION_FLAG: '1' },
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), '1');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorBeforeSubmitPromptHooks sends the prompt on stdin', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-submit-stdin-'));
 		const scriptPath = join(dir, 'stdin.cjs');

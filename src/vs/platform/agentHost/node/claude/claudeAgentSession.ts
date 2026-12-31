@@ -677,7 +677,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				...(modelParams ? { model_params: modelParams } : {}),
 				transcript_path: this._cursorSessionStartTranscriptPath(),
 				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
-			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind));
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
 		} catch (err) {
 			this._logService.trace(`[Claude:${this.sessionId}] beforeSubmitPrompt failed: ${err instanceof Error ? err.message : String(err)}`);
 			return undefined;

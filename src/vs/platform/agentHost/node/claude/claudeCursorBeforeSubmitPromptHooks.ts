@@ -128,12 +128,13 @@ export async function runClaudeCursorBeforeSubmitPromptHooks(
 	input: IClaudeCursorBeforeSubmitPromptInput,
 	runCommand?: (command: string, stdin: string, cwd?: string) => Promise<IHookCommandResult>,
 	codeRemote?: boolean,
+	sessionEnv?: Readonly<Record<string, string>>,
 ): Promise<IClaudeCursorBeforeSubmitPromptResult | undefined> {
 	if (!commands.length) {
 		return undefined;
 	}
 	const stdin = JSON.stringify(input);
-	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, cwd, codeRemote));
+	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, cwd, codeRemote, sessionEnv));
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
@@ -218,13 +219,13 @@ function cursorUserEmailEnvFromStdin(stdin: string): Record<string, string> | un
 	return undefined;
 }
 
-function runShellCommand(command: string, stdin: string, cwd?: string, codeRemote?: boolean): Promise<IHookCommandResult> {
+function runShellCommand(command: string, stdin: string, cwd?: string, codeRemote?: boolean, sessionEnv?: Readonly<Record<string, string>>): Promise<IHookCommandResult> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const userEmailEnv = cursorUserEmailEnvFromStdin(stdin);
 		const transcriptEnv = cursorTranscriptPathEnvFromStdin(stdin);
-		const env: NodeJS.ProcessEnv = { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorVersionEnv(), ...userEmailEnv, ...transcriptEnv };
+		const env: NodeJS.ProcessEnv = { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorVersionEnv(), ...userEmailEnv, ...transcriptEnv, ...sessionEnv };
 		if (!userEmailEnv) {
 			delete env.CURSOR_USER_EMAIL;
 		}
