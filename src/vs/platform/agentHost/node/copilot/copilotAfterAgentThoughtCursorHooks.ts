@@ -60,11 +60,27 @@ async function readAfterAgentThoughtCommands(filePath: string): Promise<readonly
 			continue;
 		}
 		const command = (entry as { command?: unknown }).command;
-		if (typeof command === 'string' && command.trim()) {
+		const matcher = (entry as { matcher?: unknown }).matcher;
+		if (typeof command === 'string' && command.trim() && afterAgentThoughtMatcherMatches(typeof matcher === 'string' ? matcher : undefined)) {
 			commands.push(command);
 		}
 	}
 	return commands;
+}
+
+/**
+ * Cursor afterAgentThought matcher is compared against the value `AgentThought`.
+ * Empty matcher matches everything; invalid regex fail-opens (run the hook).
+ */
+function afterAgentThoughtMatcherMatches(matcher: string | undefined): boolean {
+	if (!matcher || matcher === '*') {
+		return true;
+	}
+	try {
+		return new RegExp(matcher).test('AgentThought');
+	} catch {
+		return true;
+	}
 }
 
 /** Cursor afterAgentThought stdin — observational; no output fields. */
