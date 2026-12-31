@@ -1,7 +1,7 @@
 ---
 name: agent-customization
 user-invocable: false # don't show as slash command, we have specialized create-agent, create-instructions, create-skill, create-command, create-hook prompts for that
-description: '**WORKFLOW SKILL** — Create, update, review, fix, or debug VS Code / Cursor agent customization files (.instructions.md, .prompt.md, Cursor `.cursor/commands` slash commands, Cursor `.cursor/agents` custom agents, .agent.md, Cursor `.cursor/skills` SKILL.md packages, copilot-instructions.md, AGENTS.md). USE FOR: saving coding preferences; Cursor project slash commands; Cursor project agents under `.cursor/agents`; Cursor project skills under `.cursor/skills`; troubleshooting why instructions/skills/agents are ignored or not invoked; configuring applyTo patterns; defining tool restrictions; creating custom agent modes or specialized workflows; packaging domain knowledge; fixing YAML frontmatter syntax. DO NOT USE FOR: general coding questions (use default agent); runtime debugging or error diagnosis; MCP server configuration (use MCP docs directly); VS Code extension development. INVOKES: file system tools (read/write customization files), ask-questions tool (interview user for requirements), subagents for codebase exploration. FOR SINGLE OPERATIONS: For quick YAML frontmatter fixes or creating a single file from a known pattern, edit the file directly — no skill needed.'
+description: '**WORKFLOW SKILL** — Create, update, review, fix, or debug VS Code / Cursor agent customization files (.instructions.md, .prompt.md, Cursor `.cursor/commands` slash commands, Cursor `.cursor/agents` custom agents, .agent.md, Cursor `.cursor/skills` SKILL.md packages, Cursor `.cursor/hooks.json`, copilot-instructions.md, AGENTS.md). USE FOR: saving coding preferences; Cursor project slash commands; Cursor project agents under `.cursor/agents`; Cursor project skills under `.cursor/skills`; Cursor project hooks; troubleshooting why instructions/skills/agents are ignored or not invoked; configuring applyTo patterns; defining tool restrictions; creating custom agent modes or specialized workflows; packaging domain knowledge; fixing YAML frontmatter syntax. DO NOT USE FOR: general coding questions (use default agent); runtime debugging or error diagnosis; MCP server configuration (use MCP docs directly); VS Code extension development. INVOKES: file system tools (read/write customization files), ask-questions tool (interview user for requirements), subagents for codebase exploration. FOR SINGLE OPERATIONS: For quick YAML frontmatter fixes or creating a single file from a known pattern, edit the file directly — no skill needed.'
 ---
 
 # Agent Customization
@@ -15,7 +15,7 @@ description: '**WORKFLOW SKILL** — Create, update, review, fix, or debug VS Co
 | Cursor slash commands | Plain `.md` under `.cursor/commands` (filename = `/name`) |
 | Cursor custom agents | Persona / tool-scoped agents as `.md` under `.cursor/agents` |
 | MCP | Integrates external systems, APIs, or data |
-| Hooks | Deterministic shell commands at agent lifecycle points (block tools, auto-format, inject context) |
+| Hooks | Deterministic shell commands at agent lifecycle points; prefer `.cursor/hooks.json` for Cursor lookalike |
 | Custom Agents | Subagents for context isolation, or multi-stage workflows with tool restrictions |
 | Prompts | Single focused task with parameterized inputs (`.prompt.md`) |
 | Skills | On-demand workflow with bundled assets; prefer `.cursor/skills` for Cursor lookalike |
@@ -30,9 +30,9 @@ Consult the reference docs for templates, domain examples, advanced frontmatter 
 | File Instructions | `*.instructions.md` | `.github/instructions/` | [Link](./references/instructions.md) |
 | Prompts | `*.prompt.md` | `.github/prompts/` | [Link](./references/prompts.md) |
 | Cursor slash commands | `*.md` | `.cursor/commands/`, `.nexuside/commands/` | [Link](./references/commands.md) |
-| Hooks | `*.json` | `.github/hooks/` | [Link](./references/hooks.md) |
+| Hooks | `hooks.json` / `*.json` | `.cursor/hooks.json`, `.github/hooks/` | [Link](./references/hooks.md) |
 | Custom Agents | `*.agent.md` or Cursor `*.md` | `.github/agents/`, `.cursor/agents/` | [Link](./references/agents.md) |
-| Skills | `SKILL.md` | `.cursor/skills/<name>/`, `.github/skills/<name>/`, `.agents/skills/<name>/`, `.claude/skills/<name>/` | [Link](./references/skills.md) |
+| Skills | `SKILL.md` | `.cursor/skills/<name>/`, `.github/skills/<name>/`, `.agents/skills/<name>/`, `.claude/skills/<name>/` | [Link](./references/skills.md)
 
 **User-level**: `{{VSCODE_USER_PROMPTS_FOLDER}}/` (*.prompt.md, *.instructions.md, *.agent.md; not skills)
 Customizations roam with user's settings sync

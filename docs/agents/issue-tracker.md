@@ -1,30 +1,34 @@
-# Issue tracker: Linear
+# Issue tracker: GitHub
 
-Issues and specs for this repo live in Linear, in workspace [Dev~Doc’s](https://linear.app/devdosdocs), team `DEV` (`Application Developer`), project `NexusIDE` (`P-DEV-1`). Use the Linear MCP tools for all operations. Identifiers look like `DEV-14`.
-
-Stay inside project NexusIDE. Do not create, edit, or close issues in other Linear projects, including SealedNote. GitHub Issues are not the skills tracker.
+Issues and specs for this repo live as GitHub issues in [xAc30x/NexusIDE](https://github.com/xAc30x/NexusIDE/issues). Use the `gh` CLI for all operations.
 
 ## Conventions
 
-- **Create an issue**: `CreateIssue` with `team: { key: "DEV" }`, `project: { id: "53e4150d-ac78-42a7-b342-724550af12ff" }`, a title, and a Markdown description.
-- **Read an issue**: `RetrieveEntities` with `{ type: "Issue", id: "DEV-14" }`. Request description, labels, comments, parent, and relations when the skill needs them.
-- **List issues**: `ListIssues` with `view: { type: "Project", projectId: "53e4150d-ac78-42a7-b342-724550af12ff" }` and the label or state filter the skill needs.
-- **Make an issue a sub-issue of a parent**: `CreateIssue` with `parent: { id: "<parent UUID>" }`, or `UpdateIssue` with the same parent after the child exists. The parent id is the issue UUID, not `DEV-14`.
-- **Comment on an issue**: `PostComment` with `target: { type: "Issue", id: "<issue UUID>" }`.
-- **Apply / remove labels**: `UpdateIssue` with `labels: [{ type: "add", labels: [{ name: "needs-triage" }] }]` or `type: "remove"`.
-- **Close**: comment if the skill asks for a closing note, then `UpdateIssue` with `state: { type: "completed" }`. On team `DEV` that state is named `Done`.
+- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
+- **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
+- **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
+- **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
+- **Comment on an issue**: `gh issue comment <number> --body "..."`
+- **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
+- **Close**: `gh issue close <number> --comment "..."`
 
-Resolve a bare identifier such as `DEV-14` before any write. `RetrieveEntities` returns the UUID those write tools need.
+Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
 
-GitHub pull requests stay on GitHub. A Linear issue may link to a pull request, and that link does not make the pull request a triage item.
+When set to `yes`, PRs run through the same labels and states as issues, using the `gh pr` equivalents:
+
+- **Read a PR**: `gh pr view <number> --comments` and `gh pr diff <number>` for the diff.
+- **List external PRs for triage**: `gh api --paginate 'repos/{owner}/{repo}/pulls?state=open' --jq '.[] | select(.author_association | IN("OWNER","MEMBER","COLLABORATOR") | not) | {number, title, author: .user.login, author_association, labels: [.labels[].name]}'`.
+- **Comment / label / close**: `gh pr comment`, `gh pr edit --add-label`/`--remove-label`, `gh pr close`.
+
+GitHub shares one number space across issues and PRs, so a bare `#42` may be either: resolve with `gh pr view 42` and fall back to `gh issue view 42`.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a Linear issue in project NexusIDE.
+Create a GitHub issue.
 
 ## When a skill says "fetch the relevant ticket"
 
@@ -34,9 +38,9 @@ Read it as in **Read an issue** above.
 
 Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.
 
-- **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. Create it in project NexusIDE and apply that label.
-- **Child ticket**: an issue linked to the map as a Linear sub-issue (see **Make an issue a sub-issue of a parent**). Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
-- **Blocking**: Linear issue relations. Mark the child blocked by the blocker with `UpdateIssue` and `issueRelations: [{ isBlockedBy: "<blocker UUID>" }]`. A ticket is unblocked when every blocker is `Done` or `Canceled`.
-- **Frontier query**: list the map's open children, drop any with an open blocker or an assignee; first in map order wins.
-- **Claim**: `UpdateIssue` assigning the current Linear user, the session's first write. Use `GetCurrentUser` for that user's id.
-- **Resolve**: `PostComment` with the answer, then close the issue as in **Close**, then append a context pointer (gist + link) to the map's Decisions-so-far.
+- **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. `gh issue create --label wayfinder:map`.
+- **Child ticket**: an issue linked to the map as a GitHub sub-issue (see **Make an issue a sub-issue of a parent**). Where sub-issues aren't enabled, add the child to a task list in the map body and put `Part of #<map>` at the top of the child body. Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
+- **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/<owner>/<repo>/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). GitHub reports `issue_dependencies_summary.blocked_by` (open blockers only, the live gate). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
+- **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (`issue_dependencies_summary.blocked_by > 0`, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
+- **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
+- **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
