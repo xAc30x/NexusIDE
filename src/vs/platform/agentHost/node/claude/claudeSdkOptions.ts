@@ -97,7 +97,7 @@ export interface IBuildOptionsInput {
 	readonly agent?: string;
 	readonly telemetry?: IAgentHostNativeOTelConfig;
 	readonly traceContext?: IAgentHostTraceContext;
-	readonly getUserPromptAdditionalContext?: () => string | undefined;
+	readonly getUserPromptAdditionalContext?: () => string | undefined | Promise<string | undefined>;
 }
 
 /**
@@ -163,7 +163,7 @@ export async function buildOptions(
 			hooks: [async () => ({
 				hookSpecificOutput: {
 					hookEventName: 'UserPromptSubmit' as const,
-					additionalContext: input.getUserPromptAdditionalContext?.(),
+					additionalContext: await input.getUserPromptAdditionalContext?.(),
 				},
 			})],
 		}];

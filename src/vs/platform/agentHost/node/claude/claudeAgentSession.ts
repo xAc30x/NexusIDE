@@ -9,6 +9,7 @@ import { Sequencer } from '../../../../base/common/async.js';
 import { CancellationError } from '../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
+import { Schemas } from '../../../../base/common/network.js';
 import { isEqual } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
@@ -57,7 +58,10 @@ import { ClaudeSdkPipeline, IRematerializer, type ISdkResolvedCustomizations } f
 import { SubagentRegistry } from './claudeSubagentRegistry.js';
 import { getSdkMcpServerEnablement, isCustomizationSdkEligible, resolveCustomizationEnablement } from '../shared/customizationEnablementGate.js';
 import { McpServerType, type IMcpServerConfiguration } from '../../../mcp/common/mcpPlatformTypes.js';
-import { AgentHostGitHubMcpServerEnabledConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
+import { AgentHostGitHubMcpServerEnabledConfigKey, AgentHostHooksEnabledConfigKey, AgentHostWorkspaceTrustConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
+import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrust.js';
+import product from '../../../product/common/product.js';
+import { collectClaudeCursorSessionStartCommands, runClaudeCursorSessionStartHooks } from './claudeCursorSessionStartHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -157,6 +161,15 @@ function toClaudeMcpToolServerName(serverName: string): string {
  */
 export class ClaudeAgentSession extends Disposable implements IRematerializer {
 	private _hostInstructions: readonly string[] | undefined;
+	private _cursorSessionStartFired = false;
+	private _cursorSessionStartPromise: Promise<void> | undefined;
+	private _cursorSessionStartContext: string | undefined;
+	private _cursorSessionStartEnv: Readonly<Record<string, string>> | undefined;
+
+	/** Env returned by Cursor `sessionStart`, kept for later Claude Cursor hook processes. */
+	get cursorSessionStartEnv(): Readonly<Record<string, string>> | undefined {
+		return this._cursorSessionStartEnv;
+	}
 	private _lastSend: { turnId: string; prompt: SDKUserMessage; failed: boolean } | undefined;
 
 	private _pipeline: ClaudeSdkPipeline | undefined;
@@ -606,6 +619,69 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		this._materializedOwner = launchOwner;
 	}
 
+	private async _userPromptAdditionalContext(): Promise<string | undefined> {
+		if (this._cursorSessionStartPromise) {
+			await this._cursorSessionStartPromise;
+		}
+		return this._cursorSessionStartAdditionalContext();
+	}
+
+	private _cursorSessionStartAdditionalContext(): string | undefined {
+		const parts = [
+			...(this._hostInstructions ?? []),
+			...(this._cursorSessionStartContext ? [this._cursorSessionStartContext] : []),
+		];
+		return parts.length ? parts.join('\n\n') : undefined;
+	}
+
+	/** Fires Cursor sessionStart once when a new Claude conversation is created. */
+	private async _fireCursorSessionStartHooks(permissionMode: string): Promise<void> {
+		if (this._cursorSessionStartFired) {
+			return;
+		}
+		this._cursorSessionStartFired = true;
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorSessionStartCommands>>;
+		try {
+			commands = await collectClaudeCursorSessionStartCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] sessionStart collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const result = await runClaudeCursorSessionStartHooks(commands, {
+			session_id: this.sessionId,
+			is_background_agent: false,
+			composer_mode: permissionMode === 'plan' ? 'plan' : 'agent',
+			conversation_id: this.sessionId,
+			hook_event_name: 'sessionStart',
+			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+			...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+		});
+		this._cursorSessionStartContext = result.additionalContext;
+		this._cursorSessionStartEnv = result.env;
+	}
+
+	private _cursorSessionStartWorkspaceRoots(): string[] {
+		const trust = this._configurationService.getRootValue?.(platformRootSchema, AgentHostWorkspaceTrustConfigKey);
+		const roots: string[] = [];
+		const directories = this.workingDirectories ?? [];
+		for (const [index, directory] of directories.entries()) {
+			if (directory.scheme !== Schemas.file || roots.includes(directory.fsPath)) {
+				continue;
+			}
+			if (index === 0 || isAgentHostWorkspaceTrusted(directory, trust)) {
+				roots.push(directory.fsPath);
+			}
+		}
+		return roots;
+	}
+
 	private async _materialize(ctx: IMaterializeContext, launchOwner: URI): Promise<void> {
 		await this._customizationEnablementService.initializeSession(launchOwner.toString());
 		// `ctx.customizations` is the host's last published snapshot for the
@@ -644,6 +720,11 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		this._materializedTransport = ctx.transport;
 
 		const permissionMode = resolveCurrentPermissionMode(this._configurationService, launchOwner, this._chatChannelUri, this._inheritedPermissionMode, this._permissionModeFallback);
+		if (!ctx.isResume && !this._cursorSessionStartPromise) {
+			this._cursorSessionStartPromise = this._fireCursorSessionStartHooks(permissionMode).catch(err => {
+				this._logService.trace(`[Claude:${this.sessionId}] sessionStart failed: ${err instanceof Error ? err.message : String(err)}`);
+			});
+		}
 		const plugins = this._desiredClientPluginConfigs(launchOwner);
 		this.clientCustomizationsDiff.consume(plugins.map(plugin => plugin.uri));
 		const mcpLaunchEnablementRevision = this._mcpLaunchEnablementRevision;
@@ -671,7 +752,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				agent: agentName,
 				telemetry,
 				traceContext,
-				getUserPromptAdditionalContext: () => this._hostInstructions?.join('\n\n'),
+				getUserPromptAdditionalContext: () => this._userPromptAdditionalContext(),
 				onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, agentMergeRestrictedMcpServerNames),
 			},
 			ctx.transport,
@@ -801,7 +882,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 					agent: rebuildAgentName,
 					telemetry,
 					traceContext,
-					getUserPromptAdditionalContext: () => this._hostInstructions?.join('\n\n'),
+					getUserPromptAdditionalContext: () => this._userPromptAdditionalContext(),
 					onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, rebuildAgentMergeRestrictedMcpServerNames),
 				},
 				rebuildTransport,

@@ -1,0 +1,191 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { spawn } from 'child_process';
+import { promises as fs } from 'fs';
+import { homedir } from 'os';
+import { join } from '../../../../base/common/path.js';
+import { isWindows } from '../../../../base/common/platform.js';
+import product from '../../../product/common/product.js';
+
+/**
+ * Cursor `sessionStart` commands for the Claude host. Project
+ * `.cursor`/`.nexuside` hooks.json plus `~/.cursor/hooks.json`.
+ *
+ * @see https://cursor.com/docs/hooks
+ */
+export interface ICursorCompatHookCommand {
+	readonly command: string;
+	readonly cwd: string;
+}
+
+export interface IClaudeCursorSessionStartInput {
+	readonly session_id: string;
+	readonly is_background_agent: boolean;
+	readonly composer_mode: 'ask' | 'plan' | 'agent';
+	readonly conversation_id: string;
+	readonly hook_event_name: 'sessionStart';
+	readonly cursor_version?: string;
+	readonly workspace_roots?: readonly string[];
+	readonly user_email?: string | null;
+}
+
+export interface IClaudeCursorSessionStartResult {
+	readonly additionalContext?: string;
+	readonly env?: Readonly<Record<string, string>>;
+}
+
+export async function collectClaudeCursorSessionStartCommands(workspaceFolder: string | readonly string[] | undefined, userHome: string = homedir()): Promise<readonly ICursorCompatHookCommand[]> {
+	const files: { readonly path: string; readonly cwd: string }[] = [];
+	const workspaceFolders = (Array.isArray(workspaceFolder) ? workspaceFolder : workspaceFolder ? [workspaceFolder] : [])
+		.map(folder => folder.trim())
+		.filter(Boolean);
+	for (const folder of workspaceFolders) {
+		files.push({ path: join(folder, '.cursor', 'hooks.json'), cwd: folder });
+		files.push({ path: join(folder, '.nexuside', 'hooks.json'), cwd: folder });
+	}
+	files.push({ path: join(userHome, '.cursor', 'hooks.json'), cwd: join(userHome, '.cursor') });
+
+	const commands: ICursorCompatHookCommand[] = [];
+	const seen = new Set<string>();
+	for (const file of files) {
+		if (seen.has(file.path)) {
+			continue;
+		}
+		seen.add(file.path);
+		for (const command of await readSessionStartCommands(file.path)) {
+			commands.push({ command, cwd: file.cwd });
+		}
+	}
+	return commands;
+}
+
+async function readSessionStartCommands(filePath: string): Promise<readonly string[]> {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(await fs.readFile(filePath, 'utf8'));
+	} catch {
+		return [];
+	}
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return [];
+	}
+	const hooks = (raw as { hooks?: unknown }).hooks;
+	if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) {
+		return [];
+	}
+	const entries = (hooks as { sessionStart?: unknown }).sessionStart;
+	if (!Array.isArray(entries)) {
+		return [];
+	}
+	const commands: string[] = [];
+	for (const entry of entries) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+			continue;
+		}
+		const command = (entry as { command?: unknown }).command;
+		if (typeof command === 'string' && command.trim()) {
+			commands.push(command);
+		}
+	}
+	return commands;
+}
+
+/**
+ * Runs Cursor sessionStart commands. Fail-open on crash/timeout/non-schema
+ * output. `additional_context` and string `env` are kept for the session.
+ */
+export async function runClaudeCursorSessionStartHooks(
+	commands: readonly (string | ICursorCompatHookCommand)[],
+	input: IClaudeCursorSessionStartInput,
+	runCommand?: (command: string, stdin: string, cwd?: string) => Promise<string>,
+): Promise<IClaudeCursorSessionStartResult> {
+	if (!commands.length) {
+		return {};
+	}
+	const stdin = JSON.stringify(input);
+	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, cwd));
+	const contexts: string[] = [];
+	const env: Record<string, string> = {};
+	for (const entry of commands) {
+		const command = typeof entry === 'string' ? entry : entry.command;
+		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
+		try {
+			const output = await runner(command, stdin, cwd);
+			if (!output.trim()) {
+				continue;
+			}
+			const parsed = JSON.parse(output) as { additional_context?: unknown; additionalContext?: unknown; env?: unknown };
+			const context = typeof parsed.additional_context === 'string' ? parsed.additional_context : typeof parsed.additionalContext === 'string' ? parsed.additionalContext : undefined;
+			if (context?.trim()) {
+				contexts.push(context.trim());
+			}
+			if (parsed.env && typeof parsed.env === 'object' && !Array.isArray(parsed.env)) {
+				for (const [key, value] of Object.entries(parsed.env as Record<string, unknown>)) {
+					if (typeof value === 'string') {
+						env[key] = value;
+					}
+				}
+			}
+		} catch {
+			// Fail-open: sessionStart never blocks session creation.
+		}
+	}
+	return {
+		...(contexts.length ? { additionalContext: contexts.join('\n\n') } : {}),
+		...(Object.keys(env).length ? { env } : {}),
+	};
+}
+
+function cursorProjectDirEnvFromStdin(stdin: string): Record<string, string> | undefined {
+	try {
+		const parsed = JSON.parse(stdin) as { workspace_roots?: unknown };
+		if (Array.isArray(parsed.workspace_roots) && typeof parsed.workspace_roots[0] === 'string' && parsed.workspace_roots[0].trim()) {
+			const dir = parsed.workspace_roots[0];
+			return {
+				CURSOR_PROJECT_DIR: dir,
+				CLAUDE_PROJECT_DIR: dir,
+			};
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return undefined;
+}
+
+function cursorVersionEnv(): Record<string, string> | undefined {
+	if (typeof product.version === 'string' && product.version.trim()) {
+		return { CURSOR_VERSION: product.version };
+	}
+	return undefined;
+}
+
+function runShellCommand(command: string, stdin: string, cwd?: string): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
+		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
+		const child = spawn(shell, shellArgs, {
+			...(cwd ? { cwd } : {}),
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorVersionEnv() },
+			stdio: ['pipe', 'pipe', 'pipe'],
+			timeout: 30_000,
+		});
+		let stdout = '';
+		let stderr = '';
+		child.stdout.on('data', (data: Buffer) => { stdout += data.toString(); });
+		child.stderr.on('data', (data: Buffer) => { stderr += data.toString(); });
+		child.stdin.on('error', () => { /* hooks may exit without reading stdin */ });
+		child.stdin.write(stdin);
+		child.stdin.end();
+		child.on('error', reject);
+		child.on('close', code => {
+			if (code === 0) {
+				resolve(stdout);
+			} else {
+				reject(new Error(stderr || stdout || `exit ${code}`));
+			}
+		});
+	});
+}
