@@ -67,8 +67,8 @@ suite('New Cursor Hook command', () => {
 		const { instantiationService, fileService } = setup();
 		let openedUri: URI | undefined;
 		instantiationService.stub(IEditorService, {
-			openEditor: async input => {
-				openedUri = (input as { resource: URI }).resource;
+			openEditor: async (input: { resource: URI }) => {
+				openedUri = input.resource;
 				return undefined;
 			},
 		} as any);
@@ -88,8 +88,8 @@ suite('New Cursor Hook command', () => {
 
 		let openedUri: URI | undefined;
 		instantiationService.stub(IEditorService, {
-			openEditor: async input => {
-				openedUri = (input as { resource: URI }).resource;
+			openEditor: async (input: { resource: URI }) => {
+				openedUri = input.resource;
 				return undefined;
 			},
 		} as any);
