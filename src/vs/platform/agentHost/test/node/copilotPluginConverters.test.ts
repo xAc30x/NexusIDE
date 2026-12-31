@@ -15,7 +15,7 @@ import { FileService } from '../../../files/common/fileService.js';
 import { createInMemoryFileService } from '../../../files/test/common/inMemoryFileService.js';
 import { IMcpServerConfiguration, McpServerType } from '../../../mcp/common/mcpPlatformTypes.js';
 import { toCopilotMcpServerConfiguration } from '../../../mcp/common/mcpCopilotConfiguration.js';
-import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toCursorComposerMode, toSdkInstructionDirectories, toSdkMcpServers, toSdkCustomAgents, toSdkSessionCustomAgents, toSdkSkillDirectories, findRelocatedAgentName, parsedPluginsEqual, toSdkHooks, type IPluginAgentsForSdk } from '../../node/copilot/copilotPluginConverters.js';
+import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toCursorComposerMode, toCursorModelParams, toSdkInstructionDirectories, toSdkMcpServers, toSdkCustomAgents, toSdkSessionCustomAgents, toSdkSkillDirectories, findRelocatedAgentName, parsedPluginsEqual, toSdkHooks, type IPluginAgentsForSdk } from '../../node/copilot/copilotPluginConverters.js';
 import { PluginFormat, toParsedAgent, type IMcpServerDefinition, type INamedPluginResource, type IParsedHookGroup, type IParsedPlugin, type IParsedSkill } from '../../../agentPlugins/common/pluginParsers.js';
 import { CustomizationType, McpServerStatus, type HookCustomization, type McpServerCustomization, type SkillCustomization } from '../../common/state/protocol/state.js';
 
@@ -2147,6 +2147,98 @@ suite('copilotPluginConverters', () => {
 
 			const ids = readFileSync(logPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { model_id: string }).model_id);
 			assert.deepStrictEqual(ids, ['gpt-5', 'claude-sonnet']);
+		});
+
+		test('maps picker config onto Cursor model_params', () => {
+			assert.deepStrictEqual(toCursorModelParams({
+				config: { thinkingLevel: 'high', contextSize: 1000000 },
+			}), [
+				{ id: 'thinking', value: 'true' },
+				{ id: 'effort', value: 'high' },
+				{ id: 'context', value: '1000000' },
+			]);
+			assert.deepStrictEqual(toCursorModelParams({
+				config: { reasoningEffort: 'none', contextTier: 'long_context' },
+			}), [
+				{ id: 'thinking', value: 'false' },
+				{ id: 'effort', value: 'none' },
+				{ id: 'context', value: 'long_context' },
+			]);
+			assert.strictEqual(toCursorModelParams({}), undefined);
+		});
+
+		test('PreToolUse receives Cursor common stdin model_params', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-model-params-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-model-params-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, {
+				modelParams: [
+					{ id: 'thinking', value: 'true' },
+					{ id: 'effort', value: 'high' },
+					{ id: 'context', value: '1000000' },
+				],
+			});
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { model_params: Array<{ id: string; value: string }> };
+			assert.deepStrictEqual(parsed.model_params, [
+				{ id: 'thinking', value: 'true' },
+				{ id: 'effort', value: 'high' },
+				{ id: 'context', value: '1000000' },
+			]);
+		});
+
+		test('PreToolUse reads the current Cursor common stdin model_params', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-live-model-params-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-live-model-params-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').appendFileSync(${JSON.stringify(logPath)}, stdin + '\\n');
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let modelParams = [{ id: 'effort', value: 'low' }];
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { modelParams: () => modelParams });
+			const input = {
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			};
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+			modelParams = [{ id: 'effort', value: 'high' }];
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+
+			const efforts = readFileSync(logPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { model_params: Array<{ id: string; value: string }> }).model_params[0].value);
+			assert.deepStrictEqual(efforts, ['low', 'high']);
 		});
 
 		test('SessionStart receives Cursor common stdin fields', async () => {
