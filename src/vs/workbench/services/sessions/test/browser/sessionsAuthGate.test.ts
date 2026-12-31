@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { isWeb } from '../../../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { ConditionalAuthState, conditionalAuthState, resolveSignedOutWindowGate, shouldShowGitHubWorkspaceGroupSignIn, SignedOutWindowGate } from '../../browser/sessionsAuthGate.js';
+import { canSkipAgentsGitHubSignInDialog, ConditionalAuthState, conditionalAuthState, resolveSignedOutWindowGate, shouldShowGitHubWorkspaceGroupSignIn, SignedOutWindowGate } from '../../browser/sessionsAuthGate.js';
 import { SessionTypeAuthRequirement } from '../../common/session.js';
 
 suite('Sessions - Auth Gate', () => {
@@ -28,6 +28,31 @@ suite('Sessions - Auth Gate', () => {
 			allRequireGitHub: SignedOutWindowGate.ForceGitHubSignIn,
 			nativeProvider: isWeb ? SignedOutWindowGate.ForceGitHubSignIn : SignedOutWindowGate.Proceed,
 			nativeProviderInitializing: isWeb ? SignedOutWindowGate.ForceGitHubSignIn : SignedOutWindowGate.Proceed,
+		});
+	});
+
+	test('Agents sign-in dialog skips when Claude is ready or Codex can initialize without GitHub', () => {
+		assert.deepStrictEqual({
+			claudeReady: canSkipAgentsGitHubSignInDialog([
+				{ authRequirement: SessionTypeAuthRequirement.GitHub },
+				{ authRequirement: SessionTypeAuthRequirement.None },
+			]),
+			codexInit: canSkipAgentsGitHubSignInDialog([
+				{ authRequirement: SessionTypeAuthRequirement.GitHub, initializationOnSelection: { canInitializeWithoutGitHub: true } },
+			]),
+			onlyGitHub: canSkipAgentsGitHubSignInDialog([
+				{ authRequirement: SessionTypeAuthRequirement.GitHub },
+			]),
+			unusableOnly: canSkipAgentsGitHubSignInDialog([
+				{ authRequirement: SessionTypeAuthRequirement.Unusable },
+			]),
+			empty: canSkipAgentsGitHubSignInDialog([]),
+		}, {
+			claudeReady: true,
+			codexInit: true,
+			onlyGitHub: false,
+			unusableOnly: false,
+			empty: false,
 		});
 	});
 
