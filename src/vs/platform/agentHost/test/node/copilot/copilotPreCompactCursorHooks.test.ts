@@ -1,0 +1,57 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import { join } from '../../../../../base/common/path.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import {
+	collectPreCompactCommands,
+	contextUsagePercent,
+	runPreCompactHooks,
+	toCursorPreCompactTrigger,
+} from '../../../node/copilot/copilotPreCompactCursorHooks.js';
+
+suite('copilotPreCompactCursorHooks', () => {
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('collects preCompact from project and user hooks.json', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-precompact-hooks-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-precompact-home-'));
+		await fs.mkdir(join(root, '.cursor'), { recursive: true });
+		await fs.mkdir(join(home, '.cursor'), { recursive: true });
+		await fs.writeFile(join(root, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { preCompact: [{ command: '.cursor/hooks/log-compact.sh' }] },
+		}), 'utf8');
+		await fs.writeFile(join(home, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { preCompact: [{ command: '~/.cursor/hooks/user-compact.sh' }] },
+		}), 'utf8');
+
+		assert.deepStrictEqual(
+			await collectPreCompactCommands(root, home),
+			['.cursor/hooks/log-compact.sh', '~/.cursor/hooks/user-compact.sh'],
+		);
+	});
+
+	test('runPreCompactHooks concatenates user_message and fails open', async () => {
+		const input = { trigger: 'auto' as const, context_usage_percent: 90 };
+		assert.deepStrictEqual(await runPreCompactHooks([], input, async () => ''), {});
+		assert.deepStrictEqual(
+			await runPreCompactHooks(['a', 'b'], input, async (cmd) => JSON.stringify({ user_message: cmd === 'a' ? 'one' : 'two' })),
+			{ userMessage: 'one\ntwo' },
+		);
+		assert.deepStrictEqual(await runPreCompactHooks(['hook'], input, async () => { throw new Error('boom'); }), {});
+	});
+
+	test('maps compaction trigger and usage percent for Cursor stdin', () => {
+		assert.strictEqual(toCursorPreCompactTrigger('manual'), 'manual');
+		assert.strictEqual(toCursorPreCompactTrigger('threshold'), 'auto');
+		assert.strictEqual(toCursorPreCompactTrigger(undefined), 'auto');
+		assert.strictEqual(contextUsagePercent(85_000, 100_000), 85);
+		assert.strictEqual(contextUsagePercent(undefined, 100_000), undefined);
+	});
+});
