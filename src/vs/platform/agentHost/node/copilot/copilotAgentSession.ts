@@ -3852,7 +3852,7 @@ export class CopilotAgentSession extends Disposable {
 			...(generationId ? { generation_id: generationId } : {}),
 			transcript_path: transcriptPath,
 			user_email: this._cursorHookUserEmail ?? null,
-		});
+		}, undefined, isCursorRemoteConnectionKind(this.currentTurnClientContext?.connectionKind ?? this._cursorHookConnectionKind));
 		if (result.userMessage) {
 			this._logService.info(`[Copilot:${this.sessionId}] preCompact user_message: ${result.userMessage}`);
 		}

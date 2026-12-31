@@ -101,16 +101,18 @@ export interface IPreCompactHookResult {
 export async function runPreCompactHooks(
 	commands: readonly string[],
 	input: IPreCompactHookInput,
-	runCommand: (command: string, stdin: string) => Promise<string> = runShellCommand,
+	runCommand?: (command: string, stdin: string) => Promise<string>,
+	codeRemote?: boolean,
 ): Promise<IPreCompactHookResult> {
 	if (!commands.length) {
 		return {};
 	}
 	const stdin = JSON.stringify(input);
+	const runner = runCommand ?? ((command, hookStdin) => runShellCommand(command, hookStdin, codeRemote));
 	const userMessages: string[] = [];
 	for (const command of commands) {
 		try {
-			const output = await runCommand(command, stdin);
+			const output = await runner(command, stdin);
 			if (!output.trim()) {
 				continue;
 			}
@@ -184,12 +186,16 @@ function cursorVersionEnv(): Record<string, string> | undefined {
 	return undefined;
 }
 
-function runShellCommand(command: string, stdin: string): Promise<string> {
+function cursorCodeRemoteEnv(codeRemote?: boolean): Record<string, string> | undefined {
+	return codeRemote ? { CURSOR_CODE_REMOTE: 'true' } : undefined;
+}
+
+function runShellCommand(command: string, stdin: string, codeRemote?: boolean): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
-			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...cursorVersionEnv() },
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...cursorCodeRemoteEnv(codeRemote), ...cursorVersionEnv() },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});

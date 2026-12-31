@@ -359,6 +359,44 @@ suite('copilotPreCompactCursorHooks', () => {
 		}
 	});
 
+	test('runPreCompactHooks sets CURSOR_CODE_REMOTE in a remote workspace', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-compact-code-remote-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
+		try {
+			await runPreCompactHooks(
+				[`node ${scriptPath}`],
+				{ trigger: 'auto' },
+				undefined,
+				true,
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'true');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runPreCompactHooks omits CURSOR_CODE_REMOTE for a local workspace', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-compact-code-remote-local-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_CODE_REMOTE') ? 'set' : 'unset');\n`);
+		try {
+			await runPreCompactHooks(
+				[`node ${scriptPath}`],
+				{ trigger: 'auto' },
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'unset');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('maps compaction trigger and usage percent for Cursor stdin', () => {
 		assert.strictEqual(toCursorPreCompactTrigger('manual'), 'manual');
 		assert.strictEqual(toCursorPreCompactTrigger('threshold'), 'auto');
