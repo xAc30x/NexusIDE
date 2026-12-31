@@ -73,4 +73,31 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 			'b:{"text":"think","duration_ms":42}',
 		]);
 	});
+
+	test('runAfterAgentThoughtHooks forwards Cursor common stdin fields', async () => {
+		const seen: string[] = [];
+		await runAfterAgentThoughtHooks(
+			['thought'],
+			{
+				text: 'think',
+				duration_ms: 7,
+				conversation_id: 'conv-9',
+				hook_event_name: 'afterAgentThought',
+				cursor_version: '1.2.3',
+				workspace_roots: ['/ws'],
+			},
+			async (_cmd, stdin) => {
+				seen.push(stdin);
+				return '';
+			},
+		);
+		assert.deepStrictEqual(JSON.parse(seen[0]), {
+			text: 'think',
+			duration_ms: 7,
+			conversation_id: 'conv-9',
+			hook_event_name: 'afterAgentThought',
+			cursor_version: '1.2.3',
+			workspace_roots: ['/ws'],
+		});
+	});
 });
