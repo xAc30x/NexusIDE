@@ -19,7 +19,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from the t
 | Save Plan to Workspace | Done | Plan review **Save to Workspace** copies into `.cursor/plans` without overwriting (`plan-2.md`); command palette finds the current plan or says there is none |
 | Debug mode | Done | Builtin Debug mode; host debug-loop instructions; `.nexuside/debug-logs/` |
 | Shift+Tab mode cycle | Done | Shift+Tab in chat input cycles Agent → Plan → Debug → Ask; Debug is a builtin mode |
-| Mode-specific context | Partial | Debug: new chat when crossing Debug with history (host debug-loop + logs stay isolated); Plan: new chat when crossing Plan with history |
+| Mode-specific context | Done | Cursor isolates Agent / Ask / Plan / Debug context: new chat when crossing Debug, Plan, or Ask with history (host debug-loop + logs stay isolated) |
 | Ctrl/Cmd+L open chat | Done | NexusIDE keybinding outside a chat session; beats Expand Line Selection; inside the chat, upstream New Chat keeps Ctrl/Cmd+L (DEV-14) |
 | Ctrl/Cmd+I open Agent | Done | Binds registered `workbench.action.chat.openagent`; beats Inline Chat; yields chat-input dictation |
 | Ctrl/Cmd+Shift+L add selection | Done | NexusIDE keybinding; beats Select All Occurrences while editor text focused |

@@ -60,6 +60,7 @@ import { IChatModel, IChatResponseModel } from '../../common/model/chatModel.js'
 import { ChatMode, IChatMode } from '../../common/chatModes.js';
 import { needsDebugModeContextIsolation } from '../../common/nexusDebugMode.js';
 import { needsPlanModeContextIsolation } from '../../common/nexusPlanMode.js';
+import { needsAskModeContextIsolation } from '../../common/nexusAskMode.js';
 import { agentReg } from '../../common/requestParser/chatRequestParser.js';
 import { ElicitationState, IChatService, IChatToolInvocation } from '../../common/chatService/chatService.js';
 import { ISCMHistoryItemChangeRangeVariableEntry, ISCMHistoryItemChangeVariableEntry } from '../../common/attachments/chatVariableEntries.js';
@@ -1899,7 +1900,7 @@ export async function handleCurrentEditingSession(model: IChatModel, phrase: str
 /**
  * Returns whether we can switch the agent, based on whether the user had to agree to clear the session, false to cancel.
  *
- * Optional `fromModeId` / `toModeId` enable Cursor-shaped Debug and Plan context isolation:
+ * Optional `fromModeId` / `toModeId` enable Cursor-shaped Debug, Plan, and Ask context isolation:
  * Plan/Debug share {@link ChatModeKind.Agent}, so kind alone cannot detect crossing those modes.
  */
 export async function handleModeSwitch(
@@ -1992,6 +1993,19 @@ async function confirmModeSwitch(
 			title: localize('planMode.newSession', "Start new session?"),
 			message: localize('planMode.newSessionMessage', "Plan Mode keeps its own context. Switching modes starts a new chat so planning and implementation do not mix. Continue?"),
 			primaryButton: localize('planMode.newSession.confirm', "Yes"),
+			type: 'info'
+		});
+		if (!confirmation.confirmed) {
+			return false;
+		}
+		return { needToClearSession: true };
+	}
+
+	if (fromModeId && toModeId && needsAskModeContextIsolation(fromModeId, toModeId, requestCount)) {
+		const confirmation = await dialogService.confirm({
+			title: localize('askMode.newSession', "Start new session?"),
+			message: localize('askMode.newSessionMessage', "Ask Mode keeps its own context. Switching modes starts a new chat so read-only questions and implementation do not mix. Continue?"),
+			primaryButton: localize('askMode.newSession.confirm', "Yes"),
 			type: 'info'
 		});
 		if (!confirmation.confirmed) {
