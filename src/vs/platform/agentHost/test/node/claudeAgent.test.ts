@@ -4188,6 +4188,31 @@ suite('ClaudeAgent', () => {
 		assert.ok(typeof stdin.duration_ms === 'number');
 	});
 
+	test('thinking block stop skips Cursor afterAgentThought when matcher is not AgentThought', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/thought-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('thought-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterAgentThought: [{ command: 'node thought-hook.cjs', matcher: 'Stop' }] },
+		}), 'utf8');
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		const sessionId = created.sdkSessionId;
+		sdk.nextQueryMessages = [
+			makeSystemInitMessage(sessionId),
+			makeStreamEvent(sessionId, makeMessageStart()),
+			makeStreamEvent(sessionId, makeContentBlockStartThinking(0)),
+			makeStreamEvent(sessionId, makeThinkingDelta(0, 'let me think')),
+			makeStreamEvent(sessionId, makeContentBlockStop(0)),
+			makeStreamEvent(sessionId, makeMessageStop()),
+			makeResultSuccess(sessionId),
+		];
+		await agent.chats.sendMessage(defaultChatUri(created.session), 'hi', undefined, undefined, 'turn-1', undefined, undefined, chatContext(defaultChatUri(created.session)));
+		await timeout(80);
+		await assert.rejects(() => fs.readFile(`${workspace}/thought-stdin.json`, 'utf8'));
+	});
+
 	test('result emits ChatUsage immediately before ChatTurnComplete', async () => {
 		// Phase 6 §5.1 Test 8 + §4 mapping table. The protocol contract
 		// requires usage to be reported BEFORE the turn is marked

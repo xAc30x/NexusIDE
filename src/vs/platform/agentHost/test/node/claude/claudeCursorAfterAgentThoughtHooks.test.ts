@@ -53,6 +53,63 @@ suite('claudeCursorAfterAgentThoughtHooks', () => {
 		);
 	});
 
+	test('collects afterAgentThought matcher from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-thought-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-thought-matcher-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { afterAgentThought: [{ command: '.cursor/hooks/thought.sh', matcher: 'AgentThought' }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorAfterAgentThoughtCommands(workspace, home),
+			[{ command: '.cursor/hooks/thought.sh', cwd: workspace, matcher: 'AgentThought' }],
+		);
+	});
+
+	test('runClaudeCursorAfterAgentThoughtHooks skips a matcher that is not AgentThought', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-thought-matcher-skip-'));
+		const scriptPath = join(dir, 'stdin.cjs');
+		const logPath = join(dir, 'stdin.json');
+		writeFileSync(scriptPath, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync(${JSON.stringify(logPath)}, data));\n`);
+		try {
+			await runClaudeCursorAfterAgentThoughtHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'Stop' }],
+				{
+					text: 'plan the edit',
+					duration_ms: 12,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'afterAgentThought',
+				},
+			);
+			await assert.rejects(() => fs.readFile(logPath, 'utf8'));
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorAfterAgentThoughtHooks runs an AgentThought matcher', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-thought-matcher-run-'));
+		const scriptPath = join(dir, 'stdin.cjs');
+		const logPath = join(dir, 'stdin.json');
+		writeFileSync(scriptPath, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync(${JSON.stringify(logPath)}, data));\n`);
+		try {
+			await runClaudeCursorAfterAgentThoughtHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'AgentThought' }],
+				{
+					text: 'plan the edit',
+					duration_ms: 12,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'afterAgentThought',
+				},
+			);
+			assert.strictEqual(JSON.parse(await fs.readFile(logPath, 'utf8')).text, 'plan the edit');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('ClaudeCursorThoughtTracker aggregates thinking text until the block stops', () => {
 		const tracker = new ClaudeCursorThoughtTracker();
 		assert.strictEqual(tracker.observe(makeStreamEvent('s1', makeMessageStart())), undefined);
