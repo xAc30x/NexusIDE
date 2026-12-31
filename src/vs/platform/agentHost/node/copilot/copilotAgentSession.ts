@@ -3827,6 +3827,7 @@ export class CopilotAgentSession extends Disposable {
 		this._cursorPreCompactCount++;
 		const data = e.data;
 		const model = this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id;
+		const modelParams = toCursorModelParams(this._appliedModelSelection ?? this._requestedModel);
 		const generationId = this.currentTurnId;
 		const transcriptPath = URI.joinPath(this._copilotHomeService.home, SESSION_STATE_DIRECTORY, this.sessionId, 'events.jsonl').fsPath;
 		const result = await runPreCompactHooks(commands, {
@@ -3840,6 +3841,7 @@ export class CopilotAgentSession extends Disposable {
 			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
 			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
 			...(model ? { model, model_id: model } : {}),
+			...(modelParams ? { model_params: modelParams } : {}),
 			...(generationId ? { generation_id: generationId } : {}),
 			transcript_path: transcriptPath,
 		});

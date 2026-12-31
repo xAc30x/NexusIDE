@@ -124,6 +124,37 @@ suite('copilotPreCompactCursorHooks', () => {
 		});
 	});
 
+	test('runPreCompactHooks forwards Cursor common stdin model_params', async () => {
+		const seen: string[] = [];
+		await runPreCompactHooks(
+			['compact'],
+			{
+				trigger: 'auto',
+				context_usage_percent: 90,
+				conversation_id: 'conv-9',
+				hook_event_name: 'preCompact',
+				model_params: [
+					{ id: 'thinking', value: 'true' },
+					{ id: 'effort', value: 'high' },
+				],
+			},
+			async (_cmd, stdin) => {
+				seen.push(stdin);
+				return '';
+			},
+		);
+		assert.deepStrictEqual(JSON.parse(seen[0]), {
+			trigger: 'auto',
+			context_usage_percent: 90,
+			conversation_id: 'conv-9',
+			hook_event_name: 'preCompact',
+			model_params: [
+				{ id: 'thinking', value: 'true' },
+				{ id: 'effort', value: 'high' },
+			],
+		});
+	});
+
 	test('runPreCompactHooks forwards Cursor common stdin generation_id', async () => {
 		const seen: string[] = [];
 		await runPreCompactHooks(
