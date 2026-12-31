@@ -619,12 +619,18 @@ function executeHookCommandResult(
  * Cursor `stop` and `subagentStop` plugin hooks run from the workspace root.
  * Other plugin hooks keep the plugin install directory.
  */
+function sameHookFsPath(left: string, right: string): boolean {
+	const a = URI.file(left).fsPath;
+	const b = URI.file(right).fsPath;
+	return OS === OperatingSystem.Windows ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 function cursorPluginStopHookFromWorkspaceRoot(hook: IParsedHookCommand, workingDirectory: string | undefined): IParsedHookCommand {
 	const pluginRoot = hook.env?.CURSOR_PLUGIN_ROOT;
 	if (!pluginRoot || typeof workingDirectory !== 'string' || !workingDirectory.trim()) {
 		return hook;
 	}
-	if (hook.cwd && hook.cwd.fsPath !== pluginRoot) {
+	if (hook.cwd && !sameHookFsPath(hook.cwd.fsPath, pluginRoot)) {
 		return hook;
 	}
 	return { ...hook, cwd: URI.file(workingDirectory) };
