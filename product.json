@@ -215,6 +215,12 @@
 	],
 	"onboardingThemes": [
 		{
+			"id": "nexus-dark",
+			"label": "Nexus Dark",
+			"themeId": "Nexus Dark",
+			"type": "dark"
+		},
+		{
 			"id": "dark-2026",
 			"label": "Dark 2026",
 			"themeId": "Dark 2026",
