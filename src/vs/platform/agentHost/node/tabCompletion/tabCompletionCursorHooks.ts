@@ -235,8 +235,9 @@ function cursorTabHookStdin(hookEventName: CursorTabHookName, input: object, com
 
 /**
  * Cursor injects {@code CURSOR_PROJECT_DIR} and {@code CLAUDE_PROJECT_DIR}
- * from the first workspace root on Tab hook stdin, and always injects
- * {@code CURSOR_VERSION} from the product version.
+ * from the first workspace root on Tab hook stdin, always injects
+ * {@code CURSOR_VERSION} from the product version, and injects
+ * {@code CURSOR_USER_EMAIL} when stdin {@code user_email} is available.
  */
 function cursorTabHookEnv(stdin: string): NodeJS.ProcessEnv {
 	const env = { ...process.env };
@@ -244,13 +245,18 @@ function cursorTabHookEnv(stdin: string): NodeJS.ProcessEnv {
 		env.CURSOR_VERSION = product.version;
 	}
 	try {
-		const parsed = JSON.parse(stdin) as { workspace_roots?: unknown };
+		const parsed = JSON.parse(stdin) as { workspace_roots?: unknown; user_email?: unknown };
 		const root = Array.isArray(parsed.workspace_roots) && typeof parsed.workspace_roots[0] === 'string'
 			? parsed.workspace_roots[0].trim()
 			: '';
 		if (root) {
 			env.CURSOR_PROJECT_DIR = root;
 			env.CLAUDE_PROJECT_DIR = root;
+		}
+		if (typeof parsed.user_email === 'string' && parsed.user_email.trim()) {
+			env.CURSOR_USER_EMAIL = parsed.user_email;
+		} else {
+			delete env.CURSOR_USER_EMAIL;
 		}
 	} catch {
 		// Non-JSON stdin is fine.
