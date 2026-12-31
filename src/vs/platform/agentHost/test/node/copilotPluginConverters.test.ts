@@ -2464,6 +2464,50 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(readFileSync(logPath, 'utf8'), '/copilot-home/session-state/sess-1/events.jsonl');
 		});
 
+		test('Hook processes receive CURSOR_USER_EMAIL from stdin user_email', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-user-email-env-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-user-email-env-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_USER_EMAIL || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { userEmail: 'dev@example.com' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'dev@example.com');
+		});
+
+		test('Hook processes omit CURSOR_USER_EMAIL when stdin user_email is null', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-user-email-env-null-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-user-email-env-null-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_USER_EMAIL') ? 'set' : 'unset');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)]);
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'unset');
+		});
+
 		test('Hook processes receive CURSOR_VERSION from product version', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
