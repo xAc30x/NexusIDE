@@ -2054,6 +2054,36 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(ids, ['turn-1', 'turn-2']);
 		});
 
+		test('PreToolUse receives Cursor common stdin transcript_path', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-transcript-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-transcript-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { transcriptPath: '/copilot-home/session-state/sess-1/events.jsonl' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { transcript_path: string };
+			assert.strictEqual(parsed.transcript_path, '/copilot-home/session-state/sess-1/events.jsonl');
+		});
+
 		test('SessionStart receives Cursor common stdin fields', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
