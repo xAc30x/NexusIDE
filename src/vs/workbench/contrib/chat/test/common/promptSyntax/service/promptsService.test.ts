@@ -1254,6 +1254,7 @@ suite('PromptsService', () => {
 				env: {
 					EXISTING: 'value',
 					CLAUDE_PLUGIN_ROOT: pluginUri.fsPath,
+					CURSOR_PLUGIN_ROOT: pluginUri.fsPath,
 				},
 			}]);
 		});
@@ -1282,6 +1283,7 @@ suite('PromptsService', () => {
 				env: {
 					EXISTING: 'value',
 					PLUGIN_ROOT: pluginUri.fsPath,
+					CURSOR_PLUGIN_ROOT: pluginUri.fsPath,
 				},
 			}]);
 		});
@@ -1301,6 +1303,7 @@ suite('PromptsService', () => {
 				env: {
 					EXISTING: 'value',
 					PLUGIN_ROOT: pluginUri.fsPath,
+					CURSOR_PLUGIN_ROOT: pluginUri.fsPath,
 				},
 			}]);
 		});
@@ -1320,6 +1323,7 @@ suite('PromptsService', () => {
 				env: {
 					EXISTING: 'value',
 					PLUGIN_ROOT: pluginUri.fsPath,
+					CURSOR_PLUGIN_ROOT: pluginUri.fsPath,
 				},
 			}]);
 		});

@@ -2621,6 +2621,44 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(readFileSync(logPath, 'utf8'), '/ws/my-project\n/ws/my-project');
 		});
 
+		test('Plugin hook processes receive CURSOR_PLUGIN_ROOT from the plugin install directory', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-plugin-root-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-plugin-root-${stamp}.log`;
+			const pluginRoot = '/plugins/example';
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([{
+				...makeHookGroup('SessionStart', `node ${scriptPath}`),
+				commands: [{ command: `node ${scriptPath}`, env: { PLUGIN_ROOT: pluginRoot, CURSOR_PLUGIN_ROOT: pluginRoot } }],
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), pluginRoot);
+		});
+
+		test('Project hook processes omit CURSOR_PLUGIN_ROOT', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-plugin-root-omit-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-plugin-root-omit-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_PLUGIN_ROOT') ? 'set' : 'unset');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'unset');
+		});
+
 		test('Hook processes receive CURSOR_TRANSCRIPT_PATH from stdin transcript_path', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();

@@ -672,6 +672,8 @@ function interpolateHookCommandRoot(hook: Record<string, unknown>, pluginUri: UR
 	result.env = {
 		...(result.env && typeof result.env === 'object' && !Array.isArray(result.env) ? result.env : {}),
 		[root.envVar]: fsPath,
+		// Cursor plugin hooks receive the install directory as CURSOR_PLUGIN_ROOT.
+		CURSOR_PLUGIN_ROOT: fsPath,
 	};
 	return result;
 }
