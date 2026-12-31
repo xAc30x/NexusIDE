@@ -872,6 +872,17 @@ suite('copilotPluginConverters', () => {
 			return { command, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
 		}
 
+		/**
+		 * Crash hook without `node -e`: Windows cmd.exe treats `(1)` as grouping,
+		 * so inline `process.exit(1)` never actually fails the process.
+		 */
+		function crashHookCmd(): { command: string; cleanup: () => void } {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const filePath = `${dir}/vscode-test-hook-crash-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`;
+			writeFileSync(filePath, `process.exit(1);\n`);
+			return { command: `node ${filePath}`, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
+		}
+
 		test('onUserPromptTransformed returns the replacement prompt', async () => {
 			const expected = { modifiedTransformedPrompt: 'Host context with plugin guidance' };
 			const { command, cleanup } = echoJsonCmd(expected);
@@ -1126,9 +1137,11 @@ suite('copilotPluginConverters', () => {
 		});
 
 		test('BeforeShellExecution failClosed denies when the hook crashes', async () => {
+			const { command, cleanup } = crashHookCmd();
+			disposables.add(toDisposable(() => cleanup()));
 			const hooks = toSdkHooks([{
 				type: 'BeforeShellExecution',
-				commands: [{ command: 'node -e "process.exit(1)"', failClosed: true }],
+				commands: [{ command, failClosed: true }],
 				uri: URI.file('/plugin/hooks.json'),
 				originalId: 'BeforeShellExecution',
 				customization: stubHookCustomization('BeforeShellExecution'),
@@ -1142,7 +1155,9 @@ suite('copilotPluginConverters', () => {
 		});
 
 		test('BeforeShellExecution without failClosed stays open when the hook crashes', async () => {
-			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', 'node -e "process.exit(1)"')]);
+			const { command, cleanup } = crashHookCmd();
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
 			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
 
 			assert.strictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), undefined);
