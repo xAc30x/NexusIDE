@@ -44,6 +44,24 @@ suite('AgentHostWorkspaceOpenService', () => {
 		});
 	});
 
+	test('re-runs workspaceOpen when the workspace folder set changes', async () => {
+		const first = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-a-'));
+		const second = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-b-'));
+		const seen: string[][] = [];
+		const service = createService({
+			trust: { enabled: true, trustedUris: [URI.file(first).toString(), URI.file(second).toString()] },
+			run: async (_commands, common) => {
+				seen.push([...(common as { workspace_roots: string[] }).workspace_roots]);
+			},
+		});
+
+		await service.notifyWorkspaceOpen({ workspaceRoots: [first] });
+		await service.notifyWorkspaceOpen({ workspaceRoots: [first] });
+		await service.notifyWorkspaceOpen({ workspaceRoots: [first, second] });
+
+		assert.deepStrictEqual(seen, [[first], [first, second]]);
+	});
+
 	test('skips workspaceOpen when a root is untrusted or there are no folders', async () => {
 		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-'));
 		let ran = 0;

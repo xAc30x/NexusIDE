@@ -25,8 +25,8 @@ export interface IAgentHostWorkspaceOpenRequest {
 }
 
 /**
- * Fires Cursor {@code workspaceOpen} when the IDE opens a trusted workspace.
- * Independent of Copilot SessionHooks.
+ * Fires Cursor {@code workspaceOpen} when the IDE opens a trusted workspace
+ * and when the workspace folder set changes. Independent of Copilot SessionHooks.
  */
 export interface IAgentHostWorkspaceOpenService {
 	readonly _serviceBrand: undefined;
@@ -38,6 +38,7 @@ export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenSer
 	declare readonly _serviceBrand: undefined;
 
 	private _lastFiredKey: string | undefined;
+	private _queue: Promise<void> = Promise.resolve();
 
 	constructor(
 		@IAgentConfigurationService private readonly _configurationService: IAgentConfigurationService,
@@ -48,7 +49,13 @@ export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenSer
 		private readonly _runHooks: typeof runCursorWorkspaceOpenHooks = runCursorWorkspaceOpenHooks,
 	) { }
 
-	async notifyWorkspaceOpen(request: IAgentHostWorkspaceOpenRequest, connectionKind?: string): Promise<void> {
+	notifyWorkspaceOpen(request: IAgentHostWorkspaceOpenRequest, connectionKind?: string): Promise<void> {
+		const run = this._queue.then(() => this._notifyWorkspaceOpen(request, connectionKind));
+		this._queue = run.catch(() => { });
+		return run;
+	}
+
+	private async _notifyWorkspaceOpen(request: IAgentHostWorkspaceOpenRequest, connectionKind?: string): Promise<void> {
 		const roots = request.workspaceRoots.map(root => root.trim()).filter(Boolean);
 		if (!roots.length) {
 			return;
