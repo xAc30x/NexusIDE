@@ -954,10 +954,10 @@ export class SessionCustomizationDiscovery extends Disposable {
 			// Surface Cursor/NexusIDE hooks.json in inventory so they are not listed as "won't run".
 			// Execution is via SessionHooks handlers (see scanCursorCompatHooks), not hookDirectories.
 			const seenCursorIds = new Set<string>();
-			const trustedProjectRoot = this._hookWorkingDirectories.find(root => !untrustedRoots.some(untrusted => extUriBiasedIgnorePathCase.isEqual(untrusted, root)));
+			const trustedProjectRoots = this._hookWorkingDirectories.filter(root => !untrustedRoots.some(untrusted => extUriBiasedIgnorePathCase.isEqual(untrusted, root)));
 			throwIfCancelled(token);
 			const cursorGroups = await raceCancellationError(
-				scanCursorCompatHooks(trustedProjectRoot, this._userHome, this._fileService),
+				scanCursorCompatHooks(trustedProjectRoots.length ? trustedProjectRoots : undefined, this._userHome, this._fileService),
 				token,
 			);
 			for (const group of cursorGroups) {
