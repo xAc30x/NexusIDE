@@ -69,4 +69,24 @@ suite('claudeCursorSessionStartHooks', () => {
 			env: { SESSION_FLAG: '1' },
 		});
 	});
+
+	test('runClaudeCursorSessionStartHooks forwards stdin user_email', async () => {
+		let stdin = '';
+		await runClaudeCursorSessionStartHooks(
+			['capture'],
+			{
+				session_id: 'sess-1',
+				is_background_agent: false,
+				composer_mode: 'agent',
+				conversation_id: 'sess-1',
+				hook_event_name: 'sessionStart',
+				user_email: 'dev@example.com',
+			},
+			async (_command, hookStdin) => {
+				stdin = hookStdin;
+				return '';
+			},
+		);
+		assert.strictEqual(JSON.parse(stdin).user_email, 'dev@example.com');
+	});
 });
