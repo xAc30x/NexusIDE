@@ -38,6 +38,33 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 		);
 	});
 
+	test('collects afterAgentThought from every workspace root', async () => {
+		const first = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-a-'));
+		const second = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-b-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-home-'));
+		await fs.mkdir(join(first, '.cursor'), { recursive: true });
+		await fs.mkdir(join(second, '.nexuside'), { recursive: true });
+		await fs.mkdir(join(home, '.cursor'), { recursive: true });
+		await fs.writeFile(join(first, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { afterAgentThought: [{ command: '.cursor/hooks/thought-a.sh' }] },
+		}), 'utf8');
+		await fs.writeFile(join(second, '.nexuside', 'hooks.json'), JSON.stringify({
+			hooks: { afterAgentThought: [{ command: '.nexuside/hooks/thought-b.sh' }] },
+		}), 'utf8');
+		await fs.writeFile(join(home, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { afterAgentThought: [{ command: '~/.cursor/hooks/user-thought.sh' }] },
+		}), 'utf8');
+
+		assert.deepStrictEqual(
+			await collectAfterAgentThoughtCommands([first, second], home),
+			[
+				{ command: '.cursor/hooks/thought-a.sh', cwd: first },
+				{ command: '.nexuside/hooks/thought-b.sh', cwd: second },
+				{ command: '~/.cursor/hooks/user-thought.sh', cwd: join(home, '.cursor') },
+			],
+		);
+	});
+
 	test('collects only afterAgentThought hooks whose matcher matches AgentThought', async () => {
 		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-matcher-'));
 		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-matcher-home-'));
