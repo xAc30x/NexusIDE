@@ -62,7 +62,7 @@ import { McpServerType, type IMcpServerConfiguration } from '../../../mcp/common
 import { AgentHostGitHubMcpServerEnabledConfigKey, AgentHostHooksEnabledConfigKey, AgentHostWorkspaceTrustConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
 import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrust.js';
 import product from '../../../product/common/product.js';
-import { claudeSessionTranscriptPath, collectClaudeCursorSessionStartCommands, runClaudeCursorSessionStartHooks, toClaudeCursorModelParams } from './claudeCursorSessionStartHooks.js';
+import { claudeSessionTranscriptPath, collectClaudeCursorSessionStartCommands, isClaudeCursorRemoteConnectionKind, runClaudeCursorSessionStartHooks, toClaudeCursorModelParams } from './claudeCursorSessionStartHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -166,6 +166,14 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 	private _cursorSessionStartPromise: Promise<void> | undefined;
 	private _cursorSessionStartContext: string | undefined;
 	private _cursorSessionStartEnv: Readonly<Record<string, string>> | undefined;
+	private _cursorHookConnectionKind: string | undefined;
+
+	/** Records the client connection before sessionStart so a remote launch can set {@code CURSOR_CODE_REMOTE}. */
+	recordCursorHookConnectionKind(kind: string | undefined): void {
+		if (kind) {
+			this._cursorHookConnectionKind = kind;
+		}
+	}
 
 	/** Env returned by Cursor `sessionStart`, kept for later Claude Cursor hook processes. */
 	get cursorSessionStartEnv(): Readonly<Record<string, string>> | undefined {
@@ -667,7 +675,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			...(toClaudeSdkModelId(this._provisionalModel) ? { model: toClaudeSdkModelId(this._provisionalModel), model_id: toClaudeSdkModelId(this._provisionalModel) } : {}),
 			...(toClaudeCursorModelParams(this._provisionalModel) ? { model_params: toClaudeCursorModelParams(this._provisionalModel) } : {}),
 			transcript_path: this._cursorSessionStartTranscriptPath(),
-		});
+		}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind));
 
 
 		this._cursorSessionStartContext = result.additionalContext;

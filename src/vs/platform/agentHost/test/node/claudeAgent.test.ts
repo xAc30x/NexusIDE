@@ -7708,6 +7708,111 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			home,
 		}));
 	});
+
+	test('materialize sets CURSOR_CODE_REMOTE for an SSH client connection', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-remote-`);
+		const logPath = `${workspace}/remote.log`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-start-remote-hook.cjs`, `require('fs').writeFileSync('remote.log', process.env.CURSOR_CODE_REMOTE || '');\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-remote-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-remote-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-remote-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-remote-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		session.recordCursorHookConnectionKind('ssh');
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-remote-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-remote-id')),
+		});
+		const deadline = Date.now() + 10000;
+		let remote: string | undefined;
+		while (remote === undefined && Date.now() < deadline) {
+			try {
+				remote = await fs.readFile(logPath, 'utf8');
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.strictEqual(remote, 'true');
+	});
+
+	test('first send records an SSH connection before Claude sessionStart', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-remote-send-`);
+		const logPath = `${workspace}/remote.log`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-start-remote-hook.cjs`, `require('fs').writeFileSync('remote.log', process.env.CURSOR_CODE_REMOTE || '');\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-remote-hook.cjs' }] },
+		}), 'utf8');
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		sdk.nextQueryMessages = [makeSystemInitMessage(created.sdkSessionId), makeResultSuccess(created.sdkSessionId)];
+		const chat = defaultChatUri(created.session);
+		await agent.chats.sendMessage(chat, 'hello', [URI.file(workspace)], undefined, 'turn-1', undefined, undefined, chatContext(chat, {
+			clientTelemetryContext: {
+				clientType: 'editor_window',
+				connectionKind: 'ssh',
+				transportKind: 'message_port',
+				hostLaunchKind: 'vscode_main_process',
+			} as IAgentChatContext['clientTelemetryContext'],
+		}));
+		const deadline = Date.now() + 10000;
+		let remote: string | undefined;
+		while (remote === undefined && Date.now() < deadline) {
+			try {
+				remote = await fs.readFile(logPath, 'utf8');
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.strictEqual(remote, 'true');
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {

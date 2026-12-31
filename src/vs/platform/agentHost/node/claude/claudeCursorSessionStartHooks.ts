@@ -174,16 +174,21 @@ async function readSessionStartCommands(filePath: string): Promise<readonly stri
  * Runs Cursor sessionStart commands. Fail-open on crash/timeout/non-schema
  * output. `additional_context` and string `env` are kept for the session.
  */
+export function isClaudeCursorRemoteConnectionKind(kind: string | undefined): boolean {
+	return kind === 'ssh' || kind === 'wsl' || kind === 'dev_container' || kind === 'remote_extension_host' || kind === 'dev_tunnel';
+}
+
 export async function runClaudeCursorSessionStartHooks(
 	commands: readonly (string | ICursorCompatHookCommand)[],
 	input: IClaudeCursorSessionStartInput,
 	runCommand?: (command: string, stdin: string, cwd?: string) => Promise<string>,
+	codeRemote?: boolean,
 ): Promise<IClaudeCursorSessionStartResult> {
 	if (!commands.length) {
 		return {};
 	}
 	const stdin = JSON.stringify(input);
-	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, cwd));
+	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, cwd, codeRemote));
 	const contexts: string[] = [];
 	const env: Record<string, string> = {};
 	for (const entry of commands) {
@@ -263,7 +268,7 @@ function cursorUserEmailEnvFromStdin(stdin: string): Record<string, string> | un
 	return undefined;
 }
 
-function runShellCommand(command: string, stdin: string, cwd?: string): Promise<string> {
+function runShellCommand(command: string, stdin: string, cwd?: string, codeRemote?: boolean): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
@@ -275,6 +280,11 @@ function runShellCommand(command: string, stdin: string, cwd?: string): Promise<
 		}
 		if (!transcriptEnv) {
 			delete env.CURSOR_TRANSCRIPT_PATH;
+		}
+		if (codeRemote) {
+			env.CURSOR_CODE_REMOTE = 'true';
+		} else {
+			delete env.CURSOR_CODE_REMOTE;
 		}
 		const child = spawn(shell, shellArgs, {
 			...(cwd ? { cwd } : {}),
