@@ -26,8 +26,62 @@ import { Workspace } from '../../../../../../platform/workspace/test/common/test
 import { TestContextService } from '../../../../../test/common/workbenchTestServices.js';
 import { IPathService } from '../../../../../services/path/common/pathService.js';
 import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
-import { getAgentFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
-import { getCursorAgentCreateCommandId, getCursorSkillCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { getAgentFileExtensionForFolder, getPromptFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
+import { PromptsType } from '../../../common/promptSyntax/promptTypes.js';
+import { getCursorAgentCreateCommandId, getCursorSkillCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_COMMAND_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_PROMPT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+
+suite('New Cursor Command', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const workspaceRoot = URI.file('/workspace');
+	const commandFileUri = URI.joinPath(workspaceRoot, '.cursor/commands/review.md');
+	const expectedContent = 'Write the slash-command prompt the agent should follow when /review is used.';
+
+	test('getPromptFileExtensionForFolder uses .md for Cursor commands', () => {
+		assert.strictEqual(getPromptFileExtensionForFolder(URI.file('/workspace/.cursor/commands'), PromptsType.prompt), '.md');
+		assert.strictEqual(getPromptFileExtensionForFolder(URI.file('/workspace/.github/prompts'), PromptsType.prompt), undefined);
+	});
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, commandFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, { input: async () => ' review ' });
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(ILogService, new NullLogService());
+		instantiationService.stub(INotificationService, new TestNotificationService());
+		instantiationService.stub(ICommandService, {
+			executeCommand: async (id, args) => {
+				const command = CommandsRegistry.getCommand(id)!;
+				await instantiationService.invokeFunction(command.handler, args);
+			},
+		});
+		instantiationService.stub(IUserDataSyncEnablementService, {
+			isResourceEnablementConfigured: () => true,
+			isEnabled: () => false,
+		});
+		instantiationService.stub(IWorkspaceContextService, new TestContextService(new Workspace('test', [toWorkspaceFolder(workspaceRoot)])));
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('defaults to .cursor/commands and writes plain .md command body', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), commandFileUri.toString());
+				openedContent = (await fileService.readFile(commandFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_COMMAND_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedContent, expectedContent);
+		assert.ok(CommandsRegistry.getCommand(NEW_PROMPT_COMMAND_ID));
+	});
+});
 
 suite('Cursor agent create command preference', () => {
 	test('Customizations Agents create prefers Cursor project and user commands', () => {
