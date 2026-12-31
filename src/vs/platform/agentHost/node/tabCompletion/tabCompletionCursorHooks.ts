@@ -115,6 +115,13 @@ export interface IBeforeTabFileReadInput {
 export interface ICursorTabHookCommonInput {
 	readonly workspace_roots?: readonly string[];
 	readonly user_email?: string | null;
+	/** True when the Agent Host client connection is a remote workspace. */
+	readonly code_remote?: boolean;
+}
+
+/** Remote Agent Host client connections that mean the workspace is remote. */
+export function isCursorTabRemoteConnectionKind(kind: string | undefined): boolean {
+	return kind === 'ssh' || kind === 'wsl' || kind === 'dev_container' || kind === 'remote_extension_host' || kind === 'dev_tunnel';
 }
 
 export interface IAfterTabFileEditInput {
@@ -148,12 +155,15 @@ export async function allowBeforeTabFileRead(
 		return true;
 	}
 	const stdin = cursorTabHookStdin('beforeTabFileRead', input, common);
+	const run = runCommand === runShellCommandResult
+		? (command: string, stdinValue: string, cwd?: string) => runShellCommandResult(command, stdinValue, cwd, common?.code_remote)
+		: runCommand;
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
 		let result: string | { readonly code: number; readonly stdout: string };
 		try {
-			result = await runCommand(command, stdin, cwd);
+			result = await run(command, stdin, cwd);
 		} catch {
 			// Fail-open: hook crashes do not block Tab.
 			continue;
@@ -206,11 +216,14 @@ export async function runAfterTabFileEdit(
 		return;
 	}
 	const stdin = cursorTabHookStdin('afterTabFileEdit', input, common);
+	const run = runCommand === runShellCommand
+		? (command: string, stdinValue: string, cwd?: string) => runShellCommand(command, stdinValue, cwd, common?.code_remote)
+		: runCommand;
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
 		try {
-			await runCommand(command, stdin, cwd);
+			await run(command, stdin, cwd);
 		} catch {
 			// Fail-open: after hooks are non-blocking.
 		}
@@ -237,12 +250,18 @@ function cursorTabHookStdin(hookEventName: CursorTabHookName, input: object, com
  * Cursor injects {@code CURSOR_PROJECT_DIR} and {@code CLAUDE_PROJECT_DIR}
  * from the first workspace root on Tab hook stdin, always injects
  * {@code CURSOR_VERSION} from the product version, and injects
- * {@code CURSOR_USER_EMAIL} when stdin {@code user_email} is available.
+ * {@code CURSOR_USER_EMAIL} when stdin {@code user_email} is available, and
+ * {@code CURSOR_CODE_REMOTE} as {@code "true"} in a remote workspace.
  */
-function cursorTabHookEnv(stdin: string): NodeJS.ProcessEnv {
+function cursorTabHookEnv(stdin: string, codeRemote?: boolean): NodeJS.ProcessEnv {
 	const env = { ...process.env };
 	if (typeof product.version === 'string' && product.version.trim()) {
 		env.CURSOR_VERSION = product.version;
+	}
+	if (codeRemote) {
+		env.CURSOR_CODE_REMOTE = 'true';
+	} else {
+		delete env.CURSOR_CODE_REMOTE;
 	}
 	try {
 		const parsed = JSON.parse(stdin) as { workspace_roots?: unknown; user_email?: unknown };
@@ -264,13 +283,13 @@ function cursorTabHookEnv(stdin: string): NodeJS.ProcessEnv {
 	return env;
 }
 
-function runShellCommandResult(command: string, stdin: string, cwd?: string): Promise<{ readonly code: number; readonly stdout: string }> {
+function runShellCommandResult(command: string, stdin: string, cwd?: string, codeRemote?: boolean): Promise<{ readonly code: number; readonly stdout: string }> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
 			cwd,
-			env: cursorTabHookEnv(stdin),
+			env: cursorTabHookEnv(stdin, codeRemote),
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});
@@ -288,8 +307,8 @@ function runShellCommandResult(command: string, stdin: string, cwd?: string): Pr
 	});
 }
 
-function runShellCommand(command: string, stdin: string, cwd?: string): Promise<string> {
-	return runShellCommandResult(command, stdin, cwd).then(result => {
+function runShellCommand(command: string, stdin: string, cwd?: string, codeRemote?: boolean): Promise<string> {
+	return runShellCommandResult(command, stdin, cwd, codeRemote).then(result => {
 		if (result.code === 0) {
 			return result.stdout;
 		}

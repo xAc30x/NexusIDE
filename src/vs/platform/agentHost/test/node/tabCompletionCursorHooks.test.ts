@@ -202,6 +202,44 @@ suite('tabCompletionCursorHooks', () => {
 		assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'unset');
 	});
 
+	test('Tab hooks set CURSOR_CODE_REMOTE in a remote workspace', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-code-remote-'));
+		const beforeLog = join(root, 'before-code-remote.log');
+		const afterLog = join(root, 'after-code-remote.log');
+		const beforeScript = join(root, 'print-before-code-remote.cjs');
+		const afterScript = join(root, 'print-after-code-remote.cjs');
+		await fs.writeFile(beforeScript, `require('fs').writeFileSync(${JSON.stringify(beforeLog)}, process.env.CURSOR_CODE_REMOTE || '');\n`, 'utf8');
+		await fs.writeFile(afterScript, `require('fs').writeFileSync(${JSON.stringify(afterLog)}, process.env.CURSOR_CODE_REMOTE || '');\n`, 'utf8');
+
+		assert.strictEqual(await allowBeforeTabFileRead(
+			[`node ${beforeScript}`],
+			{ file_path: join(root, 'a.ts'), content: 'x' },
+			undefined,
+			{ code_remote: true },
+		), true);
+		await runAfterTabFileEdit(
+			[`node ${afterScript}`],
+			{ file_path: join(root, 'a.ts'), edits: [] },
+			undefined,
+			{ code_remote: true },
+		);
+		assert.strictEqual(await fs.readFile(beforeLog, 'utf8'), 'true');
+		assert.strictEqual(await fs.readFile(afterLog, 'utf8'), 'true');
+	});
+
+	test('Tab hooks omit CURSOR_CODE_REMOTE for a local workspace', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-code-remote-local-'));
+		const logPath = join(root, 'code-remote-local.log');
+		const scriptPath = join(root, 'print-code-remote-local.cjs');
+		await fs.writeFile(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_CODE_REMOTE') ? 'set' : 'unset');\n`, 'utf8');
+
+		assert.strictEqual(await allowBeforeTabFileRead(
+			[`node ${scriptPath}`],
+			{ file_path: join(root, 'a.ts'), content: 'x' },
+		), true);
+		assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'unset');
+	});
+
 	test('Tab hooks send Cursor common stdin fields', async () => {
 		const seen: Record<string, unknown>[] = [];
 		const input = { file_path: '/ws/a.ts', content: 'secret' };
