@@ -9,6 +9,7 @@ import { readRuntimePluginEnablement } from '../common/meta/pluginEnablementMeta
 import { decodeBase64, VSBuffer } from '../../../base/common/buffer.js';
 import { Barrier, DeferredPromise, disposableTimeout, Limiter, raceTimeout, Sequencer, SequencerByKey, ThrottlerByKey } from '../../../base/common/async.js';
 import { IAgentHostWorktreeDiskUsageService } from './worktreeDiskUsage.js';
+import { IAgentHostTabCompletionService } from './tabCompletion/tabCompletionService.js';
 import { IAgentHostInlineEditService } from './inlineEdit/inlineEditService.js';
 import { CancellationToken, CancellationTokenSource } from '../../../base/common/cancellation.js';
 import { toErrorMessage } from '../../../base/common/errorMessage.js';
@@ -1298,6 +1299,7 @@ export class AgentService extends Disposable implements IAgentService {
 		@IAgentHostTurnTracker private readonly _turnTracker: IAgentHostTurnTracker,
 		@IAgentHostResourceProviders private readonly _resourceProviders: IAgentHostResourceProviders,
 		@IAgentHostWorktreeDiskUsageService private readonly _worktreeDiskUsage: IAgentHostWorktreeDiskUsageService,
+		@IAgentHostTabCompletionService private readonly _tabCompletions: IAgentHostTabCompletionService,
 		@IAgentHostInlineEditService private readonly _inlineEdits: IAgentHostInlineEditService,
 	) {
 		super();
@@ -2461,6 +2463,29 @@ export class AgentService extends Disposable implements IAgentService {
 				}
 			}
 		});
+	}
+
+	requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }> {
+		return this._tabCompletions.complete(request, token);
+	}
+
+	reportTabFileEdit(request: {
+		readonly resource: string;
+		readonly workspaceFolder?: string;
+		readonly edits: readonly {
+			readonly old_string: string;
+			readonly new_string: string;
+			readonly range: {
+				readonly start_line_number: number;
+				readonly start_column: number;
+				readonly end_line_number: number;
+				readonly end_column: number;
+			};
+			readonly old_line: string;
+			readonly new_line: string;
+		}[];
+	}): Promise<void> {
+		return this._tabCompletions.reportTabFileEdit(request);
 	}
 
 	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {
