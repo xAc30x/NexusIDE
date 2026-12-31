@@ -839,6 +839,8 @@ const HOOK_TYPE_MAP: Record<string, string> = {
 	'afterAgentResponse': 'AfterAgentResponse',
 	// Cursor workspaceOpen — Agent Host fires once at session start with a workspace.
 	'workspaceOpen': 'WorkspaceOpen',
+	// Cursor afterAgentThought — Agent Host fires when a reasoning block finishes.
+	'afterAgentThought': 'AfterAgentThought',
 };
 
 /**

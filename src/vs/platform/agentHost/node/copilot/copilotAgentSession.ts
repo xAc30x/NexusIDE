@@ -70,7 +70,7 @@ import { agentModelConfigurationMetaKey, IAgentRuntimeModelConfiguration, readAg
 import { agentModelConfigurationReportKey, type IAgentModelConfigurationReport } from '../../common/agentModelConfiguration.js';
 import { createCopilotModelConfigurationReport } from './copilotManagedModelConfiguration.js';
 import { ObservedTokenUsage } from './observedTokenUsage.js';
-import { collectAfterAgentThoughtCommands, runAfterAgentThoughtHooks } from './copilotAfterAgentThoughtCursorHooks.js';
+import { collectAfterAgentThoughtCommands, collectAfterAgentThoughtPluginCommands, runAfterAgentThoughtHooks } from './copilotAfterAgentThoughtCursorHooks.js';
 import { isCursorRemoteConnectionKind, toCursorModelParams } from './copilotPluginConverters.js';
 import { collectPreCompactCommands, contextUsagePercent, runPreCompactHooks, toCursorPreCompactTrigger } from './copilotPreCompactCursorHooks.js';
 import { IAgentHostGitService, META_DIFF_BASE_BRANCH } from '../../common/agentHostGitService.js';
@@ -3801,7 +3801,10 @@ export class CopilotAgentSession extends Disposable {
 		const workspaceRoots = this._cursorHookWorkspaceRoots();
 		let commands: Awaited<ReturnType<typeof collectAfterAgentThoughtCommands>>;
 		try {
-			commands = await collectAfterAgentThoughtCommands(workspaceRoots);
+			commands = [
+				...await collectAfterAgentThoughtCommands(workspaceRoots),
+				...collectAfterAgentThoughtPluginCommands(this._appliedSnapshot.plugins),
+			];
 		} catch (err) {
 			this._logService.trace(`[Copilot:${this.sessionId}] afterAgentThought collect failed: ${getErrorMessage(err)}`);
 			return;
