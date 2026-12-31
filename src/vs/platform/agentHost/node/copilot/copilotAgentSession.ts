@@ -70,6 +70,7 @@ import { agentModelConfigurationMetaKey, IAgentRuntimeModelConfiguration, readAg
 import { agentModelConfigurationReportKey, type IAgentModelConfigurationReport } from '../../common/agentModelConfiguration.js';
 import { createCopilotModelConfigurationReport } from './copilotManagedModelConfiguration.js';
 import { ObservedTokenUsage } from './observedTokenUsage.js';
+import { collectPreCompactCommands, contextUsagePercent, runPreCompactHooks, toCursorPreCompactTrigger } from './copilotPreCompactCursorHooks.js';
 import { IAgentHostGitService, META_DIFF_BASE_BRANCH } from '../../common/agentHostGitService.js';
 import { stripRedundantCdPrefix } from '../../common/commandLineHelpers.js';
 import { getToolCallDurationMs, readToolCallMeta, toToolCallMeta, type IToolCallMeta, type IToolCallUiMeta, type IToolSearchCandidate } from '../../common/meta/agentToolCallMeta.js';
@@ -1646,6 +1647,8 @@ export class CopilotAgentSession extends Disposable {
 	private _developmentRecoverableError: { readonly turnId: string; remainingFailures: number; readonly totalFailures: number } | undefined;
 	private readonly _developmentErrorInjectionEnabled: boolean;
 	private _dropLateRootTurnEvents = false;
+	/** Counts Copilot compaction starts so Cursor preCompact can set is_first_compaction. */
+	private _cursorPreCompactCount = 0;
 	/**
 	 * Set when a root `session.error` ends the protocol turn. The SDK still emits
 	 * that failed execution's terminal `session.idle` afterwards, which can arrive
@@ -3765,6 +3768,37 @@ export class CopilotAgentSession extends Disposable {
 		const parentToolCallId = this._parentToolCallIdForSubagentEvent(e);
 		const turn = e.agentId && !parentToolCallId ? undefined : this._owningRootTurn(parentToolCallId);
 		this.compactionTurnCorrelation.record(attemptId, turn?.id);
+	}
+
+	/**
+	 * Fires Cursor `preCompact` hooks on `session.compaction_start`. Observational
+	 * only — never blocks or modifies compaction (Cursor contract).
+	 */
+	private async _fireCursorPreCompactHooks(e: SessionEventPayload<'session.compaction_start'>): Promise<void> {
+		const workspaceFolder = this._workingDirectory?.scheme === Schemas.file ? this._workingDirectory.fsPath : undefined;
+		let commands: readonly string[];
+		try {
+			commands = await collectPreCompactCommands(workspaceFolder);
+		} catch (err) {
+			this._logService.trace(`[Copilot:${this.sessionId}] preCompact collect failed: ${getErrorMessage(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const isFirst = this._cursorPreCompactCount === 0;
+		this._cursorPreCompactCount++;
+		const data = e.data;
+		const result = await runPreCompactHooks(commands, {
+			trigger: toCursorPreCompactTrigger(data.trigger),
+			context_usage_percent: contextUsagePercent(data.currentTokens, data.tokenLimit),
+			context_tokens: data.currentTokens,
+			context_window_size: data.tokenLimit,
+			is_first_compaction: isFirst,
+		});
+		if (result.userMessage) {
+			this._logService.info(`[Copilot:${this.sessionId}] preCompact user_message: ${result.userMessage}`);
+		}
 	}
 
 	private _shouldDropUnmappedSubagentEvent(e: { readonly agentId?: string }, eventName: string): boolean {
@@ -15013,8 +15047,9 @@ export class CopilotAgentSession extends Disposable {
 			this._logService.trace(`[Copilot:${sessionId}] Usage info: ${e.data.currentTokens}/${e.data.tokenLimit} tokens, ${e.data.messagesLength} messages`);
 		}));
 
-		store.add(wrapper.onSessionCompactionStart(() => {
+		store.add(wrapper.onSessionCompactionStart(e => {
 			this._logService.trace(`[Copilot:${sessionId}] Compaction started`);
+			void this._fireCursorPreCompactHooks(e);
 		}));
 
 		store.add(wrapper.onSessionCompactionComplete(e => {

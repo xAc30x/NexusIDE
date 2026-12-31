@@ -15,9 +15,10 @@ import { ChatConfiguration } from '../../chat/common/constants.js';
  * user who is signed out of GitHub is not asked to sign in to Copilot; the Welcome page
  * offers the Agents window instead. The first-run onboarding, which opens on a GitHub Copilot
  * sign-in step, is turned off too, so a new user lands on the Welcome page.
- * `chat.disableAIFeatures` is left at its upstream default:
- * it also turns off the Agent Host and the Agents window, which NexusIDE runs Claude on
- * (docs/adr/0003-one-engine-upstream-windows.md).
+ * Copilot chrome that would otherwise nag for GitHub (status bar entry, Accounts menu
+ * "Sign in to use GitHub Copilot...", walkthrough Copilot step) is off by default via
+ * narrow settings — never `chat.disableAIFeatures` / `Setup.hidden`, which also hide the
+ * Agents window (docs/adr/0003-one-engine-upstream-windows.md).
  *
  * Shell tool init scripts are on by default so Agent Host shell commands see the same
  * profile PATH / Python env as the user's terminal (Cursor-shaped terminal tools).
@@ -29,8 +30,18 @@ import { ChatConfiguration } from '../../chat/common/constants.js';
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS: Readonly<Record<string, unknown>> = {
 	[ChatConfiguration.TitleBarSignInEnabled]: false,
 	[ChatConfiguration.WelcomePageSignInEnabled]: false,
+	[ChatConfiguration.StatusBarEntryEnabled]: false,
+	[ChatConfiguration.SetupFromAccountsEnabled]: false,
+	[ChatConfiguration.WelcomePageCopilotSetupEnabled]: false,
 	'workbench.welcomePage.experimentalOnboarding': false,
 	[AgentHostShellToolInitScriptEnabledSettingId]: true,
+	// Cursor-shaped chrome: Nexus Dark theme, AI chat on the secondary side bar,
+	// and a denser activity bar / icon-only secondary title (Cursor-like density).
+	'workbench.colorTheme': 'Nexus Dark',
+	'workbench.preferredDarkColorTheme': 'Nexus Dark',
+	'workbench.secondarySideBar.defaultVisibility': 'visible',
+	'workbench.activityBar.compact': true,
+	'workbench.secondarySideBar.showLabels': false,
 };
 
 export const NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE = 'NexusIDE';
