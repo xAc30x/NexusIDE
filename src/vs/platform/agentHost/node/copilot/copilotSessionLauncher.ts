@@ -390,6 +390,8 @@ export interface ICopilotSessionRuntime {
 	readonly launchOwner: URI;
 	/** Current model id for Cursor hook stdin; omitted when the session has not selected one. */
 	readonly getCursorHookModel?: () => string | undefined;
+	/** Current turn id for Cursor hook stdin {@code generation_id}; omitted when idle. */
+	readonly getCursorHookGenerationId?: () => string | undefined;
 	/** The sandbox policy to pass when the SDK session opens; `undefined` when the launch applies it another way. */
 	getLaunchSandboxConfig(isResume: boolean, requestExtensions?: boolean): SandboxConfig | undefined;
 	/** Applies the launch-time sandbox policy and diagnostics before the SDK session is attached. */
@@ -1950,6 +1952,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 							: undefined,
 					),
 					model: () => runtime.getCursorHookModel?.() ?? model?.id,
+					generationId: () => runtime.getCursorHookGenerationId?.(),
 				}),
 			},
 			workingDirectory: await getCopilotRuntimeWorkingDirectory(plan),
