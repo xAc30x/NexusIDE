@@ -9537,6 +9537,85 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		}, undefined, { signal: new AbortController().signal }), {});
 	});
 
+	test('PreToolUse denies Task when Cursor subagentStart crashes with failClosed', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-subagent-start-fail-closed-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/subagent-start-hook.cjs`, `process.stderr.write('hook crashed');process.exit(1);\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { subagentStart: [{ command: 'node subagent-start-hook.cjs', failClosed: true }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'subagent-start-fail-closed-id',
+			URI.parse(buildDefaultChatUri('claude:/subagent-start-fail-closed-id')),
+			fixedChatOwnerRef(URI.parse('claude:/subagent-start-fail-closed-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/subagent-start-fail-closed-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/subagent-start-fail-closed-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Task',
+			tool_input: { description: 'Count files', subagent_type: 'Explore', prompt: 'go' },
+			tool_use_id: 'tool-1',
+			session_id: 'subagent-start-fail-closed-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'hook crashed',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'hook crashed',
+			},
+		});
+	});
+
 	test('PostToolUse fires Cursor subagentStop after Task', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-subagent-stop-`);
 		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });

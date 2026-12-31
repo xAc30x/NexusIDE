@@ -129,6 +129,47 @@ suite('claudeCursorSubagentStartHooks', () => {
 		}
 	});
 
+	test('collects subagentStart failClosed from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-start-fail-closed-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-start-fail-closed-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { subagentStart: [{ command: '.cursor/hooks/guard.sh', failClosed: true }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorSubagentStartCommands(workspace, home),
+			[{ command: '.cursor/hooks/guard.sh', cwd: workspace, failClosed: true }],
+		);
+	});
+
+	test('runClaudeCursorSubagentStartHooks denies a crash when failClosed is set', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-start-fail-closed-crash-'));
+		const crashPath = join(dir, 'crash.cjs');
+		writeFileSync(crashPath, `process.stderr.write('hook crashed');process.exit(1);\n`);
+		try {
+			assert.deepStrictEqual(await runClaudeCursorSubagentStartHooks(
+				[{ command: `node ${crashPath}`, cwd: dir, failClosed: true }],
+				{
+					subagent_id: 'tool-1',
+					subagent_type: 'Explore',
+					task: 'Count files',
+					parent_conversation_id: 'sess-1',
+					tool_call_id: 'tool-1',
+					subagent_model: 'claude-sonnet',
+					is_parallel_worker: false,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'subagentStart',
+				},
+			), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'hook crashed',
+			});
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorSubagentStartHooks denies on Cursor permission deny and treats ask as deny', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-start-deny-'));
 		const denyPath = join(dir, 'deny.cjs');
