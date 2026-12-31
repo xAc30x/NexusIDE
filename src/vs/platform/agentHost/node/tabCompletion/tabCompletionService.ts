@@ -26,6 +26,7 @@ import {
 	collectBeforeTabFileReadCommands,
 	runAfterTabFileEdit,
 	type IAfterTabFileEditInput,
+	type ICursorTabHookCommonInput,
 } from './tabCompletionCursorHooks.js';
 
 export const IAgentHostTabCompletionService = createDecorator<IAgentHostTabCompletionService>('agentHostTabCompletionService');
@@ -109,7 +110,7 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 		const filePath = resource.scheme === 'file' ? resource.fsPath : resource.toString();
 		const content = `${request.prefix}${request.suffix}`;
 		const beforeTabCommands = await this._collectBeforeTabFileReadCommands(folder);
-		const allowed = await this._allowBeforeTabFileRead(beforeTabCommands, { file_path: filePath, content });
+		const allowed = await this._allowBeforeTabFileRead(beforeTabCommands, { file_path: filePath, content }, undefined, await this._cursorTabHookCommon(folder));
 		if (!allowed || token.isCancellationRequested) {
 			return {};
 		}
@@ -164,7 +165,30 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 		}
 		const filePath = resource.scheme === 'file' ? resource.fsPath : resource.toString();
 		const commands = await this._collectAfterTabFileEditCommands(request.workspaceFolder);
-		await this._runAfterTabFileEdit(commands, { file_path: filePath, edits: request.edits });
+		await this._runAfterTabFileEdit(commands, { file_path: filePath, edits: request.edits }, undefined, await this._cursorTabHookCommon(request.workspaceFolder));
+	}
+
+	private async _cursorTabHookCommon(workspaceFolder: string | undefined): Promise<ICursorTabHookCommonInput> {
+		return {
+			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
+			user_email: await this._resolveCursorTabHookUserEmail(),
+		};
+	}
+
+	private async _resolveCursorTabHookUserEmail(): Promise<string | null> {
+		const githubToken = this._authenticationService.getAuthToken({
+			resource: GITHUB_COPILOT_PROTECTED_RESOURCE.resource,
+			scopes: GITHUB_COPILOT_PROTECTED_RESOURCE.scopes_supported,
+		});
+		if (!githubToken) {
+			return null;
+		}
+		try {
+			const email = await this._copilotApiService.resolveUserEmail?.(githubToken);
+			return typeof email === 'string' && email.trim() ? email.trim() : null;
+		} catch {
+			return null;
+		}
 	}
 
 	private async _completeWithAnthropic(apiKey: string, system: string, user: string, token: CancellationToken): Promise<string> {
