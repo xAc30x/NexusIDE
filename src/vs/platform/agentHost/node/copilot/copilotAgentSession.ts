@@ -3825,6 +3825,7 @@ export class CopilotAgentSession extends Disposable {
 		const data = e.data;
 		const model = this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id;
 		const generationId = this.currentTurnId;
+		const transcriptPath = URI.joinPath(this._copilotHomeService.home, SESSION_STATE_DIRECTORY, this.sessionId, 'events.jsonl').fsPath;
 		const result = await runPreCompactHooks(commands, {
 			trigger: toCursorPreCompactTrigger(data.trigger),
 			context_usage_percent: contextUsagePercent(data.currentTokens, data.tokenLimit),
@@ -3837,6 +3838,7 @@ export class CopilotAgentSession extends Disposable {
 			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
 			...(model ? { model } : {}),
 			...(generationId ? { generation_id: generationId } : {}),
+			transcript_path: transcriptPath,
 		});
 		if (result.userMessage) {
 			this._logService.info(`[Copilot:${this.sessionId}] preCompact user_message: ${result.userMessage}`);
