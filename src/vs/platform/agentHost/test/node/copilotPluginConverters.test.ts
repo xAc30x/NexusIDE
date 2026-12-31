@@ -1029,8 +1029,7 @@ suite('copilotPluginConverters', () => {
 		test('Cursor postToolUseFailure maps additional_context onto onPostToolUseFailure', async () => {
 			const { command, cleanup } = echoJsonCmd({ additional_context: 'Retry with --maxWorkers=2.' });
 			disposables.add(toDisposable(() => cleanup()));
-			const group = makeHookGroup('ErrorOccurred', command);
-			group.originalId = 'postToolUseFailure';
+			const group = { ...makeHookGroup('ErrorOccurred', command), originalId: 'postToolUseFailure' };
 			const hooks = toSdkHooks([group], {
 				onPreToolUse: async () => { },
 				onPostToolUse: async () => undefined,
