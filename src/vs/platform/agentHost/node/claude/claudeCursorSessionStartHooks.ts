@@ -162,13 +162,30 @@ function cursorVersionEnv(): Record<string, string> | undefined {
 	return undefined;
 }
 
+function cursorUserEmailEnvFromStdin(stdin: string): Record<string, string> | undefined {
+	try {
+		const parsed = JSON.parse(stdin) as { user_email?: unknown };
+		if (typeof parsed.user_email === 'string' && parsed.user_email.trim()) {
+			return { CURSOR_USER_EMAIL: parsed.user_email };
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return undefined;
+}
+
 function runShellCommand(command: string, stdin: string, cwd?: string): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
+		const userEmailEnv = cursorUserEmailEnvFromStdin(stdin);
+		const env: NodeJS.ProcessEnv = { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorVersionEnv(), ...userEmailEnv };
+		if (!userEmailEnv) {
+			delete env.CURSOR_USER_EMAIL;
+		}
 		const child = spawn(shell, shellArgs, {
 			...(cwd ? { cwd } : {}),
-			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorVersionEnv() },
+			env,
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});
