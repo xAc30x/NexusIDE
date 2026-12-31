@@ -1335,7 +1335,9 @@ export function toSdkHooks(
 	const promptCommands = commandsByKey.get('onUserPromptSubmitted');
 	if (promptCommands?.length || editTrackingHooks?.onUserPromptSubmitted) {
 		hooks.onUserPromptSubmitted = async (input: UserPromptSubmittedHookInput) => {
-			const blocked = await runSessionBeforeSubmitPromptCommands(promptCommands ?? [], input);
+			// Cursor beforeSubmitPrompt matcher is compared against `UserPromptSubmit`.
+			const matched = filterHooksByMatcher(promptCommands ?? [], 'UserPromptSubmit');
+			const blocked = await runSessionBeforeSubmitPromptCommands(matched, input);
 			if (blocked) {
 				return blocked;
 			}
