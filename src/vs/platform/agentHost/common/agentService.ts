@@ -1027,6 +1027,8 @@ export const IAgentService = createDecorator<IAgentService>('agentService');
  */
 export interface IAgentServiceCreateSessionConfig extends IAgentCreateSessionConfig {
 	readonly legacyChatUris: boolean | undefined;
+	/** Creating client's telemetry, including connection kind for Cursor {@code CURSOR_CODE_REMOTE} before the first turn. */
+	readonly clientTelemetryContext?: IAgentHostClientTelemetryContext;
 }
 
 export interface IAgentService {

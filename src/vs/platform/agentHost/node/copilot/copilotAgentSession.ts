@@ -788,6 +788,8 @@ export interface ICopilotAgentSessionOptions {
 	readonly customizationDirectory?: URI;
 	/** Snapshot of the active client's tools and plugins at session creation time. */
 	readonly clientSnapshot?: IActiveClientSnapshot;
+	/** Creating or sending client's connection kind, recorded before the first turn so sessionStart hooks can set {@code CURSOR_CODE_REMOTE}. */
+	readonly initialConnectionKind?: AgentHostClientConnectionKind;
 	/** Called when the runtime rewrites this session's history in place: a compaction, a truncation or a rewind. */
 	readonly onHistoryRewritten?: () => void;
 	/** Called when the host instructions of a send reach the agent: the runtime has taken the prompt that carries them. */
@@ -2583,6 +2585,7 @@ export class CopilotAgentSession extends Disposable {
 		this._chatChannelUri = options.chatChannelUri;
 		this._storageUri = this.resourceUri;
 		this._mcpSkillCacheWriter = this._instantiationService.createInstance(McpSkillCacheWriter, this._storageUri);
+		this._cursorHookConnectionKind = options.initialConnectionKind;
 		const sandboxPolicyDisplay = this._instantiationService.createInstance(CopilotSandboxPolicyDisplay, this.sessionId, this._storageUri);
 		this._grepSearchNudge = this._register(this._instantiationService.createInstance(CopilotGrepSearchNudge, options.launchPlan.kind === 'create'));
 		this._slashCommandProvider = new CopilotSlashCommandProvider(

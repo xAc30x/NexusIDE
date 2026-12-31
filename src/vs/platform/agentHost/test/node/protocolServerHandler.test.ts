@@ -10014,6 +10014,15 @@ suite('ProtocolServerHandler', () => {
 
 	suite('createChat / disposeChat', () => {
 		const peerChat = buildChatUri(sessionUri, 'peer-1');
+		const createdClientContext = (clientId: string, connectionKind = AgentHostClientConnectionKind.Unknown) => ({
+			clientId,
+			telemetryContext: {
+				clientType: AgentHostClientType.Unknown,
+				connectionKind,
+				transportKind: AgentHostTransportKind.Unknown,
+				hostLaunchKind: AgentHostLaunchKind.VSCodeMainProcess,
+			},
+		});
 
 		test('chat/moved is server-only, and reaches only clients from protocol 1.1.0', async () => {
 			stateManager.createSession(makeSessionSummary());
@@ -10189,8 +10198,54 @@ suite('ProtocolServerHandler', () => {
 						title: '  Exact fresh title  ',
 						workingDirectories: [URI.file('/workspace')],
 					},
+					initialMessageContext: createdClientContext('client-cc'),
 				}],
 				inCatalog: true,
+			});
+		});
+
+		test('createChat forwards the creating client connection kind without an initial message', async () => {
+			stateManager.createSession(makeSessionSummary());
+			const transport = connectClient('client-create-ssh', undefined, undefined, { 'vscode.clientConnectionKind': AgentHostClientConnectionKind.SSH });
+			transport.sent.length = 0;
+			const responsePromise = waitForResponse(transport, 2);
+
+			transport.simulateMessage(request(2, 'createChat', {
+				channel: sessionUri,
+				chat: peerChat,
+			}));
+			const resp = await responsePromise;
+
+			assert.deepStrictEqual({
+				result: (resp as { result: null }).result,
+				created: agentService.createdChats,
+			}, {
+				result: null,
+				created: [{
+					session: sessionUri,
+					chat: peerChat,
+					initialMessageContext: createdClientContext('client-create-ssh', AgentHostClientConnectionKind.SSH),
+				}],
+			});
+		});
+
+		test('createSession forwards the creating client connection kind', async () => {
+			const transport = connectClient('client-session-ssh', undefined, undefined, { 'vscode.clientConnectionKind': AgentHostClientConnectionKind.SSH });
+			transport.sent.length = 0;
+			const responsePromise = waitForResponse(transport, 2);
+
+			transport.simulateMessage(request(2, 'createSession', {
+				channel: sessionUri,
+				provider: 'copilotcli',
+			}));
+			const resp = await responsePromise;
+
+			assert.deepStrictEqual({
+				result: (resp as { result: null }).result,
+				connectionKind: (agentService.createSessionConfigs[0] as { clientTelemetryContext?: { connectionKind?: string } } | undefined)?.clientTelemetryContext?.connectionKind,
+			}, {
+				result: null,
+				connectionKind: AgentHostClientConnectionKind.SSH,
 			});
 		});
 
@@ -10273,6 +10328,7 @@ suite('ProtocolServerHandler', () => {
 						title: '  Exact fork title  ',
 						fork: { source: URI.parse(buildDefaultChatUri(sessionUri)), turnId: 'turn-1' },
 					},
+					initialMessageContext: createdClientContext('client-cc'),
 				}],
 			});
 		});
@@ -10387,6 +10443,7 @@ suite('ProtocolServerHandler', () => {
 						workingDirectories: [URI.file('/workspace')],
 						sideChat: { source: URI.parse(buildDefaultChatUri(sessionUri)), turnId: 'turn-active', selection: { text: '  selected text  ', responsePartId: 'response-part-1' } },
 					},
+					initialMessageContext: createdClientContext('client-cc'),
 				}],
 			});
 		});
@@ -10437,6 +10494,7 @@ suite('ProtocolServerHandler', () => {
 				session: sessionUri,
 				chat: peerChat,
 				options: { sideChat: { source: URI.parse(buildDefaultChatUri(sessionUri)), turnId: 'turn-active', includeSourceContext: false } },
+				initialMessageContext: createdClientContext('client-cc'),
 			}]);
 		});
 
