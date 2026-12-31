@@ -385,4 +385,42 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
 	});
+
+	test('runAfterAgentThoughtHooks sets CURSOR_CODE_REMOTE in a remote workspace', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-code-remote-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
+		try {
+			await runAfterAgentThoughtHooks(
+				[`node ${scriptPath}`],
+				{ text: 'think' },
+				undefined,
+				true,
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'true');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runAfterAgentThoughtHooks omits CURSOR_CODE_REMOTE for a local workspace', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-code-remote-local-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_CODE_REMOTE') ? 'set' : 'unset');\n`);
+		try {
+			await runAfterAgentThoughtHooks(
+				[`node ${scriptPath}`],
+				{ text: 'think' },
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'unset');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
 });

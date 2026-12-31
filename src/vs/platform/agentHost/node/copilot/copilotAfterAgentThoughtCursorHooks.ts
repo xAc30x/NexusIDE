@@ -107,15 +107,17 @@ export interface IAfterAgentThoughtHookInput {
 export async function runAfterAgentThoughtHooks(
 	commands: readonly string[],
 	input: IAfterAgentThoughtHookInput,
-	runCommand: (command: string, stdin: string) => Promise<string> = runShellCommand,
+	runCommand?: (command: string, stdin: string) => Promise<string>,
+	codeRemote?: boolean,
 ): Promise<void> {
 	if (!commands.length) {
 		return;
 	}
 	const stdin = JSON.stringify(input);
+	const runner = runCommand ?? ((command, hookStdin) => runShellCommand(command, hookStdin, codeRemote));
 	for (const command of commands) {
 		try {
-			await runCommand(command, stdin);
+			await runner(command, stdin);
 		} catch {
 			// Fail-open: hook failures do not affect the agent turn.
 		}
@@ -169,12 +171,16 @@ function cursorVersionEnv(): Record<string, string> | undefined {
 	return undefined;
 }
 
-function runShellCommand(command: string, stdin: string): Promise<string> {
+function cursorCodeRemoteEnv(codeRemote?: boolean): Record<string, string> | undefined {
+	return codeRemote ? { CURSOR_CODE_REMOTE: 'true' } : undefined;
+}
+
+function runShellCommand(command: string, stdin: string, codeRemote?: boolean): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
-			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...cursorVersionEnv() },
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...cursorCodeRemoteEnv(codeRemote), ...cursorVersionEnv() },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});
