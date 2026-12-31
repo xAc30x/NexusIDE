@@ -6,7 +6,7 @@
 import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
-import { join } from '../../../../base/common/path.js';
+import { isAbsolute, join } from '../../../../base/common/path.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import product from '../../../product/common/product.js';
 
@@ -95,28 +95,73 @@ async function readHookCommands(filePath: string, cwd?: string): Promise<readonl
 }
 
 /**
- * Runs Cursor workspaceOpen commands. Fail-open; pluginPaths output is ignored
- * until a later slice loads those plugin folders.
+ * Absolute plugin directories returned by workspaceOpen stdout.
+ * Relative paths and non-string entries are ignored.
+ */
+export function cursorWorkspaceOpenPluginPaths(stdout: string): readonly string[] {
+	if (!stdout.trim()) {
+		return [];
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(stdout);
+	} catch {
+		return [];
+	}
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+		return [];
+	}
+	const pluginPaths = (parsed as { pluginPaths?: unknown }).pluginPaths;
+	if (!Array.isArray(pluginPaths)) {
+		return [];
+	}
+	const paths: string[] = [];
+	const seen = new Set<string>();
+	for (const entry of pluginPaths) {
+		if (typeof entry !== 'string') {
+			continue;
+		}
+		const path = entry.trim();
+		if (!path || !isAbsolute(path) || seen.has(path)) {
+			continue;
+		}
+		seen.add(path);
+		paths.push(path);
+	}
+	return paths;
+}
+
+/**
+ * Runs Cursor workspaceOpen commands. Fail-open. Returns the union of absolute
+ * {@code pluginPaths} from successful hook stdout.
  */
 export async function runCursorWorkspaceOpenHooks(
 	commands: readonly ICursorWorkspaceOpenHookCommand[],
 	common: ICursorWorkspaceOpenHookCommonInput,
 	runCommand: (command: string, stdin: string, cwd?: string) => Promise<string> = runShellCommand,
-): Promise<void> {
+): Promise<readonly string[]> {
 	if (!commands.length) {
-		return;
+		return [];
 	}
 	const stdin = cursorWorkspaceOpenHookStdin(common);
 	const run = runCommand === runShellCommand
 		? (command: string, stdinValue: string, cwd?: string) => runShellCommand(command, stdinValue, cwd, common.code_remote)
 		: runCommand;
+	const pluginPaths: string[] = [];
+	const seen = new Set<string>();
 	for (const entry of commands) {
 		try {
-			await run(entry.command, stdin, entry.cwd);
+			for (const path of cursorWorkspaceOpenPluginPaths(await run(entry.command, stdin, entry.cwd))) {
+				if (!seen.has(path)) {
+					seen.add(path);
+					pluginPaths.push(path);
+				}
+			}
 		} catch {
-			// Fail-open: workspaceOpen is observational until pluginPaths load.
+			// Fail-open: a crashed workspaceOpen hook does not block later hooks.
 		}
 	}
+	return pluginPaths;
 }
 
 /**
