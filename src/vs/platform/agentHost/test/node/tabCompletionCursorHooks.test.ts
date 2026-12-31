@@ -55,6 +55,28 @@ suite('tabCompletionCursorHooks', () => {
 		);
 	});
 
+	test('Tab hooks honor Cursor matchers', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-matcher-home-'));
+		await fs.mkdir(join(root, '.cursor'), { recursive: true });
+		await fs.writeFile(join(root, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: {
+				beforeTabFileRead: [
+					{ command: 'read-match', matcher: 'TabRead' },
+					{ command: 'read-skip', matcher: 'Write' },
+					{ command: 'read-all', matcher: '*' },
+				],
+				afterTabFileEdit: [
+					{ command: 'write-match', matcher: 'TabWrite' },
+					{ command: 'write-skip', matcher: 'Read' },
+				],
+			},
+		}), 'utf8');
+
+		assert.deepStrictEqual(await collectBeforeTabFileReadCommands(root, home), ['read-match', 'read-all']);
+		assert.deepStrictEqual(await collectAfterTabFileEditCommands(root, home), ['write-match']);
+	});
+
 	test('allowBeforeTabFileRead denies only on permission deny', async () => {
 		const input = { file_path: '/ws/a.ts', content: 'secret' };
 		assert.strictEqual(await allowBeforeTabFileRead([], input, async () => ''), true);
