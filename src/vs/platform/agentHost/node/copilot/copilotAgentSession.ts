@@ -3790,6 +3790,7 @@ export class CopilotAgentSession extends Disposable {
 		}
 		const model = this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id;
 		const generationId = this.currentTurnId;
+		const transcriptPath = URI.joinPath(this._copilotHomeService.home, SESSION_STATE_DIRECTORY, this.sessionId, 'events.jsonl').fsPath;
 		await runAfterAgentThoughtHooks(commands, {
 			text: thought.text,
 			duration_ms: thought.duration_ms,
@@ -3799,6 +3800,7 @@ export class CopilotAgentSession extends Disposable {
 			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
 			...(model ? { model } : {}),
 			...(generationId ? { generation_id: generationId } : {}),
+			transcript_path: transcriptPath,
 		});
 	}
 
