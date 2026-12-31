@@ -10,10 +10,13 @@ import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import {
 	collectPreCompactCommands,
+	collectPreCompactPluginCommands,
 	contextUsagePercent,
 	runPreCompactHooks,
 	toCursorPreCompactTrigger,
 } from '../../../node/copilot/copilotPreCompactCursorHooks.js';
+import { URI } from '../../../../../base/common/uri.js';
+import { CustomizationType, type HookCustomization } from '../../../common/state/protocol/state.js';
 
 suite('copilotPreCompactCursorHooks', () => {
 
@@ -64,6 +67,29 @@ suite('copilotPreCompactCursorHooks', () => {
 				{ command: '.nexuside/hooks/compact-b.sh', cwd: second },
 				{ command: '~/.cursor/hooks/user-compact.sh', cwd: join(home, '.cursor') },
 			],
+		);
+	});
+
+	test('collects preCompact from plugin hooks after project and user hooks', () => {
+		const pluginDir = URI.file('/plugins/example');
+		assert.deepStrictEqual(
+			collectPreCompactPluginCommands([{
+				pluginDir,
+				hooks: [{
+					type: 'PreCompact',
+					originalId: 'preCompact',
+					uri: URI.joinPath(pluginDir, 'hooks.json'),
+					customization: { type: CustomizationType.Hook, id: 'hook:preCompact', uri: pluginDir.toString(), name: 'hooks.json' } satisfies HookCustomization,
+					commands: [
+						{ command: 'keep-compact.sh', cwd: pluginDir, env: { PLUGIN_ROOT: pluginDir.fsPath } },
+					],
+				}],
+			}]),
+			[{
+				command: 'keep-compact.sh',
+				cwd: pluginDir.fsPath,
+				env: { PLUGIN_ROOT: pluginDir.fsPath, CURSOR_PLUGIN_ROOT: pluginDir.fsPath },
+			}],
 		);
 	});
 
@@ -402,6 +428,24 @@ suite('copilotPreCompactCursorHooks', () => {
 				true,
 			);
 			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'true');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runPreCompactHooks sets CURSOR_PLUGIN_ROOT for a plugin hook', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-compact-plugin-root-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
+		try {
+			await runPreCompactHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, env: { CURSOR_PLUGIN_ROOT: dir } }],
+				{ trigger: 'auto' },
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), dir);
 		} finally {
 			try { unlinkSync(scriptPath); } catch { /* ignore */ }
 			try { unlinkSync(logPath); } catch { /* ignore */ }
