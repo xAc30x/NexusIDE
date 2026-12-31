@@ -1056,6 +1056,7 @@ export function toSdkHooks(
 	const afterFileEditCommands: IParsedHookCommand[] = [];
 	const afterAgentResponseCommands: IParsedHookCommand[] = [];
 	const stopCommands: IParsedHookCommand[] = [];
+	const cursorStopCommands: IParsedHookCommand[] = [];
 	const subagentStopCommands: IParsedHookCommand[] = [];
 	const subagentStartCommands: IParsedHookCommand[] = [];
 	const workspaceOpenCommands: IParsedHookCommand[] = [];
@@ -1096,7 +1097,11 @@ export function toSdkHooks(
 			continue;
 		}
 		if (group.type === 'Stop') {
-			stopCommands.push(...group.commands);
+			if (group.originalId === 'stop') {
+				cursorStopCommands.push(...group.commands);
+			} else {
+				stopCommands.push(...group.commands);
+			}
 			continue;
 		}
 		if (group.type === 'SubagentStop') {
@@ -1125,6 +1130,8 @@ export function toSdkHooks(
 	const sessionEnv: Record<string, string> = {};
 	/** Wall-clock start for Cursor sessionEnd {@code duration_ms}. */
 	let sessionStartMs: number | undefined;
+	/** Cursor stop auto follow-up count for this SessionHooks instance. */
+	let stopFollowupCount = 0;
 	const runSessionHookCommands = (
 		commands: readonly IParsedHookCommand[] | undefined,
 		input: unknown,
@@ -1458,7 +1465,7 @@ export function toSdkHooks(
 	}
 
 	// Cursor afterAgentResponse + stop → Copilot onAgentStop (natural turn end)
-	if (afterAgentResponseCommands.length || stopCommands.length) {
+	if (afterAgentResponseCommands.length || stopCommands.length || cursorStopCommands.length) {
 		hooks.onAgentStop = async (input: AgentStopHookInput): Promise<AgentStopHookOutput> => {
 			let blocked: AgentStopHookOutput | undefined;
 			// Cursor afterAgentResponse matcher is compared against `AgentResponse`.
@@ -1470,12 +1477,37 @@ export function toSdkHooks(
 				}
 			}
 			// Cursor stop matcher is compared against the value `Stop`.
+			const matchedCursorStop = filterHooksByMatcher(cursorStopCommands, 'Stop');
+			if (matchedCursorStop.length) {
+				const cursorStopInput = {
+					...input,
+					status: agentStopStatus(input.stopReason),
+					loop_count: stopFollowupCount,
+				};
+				for (const cmd of matchedCursorStop) {
+					const output = await runSessionHookCommands([cmd], cursorStopInput, 'stop') as {
+						followup_message?: unknown;
+						decision?: unknown;
+						reason?: unknown;
+					} | undefined;
+					if (typeof output?.followup_message === 'string' && output.followup_message.trim()) {
+						const limit = cmd.loopLimit === undefined ? 5 : cmd.loopLimit;
+						if (limit === null || stopFollowupCount < limit) {
+							stopFollowupCount++;
+							return { decision: 'block', reason: output.followup_message };
+						}
+						continue;
+					}
+					if (output && output.decision === 'block' && typeof output.reason === 'string') {
+						return { decision: 'block', reason: output.reason };
+					}
+				}
+			}
 			const matchedStop = filterHooksByMatcher(stopCommands, 'Stop');
 			if (matchedStop.length) {
 				const cursorStopInput = {
 					...input,
 					status: agentStopStatus(input.stopReason),
-					// SDK exposes re-entry via stopHookActive; Cursor loop_count is approximate here.
 					loop_count: input.stopHookActive ? 1 : 0,
 				};
 				const output = await runSessionHookCommands(matchedStop, cursorStopInput, 'stop') as {
@@ -1564,7 +1596,7 @@ export function parsedPluginsEqual(a: readonly ComparablePlugin[], b: readonly C
 				configuration: JSON.stringify({
 					format: p.format,
 					nonce: p.nonce,
-					hooks: p.hooks.map(h => ({ type: h.type, commands: h.commands.map(c => ({ command: c.command, windows: c.windows, linux: c.linux, osx: c.osx, cwd: c.cwd?.toString(), env: c.env, timeout: c.timeout, failClosed: c.failClosed, matcher: c.matcher })) })),
+					hooks: p.hooks.map(h => ({ type: h.type, commands: h.commands.map(c => ({ command: c.command, windows: c.windows, linux: c.linux, osx: c.osx, cwd: c.cwd?.toString(), env: c.env, timeout: c.timeout, failClosed: c.failClosed, matcher: c.matcher, loopLimit: c.loopLimit })) })),
 					mcpServers: p.mcpServers.map(m => ({ name: m.name, configuration: m.configuration, defaultCwd: m.defaultCwd?.toString() })),
 					skills: p.skills.map(s => ({
 						uri: s.uri.toString(),

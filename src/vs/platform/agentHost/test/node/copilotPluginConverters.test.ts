@@ -1546,6 +1546,25 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('Cursor stop loop_limit 1 ignores a second followup_message', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'again' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'Stop',
+				commands: [{ command, loopLimit: 1 }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'stop',
+				customization: stubHookCustomization('Stop'),
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'again',
+			});
+			assert.strictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), undefined);
+		});
+
 		test('Stop matcher skips when value is not Stop', async () => {
 			const { command, cleanup } = echoJsonCmd({ followup_message: 'should not run' });
 			disposables.add(toDisposable(() => cleanup()));
