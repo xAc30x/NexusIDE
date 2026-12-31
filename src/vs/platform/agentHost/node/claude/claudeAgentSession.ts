@@ -65,6 +65,7 @@ import product from '../../../product/common/product.js';
 import { claudeSessionTranscriptPath, collectClaudeCursorSessionStartCommands, isClaudeCursorRemoteConnectionKind, runClaudeCursorSessionStartHooks, toClaudeCursorModelParams } from './claudeCursorSessionStartHooks.js';
 import { collectClaudeCursorBeforeSubmitPromptCommands, runClaudeCursorBeforeSubmitPromptHooks } from './claudeCursorBeforeSubmitPromptHooks.js';
 import { collectClaudeCursorSessionEndCommands, runClaudeCursorSessionEndHooks } from './claudeCursorSessionEndHooks.js';
+import { claudeCursorBeforeShellDeny, claudeCursorShellCommandFromToolInput, collectClaudeCursorBeforeShellExecutionCommands, isClaudeCursorShellExecutionTool, runClaudeCursorBeforeShellExecutionHooks } from './claudeCursorBeforeShellExecutionHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -1365,7 +1366,58 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			this._logService.warn(`[Claude:${this.sessionId}] Denying ignored path tool: ${toolName}`);
 			return ignoreDeny;
 		}
+		const shellDeny = await this._runCursorBeforeShellExecutionHooks(toolName, input);
+		if (shellDeny) {
+			this._logService.warn(`[Claude:${this.sessionId}] Denying Cursor beforeShellExecution: ${toolName}`);
+			return shellDeny;
+		}
 		return this._restrictAgentMergeGitHubTool(toolName, input, restrictedMcpServerNames);
+	}
+
+	private async _runCursorBeforeShellExecutionHooks(toolName: string, input: unknown): Promise<SyncHookJSONOutput | undefined> {
+		if (!isClaudeCursorShellExecutionTool(toolName)) {
+			return undefined;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return undefined;
+		}
+		const command = claudeCursorShellCommandFromToolInput(input);
+		if (command === undefined) {
+			return undefined;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorBeforeShellExecutionCommands>>;
+		try {
+			commands = await collectClaudeCursorBeforeShellExecutionCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeShellExecution collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+		if (!commands.length) {
+			return undefined;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			const denied = await runClaudeCursorBeforeShellExecutionHooks(commands, {
+				command,
+				...(this.workingDirectory ? { cwd: this.workingDirectory.fsPath } : {}),
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'beforeShellExecution',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+			return denied ? claudeCursorBeforeShellDeny(denied.permissionDecisionReason) : undefined;
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeShellExecution failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
 	}
 
 	private _restrictAgentMergeGitHubTool(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>): SyncHookJSONOutput | undefined {
