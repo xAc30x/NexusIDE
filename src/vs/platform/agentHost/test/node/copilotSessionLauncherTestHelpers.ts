@@ -61,6 +61,7 @@ export const noopSessionOpenTelemetry: IAgentHostSessionOpenTelemetry = {
 export function createTestLauncher(managedSettingsPermissions?: IAgentHostManagedSettingsPermissions, rootValues: Record<string, unknown> = {}, logService: ILogService = new NullLogService(), sessionOpenTelemetry: IAgentHostSessionOpenTelemetry = noopSessionOpenTelemetry, configuration?: IAgentConfigurationService, telemetryService?: ITelemetryService, fileService: IFileService = upcastPartial<IFileService>({ resolve: async resource => upcastPartial<IFileStatWithMetadata>({ resource, isDirectory: true }) }), accountService?: ICopilotAccountService, copilotHome = URI.file('/copilot-home')): CopilotSessionLauncher {
 	const configurationService = configuration ?? upcastPartial<IAgentConfigurationService>({
 		getRootValue: stub().callsFake((_schema: unknown, key: string) => rootValues[key]),
+		getChatEffectiveValue: () => undefined,
 		getRootConfigValues: () => rootValues,
 		getSessionConfigValues: () => undefined,
 		getChatConfigValues: () => undefined,

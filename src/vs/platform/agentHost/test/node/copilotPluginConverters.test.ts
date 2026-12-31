@@ -15,7 +15,7 @@ import { FileService } from '../../../files/common/fileService.js';
 import { createInMemoryFileService } from '../../../files/test/common/inMemoryFileService.js';
 import { IMcpServerConfiguration, McpServerType } from '../../../mcp/common/mcpPlatformTypes.js';
 import { toCopilotMcpServerConfiguration } from '../../../mcp/common/mcpCopilotConfiguration.js';
-import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toSdkInstructionDirectories, toSdkMcpServers, toSdkCustomAgents, toSdkSessionCustomAgents, toSdkSkillDirectories, findRelocatedAgentName, parsedPluginsEqual, toSdkHooks, type IPluginAgentsForSdk } from '../../node/copilot/copilotPluginConverters.js';
+import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toCursorComposerMode, toSdkInstructionDirectories, toSdkMcpServers, toSdkCustomAgents, toSdkSessionCustomAgents, toSdkSkillDirectories, findRelocatedAgentName, parsedPluginsEqual, toSdkHooks, type IPluginAgentsForSdk } from '../../node/copilot/copilotPluginConverters.js';
 import { PluginFormat, toParsedAgent, type IMcpServerDefinition, type INamedPluginResource, type IParsedHookGroup, type IParsedPlugin, type IParsedSkill } from '../../../agentPlugins/common/pluginParsers.js';
 import { CustomizationType, McpServerStatus, type HookCustomization, type McpServerCustomization, type SkillCustomization } from '../../common/state/protocol/state.js';
 
@@ -1857,6 +1857,42 @@ suite('copilotPluginConverters', () => {
 				is_background_agent: false,
 				sessionId: 'sess-start-1',
 			});
+		});
+
+		test('maps launch mode onto Cursor composer_mode', () => {
+			assert.strictEqual(toCursorComposerMode('vscode-ask', 'interactive'), 'ask');
+			assert.strictEqual(toCursorComposerMode(undefined, 'plan'), 'plan');
+			assert.strictEqual(toCursorComposerMode(undefined, 'interactive'), 'agent');
+			assert.strictEqual(toCursorComposerMode('custom-agent', 'autopilot'), 'agent');
+		});
+
+		test('SessionStart receives Cursor composer_mode stdin', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-composer-mode-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-composer-mode-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)], undefined, { composerMode: 'ask' });
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'sess-ask-1',
+				source: 'startup',
+			}, { sessionId: 'sess-ask-1' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { composer_mode: string };
+			assert.strictEqual(parsed.composer_mode, 'ask');
 		});
 
 		test('SessionStart receives Cursor common stdin fields', async () => {
