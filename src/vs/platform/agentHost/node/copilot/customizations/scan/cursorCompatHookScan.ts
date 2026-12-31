@@ -4,7 +4,6 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { ResourceSet } from '../../../../../../base/common/map.js';
-import { isEqual } from '../../../../../../base/common/resources.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { IFileService } from '../../../../../files/common/files.js';
 import { parseHooksJson, readJsonFile, type IParsedHookGroup } from '../../../../../agentPlugins/common/pluginParsers.js';
@@ -22,17 +21,18 @@ const CURSOR_COMPAT_USER_HOOK_FILE: readonly string[] = ['.cursor', 'hooks.json'
 
 /**
  * Hook files a Copilot session should execute for Cursor/NexusIDE compat:
- * project `.cursor/hooks.json` / `.nexuside/hooks.json` when {@link workingDirectory}
- * is set, plus `~/.cursor/hooks.json`.
+ * project `.cursor/hooks.json` / `.nexuside/hooks.json` for every workspace
+ * root, plus `~/.cursor/hooks.json`.
  */
-function cursorCompatHookFiles(workingDirectory: URI | undefined, userHome: URI): URI[] {
-	const files: URI[] = [];
-	if (workingDirectory) {
+function cursorCompatHookFiles(workingDirectory: URI | readonly URI[] | undefined, userHome: URI): { readonly uri: URI; readonly cwd: URI | undefined }[] {
+	const files: { readonly uri: URI; readonly cwd: URI | undefined }[] = [];
+	const roots = workingDirectory === undefined ? [] : Array.isArray(workingDirectory) ? workingDirectory : [workingDirectory];
+	for (const root of roots) {
 		for (const segments of CURSOR_COMPAT_PROJECT_HOOK_FILES) {
-			files.push(URI.joinPath(workingDirectory, ...segments));
+			files.push({ uri: URI.joinPath(root, ...segments), cwd: root });
 		}
 	}
-	files.push(URI.joinPath(userHome, ...CURSOR_COMPAT_USER_HOOK_FILE));
+	files.push({ uri: URI.joinPath(userHome, ...CURSOR_COMPAT_USER_HOOK_FILE), cwd: URI.joinPath(userHome, '.cursor') });
 	return files;
 }
 
@@ -47,26 +47,23 @@ function cursorCompatHookFiles(workingDirectory: URI | undefined, userHome: URI)
  * `.cursor/` as a Copilot {@code hookDirectories} root.
  */
 export async function scanCursorCompatHooks(
-	workingDirectory: URI | undefined,
+	workingDirectory: URI | readonly URI[] | undefined,
 	userHome: URI,
 	fileService: IFileService,
 ): Promise<readonly IParsedHookGroup[]> {
 	const result: IParsedHookGroup[] = [];
 	const seen = new ResourceSet();
-	for (const uri of cursorCompatHookFiles(workingDirectory, userHome)) {
-		if (seen.has(uri)) {
+	for (const file of cursorCompatHookFiles(workingDirectory, userHome)) {
+		if (seen.has(file.uri)) {
 			continue;
 		}
-		seen.add(uri);
-		const raw = await readJsonFile(uri, fileService);
+		seen.add(file.uri);
+		const raw = await readJsonFile(file.uri, fileService);
 		if (raw === undefined) {
 			continue;
 		}
-		// Cursor runs user hooks from ~/.cursor/ and project hooks from the workspace root.
-		const cwdRoot = isEqual(uri, URI.joinPath(userHome, ...CURSOR_COMPAT_USER_HOOK_FILE))
-			? URI.joinPath(userHome, '.cursor')
-			: workingDirectory;
-		result.push(...parseHooksJson(uri, raw, cwdRoot, userHome));
+		// Cursor runs user hooks from ~/.cursor/ and project hooks from that root.
+		result.push(...parseHooksJson(file.uri, raw, file.cwd, userHome));
 	}
 	return result;
 }
