@@ -151,6 +151,37 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 		});
 	});
 
+	test('runAfterAgentThoughtHooks forwards Cursor common stdin model_params', async () => {
+		const seen: string[] = [];
+		await runAfterAgentThoughtHooks(
+			['thought'],
+			{
+				text: 'think',
+				duration_ms: 7,
+				conversation_id: 'conv-9',
+				hook_event_name: 'afterAgentThought',
+				model_params: [
+					{ id: 'thinking', value: 'true' },
+					{ id: 'effort', value: 'high' },
+				],
+			},
+			async (_cmd, stdin) => {
+				seen.push(stdin);
+				return '';
+			},
+		);
+		assert.deepStrictEqual(JSON.parse(seen[0]), {
+			text: 'think',
+			duration_ms: 7,
+			conversation_id: 'conv-9',
+			hook_event_name: 'afterAgentThought',
+			model_params: [
+				{ id: 'thinking', value: 'true' },
+				{ id: 'effort', value: 'high' },
+			],
+		});
+	});
+
 	test('runAfterAgentThoughtHooks forwards Cursor common stdin generation_id', async () => {
 		const seen: string[] = [];
 		await runAfterAgentThoughtHooks(
