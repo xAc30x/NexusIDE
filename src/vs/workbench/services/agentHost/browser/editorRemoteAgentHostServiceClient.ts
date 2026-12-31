@@ -442,6 +442,10 @@ export class EditorRemoteAgentHostServiceClient extends Disposable implements IA
 		return this._requireClient().answerShellAuthentication(chat, requestId, answer);
 	}
 
+	notifyWorkspaceOpen(request: { readonly workspaceRoots: readonly string[] }): Promise<void> {
+		return this._requireClient().notifyWorkspaceOpen(request);
+	}
+
 	createTerminal(params: CreateTerminalParams): Promise<void> {
 		return this._requireClient().createTerminal(params);
 	}

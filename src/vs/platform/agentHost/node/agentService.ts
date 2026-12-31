@@ -10,6 +10,7 @@ import { decodeBase64, VSBuffer } from '../../../base/common/buffer.js';
 import { Barrier, DeferredPromise, disposableTimeout, Limiter, raceTimeout, Sequencer, SequencerByKey, ThrottlerByKey } from '../../../base/common/async.js';
 import { IAgentHostWorktreeDiskUsageService } from './worktreeDiskUsage.js';
 import { IAgentHostTabCompletionService } from './tabCompletion/tabCompletionService.js';
+import { IAgentHostWorkspaceOpenService } from './workspaceOpen/workspaceOpenService.js';
 import { IAgentHostInlineEditService } from './inlineEdit/inlineEditService.js';
 import { CancellationToken, CancellationTokenSource } from '../../../base/common/cancellation.js';
 import { toErrorMessage } from '../../../base/common/errorMessage.js';
@@ -1300,6 +1301,7 @@ export class AgentService extends Disposable implements IAgentService {
 		@IAgentHostResourceProviders private readonly _resourceProviders: IAgentHostResourceProviders,
 		@IAgentHostWorktreeDiskUsageService private readonly _worktreeDiskUsage: IAgentHostWorktreeDiskUsageService,
 		@IAgentHostTabCompletionService private readonly _tabCompletions: IAgentHostTabCompletionService,
+		@IAgentHostWorkspaceOpenService private readonly _workspaceOpen: IAgentHostWorkspaceOpenService,
 		@IAgentHostInlineEditService private readonly _inlineEdits: IAgentHostInlineEditService,
 	) {
 		super();
@@ -2487,6 +2489,10 @@ export class AgentService extends Disposable implements IAgentService {
 		}[];
 	}, connectionKind?: string): Promise<void> {
 		return this._tabCompletions.reportTabFileEdit(request, connectionKind);
+	}
+
+	notifyWorkspaceOpen(request: { readonly workspaceRoots: readonly string[] }, connectionKind?: string): Promise<void> {
+		return this._workspaceOpen.notifyWorkspaceOpen(request, connectionKind);
 	}
 
 	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {

@@ -15,6 +15,7 @@ import type { InitializeResult } from './state/protocol/common/commands.js';
 import type { McpAuthRequirement } from './state/protocol/channels-session/state.js';
 import { AgentHostArtifactRemovalCapabilityMetaKey } from './meta/agentHostArtifactRemovalMeta.js';
 import { AgentHostTabCompletionCapabilityMetaKey } from './meta/agentHostTabCompletionMeta.js';
+import { AgentHostWorkspaceOpenCapabilityMetaKey } from './meta/agentHostWorkspaceOpenMeta.js';
 import { AgentHostInlineEditCapabilityMetaKey } from './meta/agentHostInlineEditMeta.js';
 import { AgentHostSessionImportCapabilityMetaKey } from './meta/agentHostSessionImportMeta.js';
 import { AgentHostSessionMoveCapabilityMetaKey } from './meta/agentHostSessionMoveMeta.js';
@@ -44,6 +45,7 @@ import { AgentHostBuildMetaKey, AgentHostUpgradeMethodCapabilityMetaKey, type IA
 
 export { supportsAgentHostArtifactRemoval } from './meta/agentHostArtifactRemovalMeta.js';
 export { supportsAgentHostTabCompletion } from './meta/agentHostTabCompletionMeta.js';
+export { supportsAgentHostWorkspaceOpen } from './meta/agentHostWorkspaceOpenMeta.js';
 export { supportsAgentHostInlineEdit } from './meta/agentHostInlineEditMeta.js';
 export { StageCreateSessionImportChunkExtensionMethod, stageCreateSessionImportChunkParamsValidator, supportsAgentHostCreateSessionImport };
 export { supportsAgentHostDevContainerEnvironments, supportsAgentHostDevContainers } from './meta/agentHostDevContainersMeta.js';
@@ -112,6 +114,8 @@ export const RemoveSessionArtifactExtensionMethod = 'vscode/removeSessionArtifac
 export const RequestTabCompletionExtensionMethod = 'vscode/requestTabCompletion';
 /** Notify the host that Tab accepted an insert (Cursor afterTabFileEdit). */
 export const ReportTabFileEditExtensionMethod = 'vscode/reportTabFileEdit';
+/** Notify the host that the IDE opened a workspace (Cursor workspaceOpen). */
+export const NotifyWorkspaceOpenExtensionMethod = 'vscode/notifyWorkspaceOpen';
 /** One-shot Ctrl+K inline edit (prompt → model reply text). */
 export const RequestInlineEditExtensionMethod = 'vscode/requestInlineEdit';
 export const StopBackgroundWorkExtensionMethod = 'vscode/stopBackgroundWork';
@@ -186,6 +190,7 @@ export interface IAgentHostExtensionInitializeResultMeta extends Record<string, 
 	readonly [AgentHostSavedChatContinuationCapabilityMetaKey]?: true;
 	readonly [AgentHostArtifactRemovalCapabilityMetaKey]?: true;
 	readonly [AgentHostTabCompletionCapabilityMetaKey]?: true;
+	readonly [AgentHostWorkspaceOpenCapabilityMetaKey]?: true;
 	readonly [AgentHostInlineEditCapabilityMetaKey]?: true;
 	readonly [AgentHostSessionImportCapabilityMetaKey]?: true;
 	readonly [AgentHostSessionMoveCapabilityMetaKey]?: true;
@@ -232,6 +237,7 @@ export function getAgentHostExtensionInitializeResultMeta(artifactRemoval = true
 		[AgentHostAutonomousAutomationsCapabilityMetaKey]: true,
 		[AgentHostArtifactRemovalCapabilityMetaKey]: artifactRemoval ? true : undefined,
 		[AgentHostTabCompletionCapabilityMetaKey]: true,
+		[AgentHostWorkspaceOpenCapabilityMetaKey]: true,
 		[AgentHostInlineEditCapabilityMetaKey]: true,
 		...(automationHistory ? {
 			[AgentHostAutomationHistoryCapabilityMetaKey]: true as const,
@@ -291,6 +297,10 @@ export const requestTabCompletionParamsValidator = vObj({
 
 export const requestTabCompletionResultValidator = vObj({
 	insertText: vOptionalProp(vString()),
+});
+
+export const notifyWorkspaceOpenParamsValidator = vObj({
+	workspaceRoots: vArray(vString()),
 });
 
 export const reportTabFileEditParamsValidator = vObj({
@@ -477,6 +487,10 @@ export interface IAgentHostExtensionCommandMap {
 	};
 	[ReportTabFileEditExtensionMethod]: {
 		params: ValidatorType<typeof reportTabFileEditParamsValidator>;
+		result: void;
+	};
+	[NotifyWorkspaceOpenExtensionMethod]: {
+		params: ValidatorType<typeof notifyWorkspaceOpenParamsValidator>;
 		result: void;
 	};
 	[RequestInlineEditExtensionMethod]: {
