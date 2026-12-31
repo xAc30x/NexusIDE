@@ -235,10 +235,14 @@ function cursorTabHookStdin(hookEventName: CursorTabHookName, input: object, com
 
 /**
  * Cursor injects {@code CURSOR_PROJECT_DIR} and {@code CLAUDE_PROJECT_DIR}
- * from the first workspace root on Tab hook stdin.
+ * from the first workspace root on Tab hook stdin, and always injects
+ * {@code CURSOR_VERSION} from the product version.
  */
-function cursorTabHookProjectDirEnv(stdin: string): NodeJS.ProcessEnv {
+function cursorTabHookEnv(stdin: string): NodeJS.ProcessEnv {
 	const env = { ...process.env };
+	if (typeof product.version === 'string' && product.version.trim()) {
+		env.CURSOR_VERSION = product.version;
+	}
 	try {
 		const parsed = JSON.parse(stdin) as { workspace_roots?: unknown };
 		const root = Array.isArray(parsed.workspace_roots) && typeof parsed.workspace_roots[0] === 'string'
@@ -260,7 +264,7 @@ function runShellCommandResult(command: string, stdin: string, cwd?: string): Pr
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
 			cwd,
-			env: cursorTabHookProjectDirEnv(stdin),
+			env: cursorTabHookEnv(stdin),
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});

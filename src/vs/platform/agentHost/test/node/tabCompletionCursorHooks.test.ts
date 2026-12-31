@@ -138,6 +138,30 @@ suite('tabCompletionCursorHooks', () => {
 		assert.strictEqual(await fs.readFile(afterLog, 'utf8'), `${root}\n${root}`);
 	});
 
+	test('Tab hooks set CURSOR_VERSION from product version', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-cursor-version-'));
+		const beforeLog = join(root, 'before-cursor-version.log');
+		const afterLog = join(root, 'after-cursor-version.log');
+		const beforeScript = join(root, 'print-before-cursor-version.cjs');
+		const afterScript = join(root, 'print-after-cursor-version.cjs');
+		await fs.writeFile(beforeScript, `require('fs').writeFileSync(${JSON.stringify(beforeLog)}, process.env.CURSOR_VERSION || '');\n`, 'utf8');
+		await fs.writeFile(afterScript, `require('fs').writeFileSync(${JSON.stringify(afterLog)}, process.env.CURSOR_VERSION || '');\n`, 'utf8');
+
+		assert.strictEqual(await allowBeforeTabFileRead(
+			[`node ${beforeScript}`],
+			{ file_path: join(root, 'a.ts'), content: 'x' },
+		), true);
+		await runAfterTabFileEdit(
+			[`node ${afterScript}`],
+			{ file_path: join(root, 'a.ts'), edits: [] },
+		);
+		const beforeVersion = await fs.readFile(beforeLog, 'utf8');
+		const afterVersion = await fs.readFile(afterLog, 'utf8');
+		assert.ok(beforeVersion.trim().length > 0, 'CURSOR_VERSION should be non-empty');
+		assert.match(beforeVersion, /^\d+\.\d+/);
+		assert.strictEqual(afterVersion, beforeVersion);
+	});
+
 	test('Tab hooks send Cursor common stdin fields', async () => {
 		const seen: Record<string, unknown>[] = [];
 		const input = { file_path: '/ws/a.ts', content: 'secret' };
