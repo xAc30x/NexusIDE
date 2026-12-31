@@ -95,6 +95,35 @@ suite('AgentHostTabCompletionService', () => {
 		assert.strictEqual(fetchCalls, 0);
 	});
 
+	test('beforeTabFileRead receives Cursor common stdin context', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-'));
+		const file = URI.file(join(root, 'main.ts'));
+		await fs.writeFile(file.fsPath, 'const x = ', 'utf8');
+		let seenCommon: unknown;
+		const service = createService({
+			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
+			env: { ANTHROPIC_API_KEY: 'test-key' },
+			githubToken: 'gh-tok',
+			resolveUserEmail: async token => token === 'gh-tok' ? 'dev@example.com' : undefined,
+			collectBeforeTabFileReadCommands: async () => [{ command: 'guard-tab' }],
+			allowBeforeTabFileRead: async (_commands, _input, _runCommand, common) => {
+				seenCommon = common;
+				return true;
+			},
+			fetch: async () => new Response(JSON.stringify({
+				content: [{ type: 'text', text: '1;' }],
+			}), { status: 200 }),
+		});
+
+		assert.deepStrictEqual(await service.complete({
+			resource: file.toString(),
+			prefix: 'const x = ',
+			suffix: '',
+			workspaceFolder: root,
+		}), { insertText: '1;' });
+		assert.deepStrictEqual(seenCommon, { workspace_roots: [root], user_email: 'dev@example.com' });
+	});
+
 	test('reportTabFileEdit runs afterTabFileEdit commands', async () => {
 		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-'));
 		const file = URI.file(join(root, 'main.ts'));
@@ -102,8 +131,8 @@ suite('AgentHostTabCompletionService', () => {
 		const service = createService({
 			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
 			collectAfterTabFileEditCommands: async () => [{ command: 'format-tab' }],
-			runAfterTabFileEdit: async (commands, input) => {
-				runs.push({ commands, input });
+			runAfterTabFileEdit: async (commands, input, _runCommand, common) => {
+				runs.push({ commands, input, common });
 			},
 		});
 
@@ -119,10 +148,12 @@ suite('AgentHostTabCompletionService', () => {
 			workspaceFolder: root,
 			edits,
 		});
-		assert.deepStrictEqual(runs, [{
-			commands: [{ command: 'format-tab' }],
-			input: { file_path: file.fsPath, edits },
-		}]);
+		assert.strictEqual(runs.length, 1);
+		const run = runs[0] as { commands: unknown; input: Record<string, unknown>; common: unknown };
+		assert.deepStrictEqual(run.commands, [{ command: 'format-tab' }]);
+		assert.strictEqual(run.input.file_path, file.fsPath);
+		assert.deepStrictEqual(run.input.edits, edits);
+		assert.deepStrictEqual(run.common, { workspace_roots: [root], user_email: null });
 	});
 });
 
@@ -130,10 +161,12 @@ function createService(opts: {
 	trust: { enabled: boolean; trustedUris: string[] };
 	env?: NodeJS.ProcessEnv;
 	fetch?: typeof globalThis.fetch;
+	githubToken?: string;
+	resolveUserEmail?: (githubToken: string) => Promise<string | undefined>;
 	collectBeforeTabFileReadCommands?: () => Promise<readonly { readonly command: string }[]>;
-	allowBeforeTabFileRead?: () => Promise<boolean>;
+	allowBeforeTabFileRead?: (commands: unknown, input: unknown, runCommand: unknown, common: unknown) => Promise<boolean>;
 	collectAfterTabFileEditCommands?: () => Promise<readonly { readonly command: string }[]>;
-	runAfterTabFileEdit?: (commands: readonly (string | { readonly command: string })[], input: unknown) => Promise<void>;
+	runAfterTabFileEdit?: (commands: readonly (string | { readonly command: string })[], input: unknown, runCommand: unknown, common: unknown) => Promise<void>;
 }): AgentHostTabCompletionService {
 	const configurationService = {
 		getRootValue(_schema: unknown, key: string) {
@@ -147,12 +180,13 @@ function createService(opts: {
 		},
 	};
 	const authenticationService = {
-		getAuthToken: () => undefined,
+		getAuthToken: () => opts.githubToken,
 	};
 	const copilotApiService = {
 		utilityChatCompletion: async () => {
 			throw new Error('unexpected utility call');
 		},
+		resolveUserEmail: opts.resolveUserEmail,
 	};
 	return new AgentHostTabCompletionService(
 		configurationService as never,

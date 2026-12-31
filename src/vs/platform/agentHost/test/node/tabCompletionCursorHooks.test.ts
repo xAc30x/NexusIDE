@@ -113,6 +113,35 @@ suite('tabCompletionCursorHooks', () => {
 		assert.strictEqual(await fs.readFile(userLog, 'utf8'), join(home, '.cursor'));
 	});
 
+	test('Tab hooks send Cursor common stdin fields', async () => {
+		const seen: Record<string, unknown>[] = [];
+		const input = { file_path: '/ws/a.ts', content: 'secret' };
+		await allowBeforeTabFileRead(['hook'], input, async (_command, stdin) => {
+			seen.push(JSON.parse(stdin) as Record<string, unknown>);
+			return JSON.stringify({ permission: 'allow' });
+		}, { workspace_roots: ['/ws'], user_email: 'dev@example.com' });
+		assert.strictEqual(seen[0]?.hook_event_name, 'beforeTabFileRead');
+		assert.ok(typeof seen[0]?.cursor_version === 'string' && seen[0].cursor_version.length > 0);
+		assert.deepStrictEqual(seen[0]?.workspace_roots, ['/ws']);
+		assert.strictEqual(seen[0]?.user_email, 'dev@example.com');
+		assert.strictEqual(seen[0]?.file_path, '/ws/a.ts');
+		assert.strictEqual(seen[0]?.conversation_id, undefined);
+		assert.strictEqual(seen[0]?.generation_id, undefined);
+		assert.strictEqual(seen[0]?.model, undefined);
+		assert.strictEqual(seen[0]?.transcript_path, undefined);
+
+		const afterSeen: Record<string, unknown>[] = [];
+		await runAfterTabFileEdit(['hook'], {
+			file_path: '/ws/a.ts',
+			edits: [],
+		}, async (_command, stdin) => {
+			afterSeen.push(JSON.parse(stdin) as Record<string, unknown>);
+			return '';
+		}, { workspace_roots: ['/ws'] });
+		assert.strictEqual(afterSeen[0]?.hook_event_name, 'afterTabFileEdit');
+		assert.strictEqual(afterSeen[0]?.user_email, null);
+	});
+
 	test('allowBeforeTabFileRead denies only on permission deny', async () => {
 		const input = { file_path: '/ws/a.ts', content: 'secret' };
 		assert.strictEqual(await allowBeforeTabFileRead([], input, async () => ''), true);
