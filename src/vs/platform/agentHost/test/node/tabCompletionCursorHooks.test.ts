@@ -33,7 +33,10 @@ suite('tabCompletionCursorHooks', () => {
 
 		assert.deepStrictEqual(
 			await collectBeforeTabFileReadCommands(root, home),
-			['.cursor/hooks/guard-tab.sh', '~/.cursor/hooks/user-tab.sh'],
+			[
+				{ command: '.cursor/hooks/guard-tab.sh', cwd: root },
+				{ command: '~/.cursor/hooks/user-tab.sh', cwd: join(home, '.cursor') },
+			],
 		);
 	});
 
@@ -51,7 +54,10 @@ suite('tabCompletionCursorHooks', () => {
 
 		assert.deepStrictEqual(
 			await collectAfterTabFileEditCommands(root, home),
-			['.cursor/hooks/format-tab.sh', '~/.cursor/hooks/user-format-tab.sh'],
+			[
+				{ command: '.cursor/hooks/format-tab.sh', cwd: root },
+				{ command: '~/.cursor/hooks/user-format-tab.sh', cwd: join(home, '.cursor') },
+			],
 		);
 	});
 
@@ -73,8 +79,38 @@ suite('tabCompletionCursorHooks', () => {
 			},
 		}), 'utf8');
 
-		assert.deepStrictEqual(await collectBeforeTabFileReadCommands(root, home), ['read-match', 'read-all']);
-		assert.deepStrictEqual(await collectAfterTabFileEditCommands(root, home), ['write-match']);
+		assert.deepStrictEqual(await collectBeforeTabFileReadCommands(root, home), [
+			{ command: 'read-match', cwd: root },
+			{ command: 'read-all', cwd: root },
+		]);
+		assert.deepStrictEqual(await collectAfterTabFileEditCommands(root, home), [
+			{ command: 'write-match', cwd: root },
+		]);
+	});
+
+	test('Tab hooks run project and user commands from Cursor source directories', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-cwd-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-cwd-home-'));
+		await fs.mkdir(join(root, '.cursor'), { recursive: true });
+		await fs.mkdir(join(home, '.cursor'), { recursive: true });
+		const projectLog = join(root, 'project-cwd.log');
+		const userLog = join(home, 'user-cwd.log');
+		const projectScript = join(root, 'print-cwd.cjs');
+		const userScript = join(home, '.cursor', 'print-cwd.cjs');
+		await fs.writeFile(projectScript, `require('fs').writeFileSync(${JSON.stringify(projectLog)}, process.cwd());\n`, 'utf8');
+		await fs.writeFile(userScript, `require('fs').writeFileSync(${JSON.stringify(userLog)}, process.cwd());\n`, 'utf8');
+		await fs.writeFile(join(root, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeTabFileRead: [{ command: `node ${projectScript}` }] },
+		}), 'utf8');
+		await fs.writeFile(join(home, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeTabFileRead: [{ command: `node ${userScript}` }] },
+		}), 'utf8');
+
+		const commands = await collectBeforeTabFileReadCommands(root, home);
+		assert.deepStrictEqual(commands.map(command => command.cwd), [root, join(home, '.cursor')]);
+		assert.strictEqual(await allowBeforeTabFileRead(commands, { file_path: join(root, 'a.ts'), content: 'x' }), true);
+		assert.strictEqual(await fs.readFile(projectLog, 'utf8'), root);
+		assert.strictEqual(await fs.readFile(userLog, 'utf8'), join(home, '.cursor'));
 	});
 
 	test('allowBeforeTabFileRead denies only on permission deny', async () => {

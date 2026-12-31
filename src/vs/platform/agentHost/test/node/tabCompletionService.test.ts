@@ -82,7 +82,7 @@ suite('AgentHostTabCompletionService', () => {
 				fetchCalls++;
 				return new Response(JSON.stringify({ content: [{ type: 'text', text: '1;' }] }), { status: 200 });
 			},
-			collectBeforeTabFileReadCommands: async () => ['deny-tab'],
+			collectBeforeTabFileReadCommands: async () => [{ command: 'deny-tab' }],
 			allowBeforeTabFileRead: async () => false,
 		});
 
@@ -101,7 +101,7 @@ suite('AgentHostTabCompletionService', () => {
 		const runs: unknown[] = [];
 		const service = createService({
 			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
-			collectAfterTabFileEditCommands: async () => ['format-tab'],
+			collectAfterTabFileEditCommands: async () => [{ command: 'format-tab' }],
 			runAfterTabFileEdit: async (commands, input) => {
 				runs.push({ commands, input });
 			},
@@ -120,7 +120,7 @@ suite('AgentHostTabCompletionService', () => {
 			edits,
 		});
 		assert.deepStrictEqual(runs, [{
-			commands: ['format-tab'],
+			commands: [{ command: 'format-tab' }],
 			input: { file_path: file.fsPath, edits },
 		}]);
 	});
@@ -130,10 +130,10 @@ function createService(opts: {
 	trust: { enabled: boolean; trustedUris: string[] };
 	env?: NodeJS.ProcessEnv;
 	fetch?: typeof globalThis.fetch;
-	collectBeforeTabFileReadCommands?: () => Promise<readonly string[]>;
+	collectBeforeTabFileReadCommands?: () => Promise<readonly { readonly command: string }[]>;
 	allowBeforeTabFileRead?: () => Promise<boolean>;
-	collectAfterTabFileEditCommands?: () => Promise<readonly string[]>;
-	runAfterTabFileEdit?: (commands: readonly string[], input: unknown) => Promise<void>;
+	collectAfterTabFileEditCommands?: () => Promise<readonly { readonly command: string }[]>;
+	runAfterTabFileEdit?: (commands: readonly (string | { readonly command: string })[], input: unknown) => Promise<void>;
 }): AgentHostTabCompletionService {
 	const configurationService = {
 		getRootValue(_schema: unknown, key: string) {
