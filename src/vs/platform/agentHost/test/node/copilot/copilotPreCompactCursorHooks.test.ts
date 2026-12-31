@@ -40,6 +40,33 @@ suite('copilotPreCompactCursorHooks', () => {
 		);
 	});
 
+	test('collects preCompact from every workspace root', async () => {
+		const first = await fs.mkdtemp(join(tmpdir(), 'nexus-precompact-a-'));
+		const second = await fs.mkdtemp(join(tmpdir(), 'nexus-precompact-b-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-precompact-home-'));
+		await fs.mkdir(join(first, '.cursor'), { recursive: true });
+		await fs.mkdir(join(second, '.nexuside'), { recursive: true });
+		await fs.mkdir(join(home, '.cursor'), { recursive: true });
+		await fs.writeFile(join(first, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { preCompact: [{ command: '.cursor/hooks/compact-a.sh' }] },
+		}), 'utf8');
+		await fs.writeFile(join(second, '.nexuside', 'hooks.json'), JSON.stringify({
+			hooks: { preCompact: [{ command: '.nexuside/hooks/compact-b.sh' }] },
+		}), 'utf8');
+		await fs.writeFile(join(home, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { preCompact: [{ command: '~/.cursor/hooks/user-compact.sh' }] },
+		}), 'utf8');
+
+		assert.deepStrictEqual(
+			await collectPreCompactCommands([first, second], home),
+			[
+				{ command: '.cursor/hooks/compact-a.sh', cwd: first },
+				{ command: '.nexuside/hooks/compact-b.sh', cwd: second },
+				{ command: '~/.cursor/hooks/user-compact.sh', cwd: join(home, '.cursor') },
+			],
+		);
+	});
+
 	test('runPreCompactHooks concatenates user_message and fails open', async () => {
 		const input = { trigger: 'auto' as const, context_usage_percent: 90 };
 		assert.deepStrictEqual(await runPreCompactHooks([], input, async () => ''), {});
