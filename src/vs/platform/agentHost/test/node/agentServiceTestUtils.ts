@@ -309,6 +309,7 @@ export function createTestAgentService(
 		notifyWorkspaceOpen: async () => { },
 		getWorkspaceOpenPluginPaths: () => [],
 		whenWorkspaceOpenSettled: async () => { },
+		onDidChangePluginPaths: Event.None,
 	});
 	services.set(INativeEnvironmentService, upcastPartial<INativeEnvironmentService>({ userHome: URI.file('/home') }));
 	if (startupPerformance) {

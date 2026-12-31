@@ -8942,7 +8942,7 @@ export class CopilotAgent extends Disposable implements IAgent {
 		// without re-awaiting the syncs and workspace scans the launch just completed.
 		// A sync or discovery refresh that started since then is not yet reflected
 		// in that state, so the turn then awaits it like any other send.
-		const useObservedState = (options.launchedForTurn === true || options.operation === 'warmChat') && !!activeClient?.pluginController.isSettled(anchor);
+		const useObservedState = (options.launchedForTurn === true || options.operation === 'warmChat') && !!activeClient?.pluginController.isSettled(anchor) && !activeClient.pluginController.workspaceOpenPluginPathsChanged();
 		if (options.operation === 'warmChat' && !useObservedState) {
 			// The first send still validates the launch once the customizations settle.
 			return undefined;
@@ -12711,6 +12711,8 @@ class SessionPluginController extends Disposable {
 	private _isEnablementReady = false;
 	private _runtimePlugins: readonly PluginCustomization[] = [];
 	private _workspaceOpenPlugins: readonly ICopilotPluginInfo[] = [];
+	private _workspaceOpenPluginPaths: readonly string[] = [];
+	private _workspaceOpenPluginsRefreshGeneration = 0;
 	private readonly _runtimePluginsRefresh = new Sequencer();
 	private readonly _runtimePluginsChangeCheck = this._register(new Throttler());
 	private readonly _runtimePluginContents = new ResourceMap<{ readonly version: string | undefined; readonly contentRevision: string; readonly parsed: Promise<IParsedPlugin | undefined> }>();
@@ -12759,6 +12761,9 @@ class SessionPluginController extends Disposable {
 		this._enablementReady = this._customizationEnablementService.initializeSession(this._session.toString()).then(() => {
 			this._isEnablementReady = true;
 		});
+		this._register(this._workspaceOpen.onDidChangePluginPaths(() => {
+			void this._refreshWorkspaceOpenPlugins().catch(err => this._logService.warn('[Copilot:SessionPluginController] workspaceOpen plugin refresh failed', err));
+		}));
 		this._register(toDisposable(() => {
 			for (const { anchor } of this._anchors.values()) {
 				anchor.dispose();
@@ -13312,14 +13317,23 @@ class SessionPluginController extends Disposable {
 		return this._withWorkspaceOpenPlugins(this._appliedCustomizations(this._parent.hostCustomizations(), anchor));
 	}
 
+	/** True when workspaceOpen pluginPaths changed since the last plugin refresh. */
+	public workspaceOpenPluginPathsChanged(): boolean {
+		const current = this._workspaceOpen.getWorkspaceOpenPluginPaths();
+		return !arrayEquals(this._workspaceOpenPluginPaths, current);
+	}
+
 	private async _refreshWorkspaceOpenPlugins(): Promise<void> {
+		const generation = ++this._workspaceOpenPluginsRefreshGeneration;
 		if (!this._workspaceOpen) {
 			this._workspaceOpenPlugins = [];
+			this._workspaceOpenPluginPaths = [];
 			return;
 		}
 		await this._workspaceOpen.whenWorkspaceOpenSettled();
+		const paths = this._workspaceOpen.getWorkspaceOpenPluginPaths();
 		const plugins: ICopilotPluginInfo[] = [];
-		for (const path of this._workspaceOpen.getWorkspaceOpenPluginPaths()) {
+		for (const path of paths) {
 			const pluginDir = URI.file(path);
 			const parsed = await this._parent.tryParsePlugin(pluginDir);
 			if (!parsed) {
@@ -13331,7 +13345,11 @@ class SessionPluginController extends Disposable {
 				mcpServers: parsed.mcpServers.map(definition => resolveCopilotMcpServerInfo(definition, pluginDir)),
 			});
 		}
+		if (generation !== this._workspaceOpenPluginsRefreshGeneration) {
+			return;
+		}
 		this._workspaceOpenPlugins = plugins;
+		this._workspaceOpenPluginPaths = paths;
 	}
 
 	private _withWorkspaceOpenPlugins(applied: ICopilotAppliedCustomizations): ICopilotAppliedCustomizations {
