@@ -2136,6 +2136,8 @@ export class CopilotAgentSession extends Disposable {
 	private _lastSeenModelId: string | undefined;
 	/** Root assistant markdown for Cursor {@code afterAgentResponse} stdin {@code text}. */
 	private _cursorHookResponseText = '';
+	/** GitHub account email for Cursor hook stdin {@code user_email}. */
+	private _cursorHookUserEmail: string | undefined;
 	/**
 	 * Latest session-wide nano-AIU total reported by the SDK's usage metrics
 	 * (`rpc.usage.getMetrics`), which is authoritative for what the session as a
@@ -5362,6 +5364,10 @@ export class CopilotAgentSession extends Disposable {
 				if (launchCancellation.token.isCancellationRequested) {
 					throw new CancellationError();
 				}
+				await this._refreshCursorHookUserEmail();
+				if (launchCancellation.token.isCancellationRequested) {
+					throw new CancellationError();
+				}
 				wrapper = await this._sessionLauncher.launch(this._launchPlan, this._createRuntimeAdapter(launchCancellation.token, reconcile => {
 					launchConnectorReconcile = reconcile;
 				}));
@@ -6539,8 +6545,27 @@ export class CopilotAgentSession extends Disposable {
 		});
 		if (result.success) {
 			this._launchPlan.githubCredentials.updateStaticToken(token);
+			void this._refreshCursorHookUserEmail();
 		}
 		return result;
+	}
+
+	private async _refreshCursorHookUserEmail(): Promise<void> {
+		const token = this._currentGitHubToken;
+		if (!token) {
+			this._cursorHookUserEmail = undefined;
+			return;
+		}
+		try {
+			const email = await this._copilotApiService.resolveUserEmail?.(token);
+			if (this._currentGitHubToken === token) {
+				this._cursorHookUserEmail = typeof email === 'string' && email.trim() ? email.trim() : undefined;
+			}
+		} catch {
+			if (this._currentGitHubToken === token) {
+				this._cursorHookUserEmail = undefined;
+			}
+		}
 	}
 
 	private _setPromptCacheState(promptCache: ISessionPromptCacheState | undefined): void {
@@ -6645,6 +6670,7 @@ export class CopilotAgentSession extends Disposable {
 			getCursorHookModelSelection: () => this._appliedModelSelection ?? this._requestedModel,
 			getCursorHookGenerationId: () => this.currentTurnId,
 			getCursorHookResponseText: () => this._cursorHookResponseText,
+			getCursorHookUserEmail: () => this._cursorHookUserEmail,
 			reportManagedSettingsActivity: activity => this._setManagedSettingsActivity(activity),
 			getLaunchSandboxConfig: (isResume, requestExtensions) => this._sandbox.getLaunchConfig(isResume, requestExtensions ? this._copilotHomeService.home : undefined),
 			applyLaunchSandbox: (session, isResume) => this._sandbox.applyLaunchConfig(session, isResume),
