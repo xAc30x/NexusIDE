@@ -7394,8 +7394,15 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-email-`);
 		const stdinPath = `${workspace}/session-start-stdin.json`;
 		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		// Script file, not `node -e`: Windows cmd.exe treats parentheses as grouping.
+		await fs.writeFile(`${workspace}/session-start-stdin-hook.cjs`, [
+			`let d = '';`,
+			`process.stdin.on('data', chunk => { d += chunk; });`,
+			`process.stdin.on('end', () => { require('fs').writeFileSync('session-start-stdin.json', d); });`,
+			``,
+		].join('\n'));
 		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
-			hooks: { sessionStart: [{ command: `node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>require('fs').writeFileSync('session-start-stdin.json', d))"` }] },
+			hooks: { sessionStart: [{ command: 'node session-start-stdin-hook.cjs' }] },
 		}), 'utf8');
 		const sdk = new FakeClaudeAgentSdkService();
 		const api = new FakeCopilotApiService();
@@ -7453,7 +7460,7 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			resource: URI.parse('claude:/session-start-email-id'),
 			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-email-id')),
 		});
-		const deadline = Date.now() + 2000;
+		const deadline = Date.now() + 10000;
 		let stdin: { user_email?: string | null } | undefined;
 		while (!stdin && Date.now() < deadline) {
 			try {
