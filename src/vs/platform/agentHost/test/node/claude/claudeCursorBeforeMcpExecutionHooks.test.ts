@@ -188,6 +188,43 @@ suite('claudeCursorBeforeMcpExecutionHooks', () => {
 		}
 	});
 
+	test('collects beforeMCPExecution failClosed from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-mcp-fail-closed-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-mcp-fail-closed-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeMCPExecution: [{ command: '.cursor/hooks/guard.sh', failClosed: true }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorBeforeMcpExecutionCommands(workspace, home),
+			[{ command: '.cursor/hooks/guard.sh', cwd: workspace, failClosed: true }],
+		);
+	});
+
+	test('runClaudeCursorBeforeMcpExecutionHooks denies a crash when failClosed is set', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-mcp-fail-closed-crash-'));
+		const crashPath = join(dir, 'crash.cjs');
+		writeFileSync(crashPath, `process.stderr.write('hook crashed');process.exit(1);\n`);
+		try {
+			assert.deepStrictEqual(await runClaudeCursorBeforeMcpExecutionHooks(
+				[{ command: `node ${crashPath}`, cwd: dir, failClosed: true }],
+				{
+					tool_name: 'list_issues',
+					tool_input: '{"id":1}',
+					mcp_server_name: 'linear',
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeMCPExecution',
+				},
+			), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'hook crashed',
+			});
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorBeforeMcpExecutionHooks allows permission allow and fails open on crash', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-mcp-allow-'));
 		const allowPath = join(dir, 'allow.cjs');

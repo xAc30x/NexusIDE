@@ -120,13 +120,18 @@ export async function collectClaudeCursorBeforeMcpExecutionCommands(workspaceFol
 		}
 		seen.add(file.path);
 		for (const entry of await readBeforeMcpExecutionCommands(file.path)) {
-			commands.push({ command: entry.command, cwd: file.cwd, ...(entry.matcher ? { matcher: entry.matcher } : {}) });
+			commands.push({
+				command: entry.command,
+				cwd: file.cwd,
+				...(entry.matcher ? { matcher: entry.matcher } : {}),
+				...(entry.failClosed ? { failClosed: true } : {}),
+			});
 		}
 	}
 	return commands;
 }
 
-async function readBeforeMcpExecutionCommands(filePath: string): Promise<readonly { readonly command: string; readonly matcher?: string }[]> {
+async function readBeforeMcpExecutionCommands(filePath: string): Promise<readonly { readonly command: string; readonly matcher?: string; readonly failClosed?: boolean }[]> {
 	let raw: unknown;
 	try {
 		raw = JSON.parse(await fs.readFile(filePath, 'utf8'));
@@ -144,7 +149,7 @@ async function readBeforeMcpExecutionCommands(filePath: string): Promise<readonl
 	if (!Array.isArray(entries)) {
 		return [];
 	}
-	const commands: { command: string; matcher?: string }[] = [];
+	const commands: { command: string; matcher?: string; failClosed?: boolean }[] = [];
 	for (const entry of entries) {
 		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
 			continue;
@@ -155,6 +160,7 @@ async function readBeforeMcpExecutionCommands(filePath: string): Promise<readonl
 			commands.push({
 				command,
 				...(typeof matcher === 'string' && matcher.trim() ? { matcher } : {}),
+				...((entry as { failClosed?: unknown }).failClosed === true ? { failClosed: true } : {}),
 			});
 		}
 	}
@@ -182,7 +188,7 @@ function beforeMcpMatcherMatches(matcher: string | undefined, serverName: string
 /**
  * Runs Cursor beforeMCPExecution commands. `{ permission: "deny"|"ask" }`,
  * exit code 2, or malformed JSON deny the MCP call. `ask` is treated as deny.
- * Crash/timeout fail open.
+ * Crash/timeout/non-zero exits fail open unless `failClosed` is set.
  */
 export async function runClaudeCursorBeforeMcpExecutionHooks(
 	commands: readonly (string | ICursorCompatHookCommand)[],
@@ -200,6 +206,7 @@ export async function runClaudeCursorBeforeMcpExecutionHooks(
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
 		const matcher = typeof entry === 'string' ? undefined : entry.matcher;
+		const failClosed = typeof entry === 'string' ? false : entry.failClosed === true;
 		if (!beforeMcpMatcherMatches(matcher, input.mcp_server_name, input.tool_name)) {
 			continue;
 		}
@@ -210,9 +217,16 @@ export async function runClaudeCursorBeforeMcpExecutionHooks(
 				return { permissionDecision: 'deny', ...(reason ? { permissionDecisionReason: reason } : {}) };
 			}
 			if (result.code !== 0) {
+				if (failClosed) {
+					const reason = result.stderr.trim() || result.stdout.trim() || `Hook command exited with code ${result.code}`;
+					return { permissionDecision: 'deny', permissionDecisionReason: reason };
+				}
 				continue;
 			}
 			if (!result.stdout.trim()) {
+				if (failClosed) {
+					return { permissionDecision: 'deny', permissionDecisionReason: 'Hook returned no output' };
+				}
 				continue;
 			}
 			try {
@@ -241,7 +255,13 @@ export async function runClaudeCursorBeforeMcpExecutionHooks(
 			} catch {
 				return { permissionDecision: 'deny', permissionDecisionReason: 'Hook returned invalid JSON' };
 			}
-		} catch {
+		} catch (error) {
+			if (failClosed) {
+				const reason = error instanceof Error && error.message.trim()
+					? error.message.trim()
+					: 'Hook failed (failClosed)';
+				return { permissionDecision: 'deny', permissionDecisionReason: reason };
+			}
 			// Spawn failures fail open.
 		}
 	}
