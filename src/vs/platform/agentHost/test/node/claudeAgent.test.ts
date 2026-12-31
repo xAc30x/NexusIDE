@@ -7316,8 +7316,10 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 	test('materialize fires Cursor sessionStart and adds additional_context to the prompt', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-`);
 		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		// Script file, not `node -e`: Windows cmd.exe treats parentheses as grouping.
+		await fs.writeFile(`${workspace}/session-start-hook.cjs`, `process.stdout.write(JSON.stringify({additional_context:'Claude start',env:{SESSION_FLAG:'1'}}));\n`);
 		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
-			hooks: { sessionStart: [{ command: `node -e "process.stdout.write(JSON.stringify({additional_context:'Claude start',env:{SESSION_FLAG:'1'}}))"` }] },
+			hooks: { sessionStart: [{ command: 'node session-start-hook.cjs' }] },
 		}), 'utf8');
 		const sdk = new FakeClaudeAgentSdkService();
 		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
@@ -7370,7 +7372,7 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			resource: URI.parse('claude:/session-start-id'),
 			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-id')),
 		});
-		const deadline = Date.now() + 2000;
+		const deadline = Date.now() + 10000;
 		while (!session.cursorSessionStartEnv && Date.now() < deadline) {
 			await timeout(10);
 		}
