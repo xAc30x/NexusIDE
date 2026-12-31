@@ -9,6 +9,8 @@ import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import {
+	claudeSessionTranscriptPath,
+	claudeTranscriptProjectDirName,
 	collectClaudeCursorSessionStartCommands,
 	runClaudeCursorSessionStartHooks,
 	toClaudeCursorModelParams,
@@ -129,6 +131,18 @@ suite('claudeCursorSessionStartHooks', () => {
 			},
 		);
 		assert.strictEqual(JSON.parse(stdin).model_id, 'claude-opus-4.6');
+	});
+
+	test('claudeSessionTranscriptPath uses the Claude project directory name', () => {
+		assert.strictEqual(claudeTranscriptProjectDirName('/home/you/my repo'), '-home-you-my-repo');
+		assert.strictEqual(
+			claudeSessionTranscriptPath({
+				sessionId: 'sess-1',
+				workingDirectory: '/home/you/my-repo',
+				home: '/home/you',
+			}),
+			join('/home/you', '.claude', 'projects', '-home-you-my-repo', 'sess-1.jsonl'),
+		);
 	});
 
 	test('toClaudeCursorModelParams maps thinkingLevel onto Cursor model_params', () => {
