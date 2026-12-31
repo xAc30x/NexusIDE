@@ -74,6 +74,7 @@ export const ChatSetupFromAccountsWhen = ContextKeyExpr.and(
 	ChatContextKeys.Setup.hidden.negate(),
 	ChatContextKeys.Setup.disabledInWorkspace.negate(),
 	CONTEXT_DEFAULT_ACCOUNT_STATE.notEqualsTo(DefaultAccountStatus.Available),
+	ContextKeyExpr.equals(`config.${ChatConfiguration.SetupFromAccountsEnabled}`, true),
 );
 
 export class ChatSetupContribution extends Disposable implements IWorkbenchContribution {

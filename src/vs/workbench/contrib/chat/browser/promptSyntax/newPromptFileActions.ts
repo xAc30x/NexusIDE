@@ -30,7 +30,7 @@ import { askForPromptFileName } from './pickers/askForPromptName.js';
 import { askForPromptSourceFolder } from './pickers/askForPromptSourceFolder.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
-import { CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_SKILLS_SOURCE_FOLDER, getAgentFileExtensionForFolder, getCleanPromptName, getPromptFileExtensionForFolder, isInCursorAgentsFolder, isInCursorCommandsFolder, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
+import { CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_SKILLS_SOURCE_FOLDER, getAgentFileExtensionForFolder, getCleanPromptName, getInstructionsFileExtensionForFolder, getPromptFileExtensionForFolder, isInCursorAgentsFolder, isInCursorCommandsFolder, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 
@@ -96,6 +96,7 @@ class AbstractNewPromptFileAction extends Action2 {
 
 		const fileExtension = options?.fileExtension
 			?? getPromptFileExtensionForFolder(folderUri, this.type)
+			?? (this.type === PromptsType.instructions ? getInstructionsFileExtensionForFolder(folderUri) : undefined)
 			?? (this.type === PromptsType.agent ? getAgentFileExtensionForFolder(folderUri) : undefined);
 		const fileName = await instaService.invokeFunction(askForPromptFileName, this.type, folderUri, undefined, fileExtension);
 		if (!fileName) {
@@ -107,6 +108,7 @@ class AbstractNewPromptFileAction extends Action2 {
 
 		const promptUri = URI.joinPath(folderUri, fileName);
 		const contentSnippet = getDefaultContentSnippet(this.type, getCleanPromptName(promptUri), getTarget(this.type, promptUri), promptUri);
+		// Write the template before open so non-text openers still get Cursor/Claude/default content.
 		await fileService.createFile(promptUri, VSBuffer.fromString(SnippetParser.asInsertText(contentSnippet)));
 
 		let editor: ICodeEditor | null | undefined;
@@ -209,6 +211,16 @@ function getDefaultContentSnippet(promptType: PromptsType, name: string | undefi
 					`<!-- Tip: Use /create-instructions in chat to generate content with agent assistance -->`,
 					``,
 					`\${2:Provide coding guidelines that AI should follow when generating code, answering questions, or reviewing changes.}`,
+				].join('\n');
+			} else if (target === Target.Cursor) {
+				return [
+					`---`,
+					`description: \${1:Describe what this rule covers}`,
+					`alwaysApply: \${2|true,false|}`,
+					`globs: \${3:**/*.ts}`,
+					`---`,
+					``,
+					`\${4:Provide project context and coding guidelines for the agent.}`,
 				].join('\n');
 			} else {
 				return [
