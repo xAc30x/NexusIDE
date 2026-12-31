@@ -162,6 +162,46 @@ suite('tabCompletionCursorHooks', () => {
 		assert.strictEqual(afterVersion, beforeVersion);
 	});
 
+	test('Tab hooks set CURSOR_USER_EMAIL from stdin user_email', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-user-email-'));
+		const beforeLog = join(root, 'before-user-email.log');
+		const afterLog = join(root, 'after-user-email.log');
+		const beforeScript = join(root, 'print-before-user-email.cjs');
+		const afterScript = join(root, 'print-after-user-email.cjs');
+		await fs.writeFile(beforeScript, `require('fs').writeFileSync(${JSON.stringify(beforeLog)}, process.env.CURSOR_USER_EMAIL || '');\n`, 'utf8');
+		await fs.writeFile(afterScript, `require('fs').writeFileSync(${JSON.stringify(afterLog)}, process.env.CURSOR_USER_EMAIL || '');\n`, 'utf8');
+
+		assert.strictEqual(await allowBeforeTabFileRead(
+			[`node ${beforeScript}`],
+			{ file_path: join(root, 'a.ts'), content: 'x' },
+			undefined,
+			{ user_email: 'dev@example.com' },
+		), true);
+		await runAfterTabFileEdit(
+			[`node ${afterScript}`],
+			{ file_path: join(root, 'a.ts'), edits: [] },
+			undefined,
+			{ user_email: 'dev@example.com' },
+		);
+		assert.strictEqual(await fs.readFile(beforeLog, 'utf8'), 'dev@example.com');
+		assert.strictEqual(await fs.readFile(afterLog, 'utf8'), 'dev@example.com');
+	});
+
+	test('Tab hooks omit CURSOR_USER_EMAIL when stdin user_email is null', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-user-email-null-'));
+		const logPath = join(root, 'user-email-null.log');
+		const scriptPath = join(root, 'print-user-email-null.cjs');
+		await fs.writeFile(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_USER_EMAIL') ? 'set' : 'unset');\n`, 'utf8');
+
+		assert.strictEqual(await allowBeforeTabFileRead(
+			[`node ${scriptPath}`],
+			{ file_path: join(root, 'a.ts'), content: 'x' },
+			undefined,
+			{ user_email: null },
+		), true);
+		assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'unset');
+	});
+
 	test('Tab hooks send Cursor common stdin fields', async () => {
 		const seen: Record<string, unknown>[] = [];
 		const input = { file_path: '/ws/a.ts', content: 'secret' };
