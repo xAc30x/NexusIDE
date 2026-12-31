@@ -1086,6 +1086,8 @@ export interface IAgentService {
 			readonly new_line: string;
 		}[];
 	}, connectionKind?: string): Promise<void>;
+	/** Notify the host that the IDE opened a workspace (Cursor workspaceOpen). */
+	notifyWorkspaceOpen?(request: { readonly workspaceRoots: readonly string[] }, connectionKind?: string): Promise<void>;
 	/** One-shot Ctrl+K inline edit (prompt → model reply text). */
 	requestInlineEdit?(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }>;
 	/** Stops a chat's background work entry. Resolves false when it had already finished or is not tracked. */
@@ -1560,6 +1562,8 @@ export interface IAgentConnection {
 			readonly new_line: string;
 		}[];
 	}): Promise<void>;
+	/** Requires the VS Code Cursor workspaceOpen capability advertised by initialize. */
+	notifyWorkspaceOpen?(request: { readonly workspaceRoots: readonly string[] }): Promise<void>;
 	/** Requires the VS Code inline edit capability advertised by initialize. */
 	requestInlineEdit?(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }>;
 	/** Only for background work whose `_meta` the host marked stoppable. Resolves false when it had already finished. */
