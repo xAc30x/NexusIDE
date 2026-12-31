@@ -72,7 +72,7 @@ import { createCopilotModelConfigurationReport } from './copilotManagedModelConf
 import { ObservedTokenUsage } from './observedTokenUsage.js';
 import { collectAfterAgentThoughtCommands, collectAfterAgentThoughtPluginCommands, runAfterAgentThoughtHooks } from './copilotAfterAgentThoughtCursorHooks.js';
 import { isCursorRemoteConnectionKind, toCursorModelParams } from './copilotPluginConverters.js';
-import { collectPreCompactCommands, contextUsagePercent, runPreCompactHooks, toCursorPreCompactTrigger } from './copilotPreCompactCursorHooks.js';
+import { collectPreCompactCommands, collectPreCompactPluginCommands, contextUsagePercent, runPreCompactHooks, toCursorPreCompactTrigger } from './copilotPreCompactCursorHooks.js';
 import { IAgentHostGitService, META_DIFF_BASE_BRANCH } from '../../common/agentHostGitService.js';
 import { stripRedundantCdPrefix } from '../../common/commandLineHelpers.js';
 import { getToolCallDurationMs, readToolCallMeta, toToolCallMeta, type IToolCallMeta, type IToolCallUiMeta, type IToolSearchCandidate } from '../../common/meta/agentToolCallMeta.js';
@@ -3839,7 +3839,10 @@ export class CopilotAgentSession extends Disposable {
 		const workspaceRoots = this._cursorHookWorkspaceRoots();
 		let commands: Awaited<ReturnType<typeof collectPreCompactCommands>>;
 		try {
-			commands = await collectPreCompactCommands(workspaceRoots);
+			commands = [
+				...await collectPreCompactCommands(workspaceRoots),
+				...collectPreCompactPluginCommands(this._appliedSnapshot.plugins),
+			];
 		} catch (err) {
 			this._logService.trace(`[Copilot:${this.sessionId}] preCompact collect failed: ${getErrorMessage(err)}`);
 			return;
