@@ -75,6 +75,7 @@ import { claudeCursorSubagentStartDeny, claudeCursorSubagentStartFieldsFromToolI
 import { claudeCursorSubagentStopFieldsFromTool, collectClaudeCursorSubagentStopCommands, isClaudeCursorSubagentStopTool, runClaudeCursorSubagentStopHooks } from './claudeCursorSubagentStopHooks.js';
 import { collectClaudeCursorStopCommands, runClaudeCursorStopHooks } from './claudeCursorStopHooks.js';
 import { collectClaudeCursorAfterAgentResponseCommands, runClaudeCursorAfterAgentResponseHooks } from './claudeCursorAfterAgentResponseHooks.js';
+import { claudeCursorPreCompactTrigger, collectClaudeCursorPreCompactCommands, runClaudeCursorPreCompactHooks } from './claudeCursorPreCompactHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -194,6 +195,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		return this._cursorSessionStartEnv;
 	}
 	private _lastSend: { turnId: string; prompt: SDKUserMessage; failed: boolean } | undefined;
+	private _cursorPreCompactCount = 0;
 
 	private _pipeline: ClaudeSdkPipeline | undefined;
 	private _rebuildContext: {
@@ -865,6 +867,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				onPreToolUse: (toolName, input, toolUseId) => this._onPreToolUse(toolName, input, agentMergeRestrictedMcpServerNames, toolUseId),
 				onPostToolUse: (toolName, input, response, durationMs) => this._onPostToolUse(toolName, input, response, durationMs),
 				onStop: (_stopHookActive, lastAssistantMessage) => this._onStop(lastAssistantMessage),
+				onPreCompact: trigger => this._runCursorPreCompactHooks(trigger),
 			},
 			ctx.transport,
 			data => this._logService.error(`[Claude SDK stderr] ${data}`),
@@ -997,6 +1000,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 					onPreToolUse: (toolName, input, toolUseId) => this._onPreToolUse(toolName, input, rebuildAgentMergeRestrictedMcpServerNames, toolUseId),
 					onPostToolUse: (toolName, input, response, durationMs) => this._onPostToolUse(toolName, input, response, durationMs),
 					onStop: (_stopHookActive, lastAssistantMessage) => this._onStop(lastAssistantMessage),
+					onPreCompact: trigger => this._runCursorPreCompactHooks(trigger),
 				},
 				rebuildTransport,
 				data => this._logService.error(`[Claude SDK stderr] ${data}`),
@@ -1400,6 +1404,50 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			return subagentDeny;
 		}
 		return this._restrictAgentMergeGitHubTool(toolName, input, restrictedMcpServerNames);
+	}
+
+	private async _runCursorPreCompactHooks(trigger: unknown): Promise<void> {
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorPreCompactCommands>>;
+		try {
+			commands = await collectClaudeCursorPreCompactCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] preCompact collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const isFirst = this._cursorPreCompactCount === 0;
+		this._cursorPreCompactCount++;
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorPreCompactHooks(commands, {
+				trigger: claudeCursorPreCompactTrigger(trigger),
+				context_usage_percent: 0,
+				context_tokens: 0,
+				context_window_size: 0,
+				message_count: 0,
+				messages_to_compact: 0,
+				is_first_compaction: isFirst,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'preCompact',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] preCompact failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
 	}
 
 	private async _onStop(lastAssistantMessage?: string): Promise<void> {

@@ -361,6 +361,27 @@ suite('claudeSdkOptions / buildOptions plugins projection', () => {
 		});
 	});
 
+	test('PreCompact projects an observational Cursor preCompact hook', async () => {
+		let seenTrigger: string | undefined;
+		const opts = await buildOptions({
+			...input(undefined),
+			onPreCompact: trigger => {
+				seenTrigger = trigger;
+			},
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.PreCompact?.[0].hooks[0];
+		assert.ok(hook);
+		assert.deepStrictEqual(await hook({
+			hook_event_name: 'PreCompact',
+			trigger: 'auto',
+			custom_instructions: null,
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+		}, undefined, { signal: new AbortController().signal }), {});
+		assert.strictEqual(seenTrigger, 'auto');
+	});
+
 	test('Stop projects an observational Cursor stop hook', async () => {
 		let seen: { stopHookActive: boolean; lastAssistantMessage?: string } | undefined;
 		const opts = await buildOptions({

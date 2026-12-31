@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PostToolUseHookInput, PreToolUseHookInput, Settings, StopHookInput, SyncHookJSONOutput, UserPromptSubmitHookInput } from '@anthropic-ai/claude-agent-sdk';
+import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PostToolUseHookInput, PreCompactHookInput, PreToolUseHookInput, Settings, StopHookInput, SyncHookJSONOutput, UserPromptSubmitHookInput } from '@anthropic-ai/claude-agent-sdk';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { tmpdir } from 'os';
 import { delimiter, dirname, normalize } from '../../../../base/common/path.js';
@@ -64,6 +64,10 @@ export interface IBuildOptionsInput {
 	 * Cursor `stop`. Observational in this slice; never continues the turn.
 	 */
 	readonly onStop?: (stopHookActive: boolean, lastAssistantMessage?: string) => void | Promise<void>;
+	/**
+	 * Cursor `preCompact`. Observational; never modifies compaction.
+	 */
+	readonly onPreCompact?: (trigger: 'manual' | 'auto') => void | Promise<void>;
 	readonly isResume: boolean;
 	/**
 	 * One-shot SDK assistant-message uuid to resume *up to and including*
@@ -176,6 +180,15 @@ export async function buildOptions(
 			hooks: [async hookInput => {
 				const postToolUse = hookInput as PostToolUseHookInput;
 				await input.onPostToolUse?.(postToolUse.tool_name, postToolUse.tool_input, postToolUse.tool_response, postToolUse.duration_ms);
+				return {};
+			}],
+		}];
+	}
+	if (input.onPreCompact) {
+		hooks.PreCompact = [{
+			hooks: [async hookInput => {
+				const preCompact = hookInput as PreCompactHookInput;
+				await input.onPreCompact?.(preCompact.trigger);
 				return {};
 			}],
 		}];
