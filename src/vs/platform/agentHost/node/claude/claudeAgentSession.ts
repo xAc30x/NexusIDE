@@ -75,7 +75,7 @@ import { claudeCursorSubagentStartDeny, claudeCursorSubagentStartFieldsFromToolI
 import { claudeCursorSubagentStopFieldsFromTool, collectClaudeCursorSubagentStopCommands, isClaudeCursorSubagentStopTool, runClaudeCursorSubagentStopHooks } from './claudeCursorSubagentStopHooks.js';
 import { collectClaudeCursorStopCommands, runClaudeCursorStopHooks } from './claudeCursorStopHooks.js';
 import { collectClaudeCursorAfterAgentResponseCommands, runClaudeCursorAfterAgentResponseHooks } from './claudeCursorAfterAgentResponseHooks.js';
-import { claudeCursorPreCompactTrigger, collectClaudeCursorPreCompactCommands, runClaudeCursorPreCompactHooks } from './claudeCursorPreCompactHooks.js';
+import { claudeCursorPreCompactTrigger, collectClaudeCursorPreCompactCommands, collectClaudeCursorPreCompactPluginCommands, runClaudeCursorPreCompactHooks } from './claudeCursorPreCompactHooks.js';
 import { collectClaudeCursorAfterAgentThoughtCommands, collectClaudeCursorAfterAgentThoughtPluginCommands, runClaudeCursorAfterAgentThoughtHooks } from './claudeCursorAfterAgentThoughtHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
@@ -1457,7 +1457,10 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
 		let commands: Awaited<ReturnType<typeof collectClaudeCursorPreCompactCommands>>;
 		try {
-			commands = await collectClaudeCursorPreCompactCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+			commands = [
+				...await collectClaudeCursorPreCompactCommands(workspaceRoots, this._environmentService.userHome.fsPath),
+				...collectClaudeCursorPreCompactPluginCommands(await this._cursorHookPlugins()),
+			];
 		} catch (err) {
 			this._logService.trace(`[Claude:${this.sessionId}] preCompact collect failed: ${err instanceof Error ? err.message : String(err)}`);
 			return;
