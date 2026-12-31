@@ -10,6 +10,7 @@ import { join } from '../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import {
 	collectCursorWorkspaceOpenHookCommands,
+	cursorWorkspaceOpenPluginPaths,
 	runCursorWorkspaceOpenHooks,
 } from '../../node/workspaceOpen/workspaceOpenCursorHooks.js';
 
@@ -84,6 +85,23 @@ suite('workspaceOpenCursorHooks', () => {
 		assert.match(lines[2], /^\d+\.\d+/);
 		assert.strictEqual(lines[3], 'dev@example.com');
 		assert.strictEqual(lines[4], 'true');
+	});
+
+	test('workspaceOpen collects absolute pluginPaths from hook stdout', async () => {
+		assert.deepStrictEqual(
+			cursorWorkspaceOpenPluginPaths(JSON.stringify({ pluginPaths: ['/plugins/one', 'relative', '/plugins/one', '/plugins/two'] })),
+			['/plugins/one', '/plugins/two'],
+		);
+		assert.deepStrictEqual(cursorWorkspaceOpenPluginPaths('not-json'), []);
+
+		const paths = await runCursorWorkspaceOpenHooks(
+			[{ command: 'open-a' }, { command: 'open-b' }],
+			{ workspace_roots: ['/ws'] },
+			async command => command === 'open-a'
+				? JSON.stringify({ pluginPaths: ['/plugins/one'] })
+				: JSON.stringify({ pluginPaths: ['/plugins/two'] }),
+		);
+		assert.deepStrictEqual(paths, ['/plugins/one', '/plugins/two']);
 	});
 
 	test('workspaceOpen omits CURSOR_USER_EMAIL and CURSOR_CODE_REMOTE when unavailable', async () => {

@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { promises as fs } from 'fs';
 import { URI } from '../../../../base/common/uri.js';
 import { createDecorator } from '../../../instantiation/common/instantiation.js';
 import { ILogService } from '../../../log/common/log.js';
@@ -31,6 +32,10 @@ export interface IAgentHostWorkspaceOpenRequest {
 export interface IAgentHostWorkspaceOpenService {
 	readonly _serviceBrand: undefined;
 	notifyWorkspaceOpen(request: IAgentHostWorkspaceOpenRequest, connectionKind?: string): Promise<void>;
+	/** Absolute plugin directories returned by the latest workspaceOpen fire. */
+	getWorkspaceOpenPluginPaths(): readonly string[];
+	/** Resolves after any in-flight workspaceOpen fire finishes. */
+	whenWorkspaceOpenSettled(): Promise<void>;
 }
 
 export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenService {
@@ -39,6 +44,7 @@ export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenSer
 
 	private _lastFiredKey: string | undefined;
 	private _queue: Promise<void> = Promise.resolve();
+	private _pluginPaths: readonly string[] = [];
 
 	constructor(
 		@IAgentConfigurationService private readonly _configurationService: IAgentConfigurationService,
@@ -53,6 +59,14 @@ export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenSer
 		const run = this._queue.then(() => this._notifyWorkspaceOpen(request, connectionKind));
 		this._queue = run.catch(() => { });
 		return run;
+	}
+
+	getWorkspaceOpenPluginPaths(): readonly string[] {
+		return this._pluginPaths;
+	}
+
+	whenWorkspaceOpenSettled(): Promise<void> {
+		return this._queue;
 	}
 
 	private async _notifyWorkspaceOpen(request: IAgentHostWorkspaceOpenRequest, connectionKind?: string): Promise<void> {
@@ -71,11 +85,12 @@ export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenSer
 		this._lastFiredKey = key;
 		try {
 			const commands = await this._collectCommands(roots);
-			await this._runHooks(commands, {
+			const pluginPaths = await this._runHooks(commands, {
 				workspace_roots: roots,
 				user_email: await this._resolveUserEmail(),
 				code_remote: isCursorWorkspaceOpenRemoteConnectionKind(connectionKind),
 			});
+			this._pluginPaths = await existingPluginDirectories(pluginPaths);
 		} catch (err) {
 			this._lastFiredKey = undefined;
 			this._logService.warn('[WorkspaceOpen] Cursor workspaceOpen hooks failed', err);
@@ -97,4 +112,18 @@ export class AgentHostWorkspaceOpenService implements IAgentHostWorkspaceOpenSer
 			return null;
 		}
 	}
+}
+
+async function existingPluginDirectories(paths: readonly string[]): Promise<readonly string[]> {
+	const directories: string[] = [];
+	for (const path of paths) {
+		try {
+			if ((await fs.stat(path)).isDirectory()) {
+				directories.push(path);
+			}
+		} catch {
+			// Missing plugin paths are ignored.
+		}
+	}
+	return directories;
 }

@@ -29,6 +29,7 @@ suite('AgentHostWorkspaceOpenService', () => {
 			},
 			run: async (commands, common) => {
 				runs.push({ commands, common });
+				return [];
 			},
 		});
 
@@ -52,6 +53,7 @@ suite('AgentHostWorkspaceOpenService', () => {
 			trust: { enabled: true, trustedUris: [URI.file(first).toString(), URI.file(second).toString()] },
 			run: async (_commands, common) => {
 				seen.push([...(common as { workspace_roots: string[] }).workspace_roots]);
+				return [];
 			},
 		});
 
@@ -62,16 +64,30 @@ suite('AgentHostWorkspaceOpenService', () => {
 		assert.deepStrictEqual(seen, [[first], [first, second]]);
 	});
 
+	test('stores existing pluginPaths returned by workspaceOpen', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-'));
+		const plugin = await fs.mkdtemp(join(tmpdir(), 'nexus-open-plugin-'));
+		const missing = join(plugin, 'missing');
+		const service = createService({
+			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
+			run: async () => [plugin, missing],
+		});
+
+		await service.notifyWorkspaceOpen({ workspaceRoots: [root] });
+		await service.whenWorkspaceOpenSettled();
+		assert.deepStrictEqual(service.getWorkspaceOpenPluginPaths(), [plugin]);
+	});
+
 	test('skips workspaceOpen when a root is untrusted or there are no folders', async () => {
 		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-'));
 		let ran = 0;
 		const untrusted = createService({
 			trust: { enabled: true, trustedUris: [] },
-			run: async () => { ran++; },
+			run: async () => { ran++; return []; },
 		});
 		const empty = createService({
 			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
-			run: async () => { ran++; },
+			run: async () => { ran++; return []; },
 		});
 
 		await untrusted.notifyWorkspaceOpen({ workspaceRoots: [root] });
@@ -83,7 +99,7 @@ suite('AgentHostWorkspaceOpenService', () => {
 function createService(opts: {
 	trust: { enabled: boolean; trustedUris: string[] };
 	collect?: (workspaceFolder?: string | readonly string[]) => Promise<readonly { readonly command: string; readonly cwd?: string }[]>;
-	run?: (commands: readonly { readonly command: string; readonly cwd?: string }[], common: unknown) => Promise<void>;
+	run?: (commands: readonly { readonly command: string; readonly cwd?: string }[], common: unknown) => Promise<readonly string[]>;
 }): AgentHostWorkspaceOpenService {
 	const configurationService = {
 		getRootValue(_schema: unknown, key: string) {
@@ -96,6 +112,6 @@ function createService(opts: {
 		{} as never,
 		new NullLogService(),
 		opts.collect ?? (async () => []),
-		opts.run ?? (async () => { }),
+		opts.run ?? (async () => []),
 	);
 }
