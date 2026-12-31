@@ -7,10 +7,13 @@ import assert from 'assert';
 import { promises as fs, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { CustomizationType, type HookCustomization } from '../../../common/state/protocol/state.js';
 import {
 	ClaudeCursorThoughtTracker,
 	collectClaudeCursorAfterAgentThoughtCommands,
+	collectClaudeCursorAfterAgentThoughtPluginCommands,
 	runClaudeCursorAfterAgentThoughtHooks,
 } from '../../../node/claude/claudeCursorAfterAgentThoughtHooks.js';
 import {
@@ -50,6 +53,30 @@ suite('claudeCursorAfterAgentThoughtHooks', () => {
 				{ command: '.nexuside/hooks/thought-b.sh', cwd: second },
 				{ command: '~/.cursor/hooks/user-thought.sh', cwd: join(home, '.cursor') },
 			],
+		);
+	});
+
+	test('collects afterAgentThought from plugin hooks after project and user hooks', () => {
+		const pluginDir = URI.file('/plugins/example');
+		assert.deepStrictEqual(
+			collectClaudeCursorAfterAgentThoughtPluginCommands([{
+				pluginDir,
+				hooks: [{
+					type: 'AfterAgentThought',
+					originalId: 'afterAgentThought',
+					uri: URI.joinPath(pluginDir, 'hooks.json'),
+					customization: { type: CustomizationType.Hook, id: 'hook:afterAgentThought', uri: pluginDir.toString(), name: 'hooks.json' } satisfies HookCustomization,
+					commands: [
+						{ command: 'keep-thought.sh', matcher: 'AgentThought', cwd: pluginDir, env: { PLUGIN_ROOT: pluginDir.fsPath } },
+						{ command: 'skip-other.sh', matcher: 'SomethingElse', cwd: pluginDir },
+					],
+				}],
+			}]),
+			[{
+				command: 'keep-thought.sh',
+				cwd: pluginDir.fsPath,
+				env: { PLUGIN_ROOT: pluginDir.fsPath, CURSOR_PLUGIN_ROOT: pluginDir.fsPath },
+			}],
 		);
 	});
 
@@ -126,6 +153,28 @@ suite('claudeCursorAfterAgentThoughtHooks', () => {
 	test('ClaudeCursorThoughtTracker ignores a stream_event with no event payload', () => {
 		const tracker = new ClaudeCursorThoughtTracker();
 		assert.strictEqual(tracker.observe({ type: 'stream_event', parent_tool_use_id: null, uuid: 'u', session_id: 's1' } as never), undefined);
+	});
+
+	test('runClaudeCursorAfterAgentThoughtHooks sets CURSOR_PLUGIN_ROOT for a plugin hook', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-thought-plugin-root-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
+		try {
+			await runClaudeCursorAfterAgentThoughtHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, env: { CURSOR_PLUGIN_ROOT: dir } }],
+				{
+					text: 'plan the edit',
+					duration_ms: 12,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'afterAgentThought',
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), dir);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 
 	test('runClaudeCursorAfterAgentThoughtHooks sends Cursor stdin and fails open', async () => {

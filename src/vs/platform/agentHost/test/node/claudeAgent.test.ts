@@ -4188,6 +4188,77 @@ suite('ClaudeAgent', () => {
 		assert.ok(typeof stdin.duration_ms === 'number');
 	});
 
+	test('thinking block stop fires plugin afterAgentThought after the project hook with CURSOR_PLUGIN_ROOT', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-plugin-`);
+		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-plugin-dir-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/thought-hook.cjs`, `require('fs').appendFileSync('thought-order.log', 'project\\n');\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterAgentThought: [{ command: 'node thought-hook.cjs' }] },
+		}), 'utf8');
+		await fs.writeFile(`${pluginDir}/thought-plugin.cjs`, `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(`${workspace}/thought-order.log`)}, 'plugin\\n'); fs.writeFileSync(${JSON.stringify(`${workspace}/plugin-root.log`)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
+		const { agent, sdk, fileService } = createTestContext(disposables);
+		await fileService.createFolder(URI.file(pluginDir));
+		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'thought-plugin' })));
+		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+			hooks: { afterAgentThought: [{ command: 'node thought-plugin.cjs' }] },
+		})));
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		const sessionId = created.sdkSessionId;
+		sdk.nextQueryMessages = [
+			makeSystemInitMessage(sessionId),
+			makeResultSuccess(sessionId),
+			makeStreamEvent(sessionId, makeMessageStart()),
+			makeStreamEvent(sessionId, makeContentBlockStartThinking(0)),
+			makeStreamEvent(sessionId, makeThinkingDelta(0, 'let me think')),
+			makeStreamEvent(sessionId, makeContentBlockStop(0)),
+			makeStreamEvent(sessionId, makeMessageStop()),
+			makeResultSuccess(sessionId),
+		];
+		await agent.chats.sendMessage(defaultChatUri(created.session), 'warm', undefined, undefined, 'turn-0', undefined, undefined, chatContext(defaultChatUri(created.session)));
+		const session = agent.getSessionForTesting(created.session);
+		assert.ok(session, 'session materialized');
+		const pluginUri = 'https://thought-plugin';
+		session.adoptClientCustomizations('client-1', [{
+			customization: {
+				type: CustomizationType.Plugin,
+				id: customizationId(pluginUri),
+				uri: pluginUri,
+				name: 'thought-plugin',
+				load: { kind: CustomizationLoadStatus.Loaded },
+			},
+			pluginDir: URI.file(pluginDir),
+		}], [{
+			type: CustomizationType.Plugin,
+			id: customizationId(pluginUri),
+			uri: pluginUri,
+			name: 'thought-plugin',
+		}]);
+		// Adopting plugins rebinds the SDK query, so restage the thinking turn from init.
+		sdk.nextQueryMessages = [
+			makeSystemInitMessage(sessionId),
+			makeStreamEvent(sessionId, makeMessageStart()),
+			makeStreamEvent(sessionId, makeContentBlockStartThinking(0)),
+			makeStreamEvent(sessionId, makeThinkingDelta(0, 'let me think')),
+			makeStreamEvent(sessionId, makeContentBlockStop(0)),
+			makeStreamEvent(sessionId, makeMessageStop()),
+			makeResultSuccess(sessionId),
+		];
+		await agent.chats.sendMessage(defaultChatUri(created.session), 'hi', undefined, undefined, 'turn-1', undefined, undefined, chatContext(defaultChatUri(created.session)));
+		let order: string | undefined;
+		let pluginRoot: string | undefined;
+		for (let i = 0; i < 50 && (order === undefined || pluginRoot === undefined); i++) {
+			try {
+				order = await fs.readFile(`${workspace}/thought-order.log`, 'utf8');
+				pluginRoot = await fs.readFile(`${workspace}/plugin-root.log`, 'utf8');
+			} catch {
+				await timeout(20);
+			}
+		}
+		assert.deepStrictEqual({ order, pluginRoot }, { order: 'project\nplugin\n', pluginRoot: pluginDir });
+	});
+
 	test('thinking block stop skips Cursor afterAgentThought when matcher is not AgentThought', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-matcher-`);
 		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });

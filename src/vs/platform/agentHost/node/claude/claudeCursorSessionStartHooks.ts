@@ -21,6 +21,7 @@ export interface ICursorCompatHookCommand {
 	readonly cwd: string;
 	readonly matcher?: string;
 	readonly failClosed?: boolean;
+	readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface IClaudeCursorSessionStartInput {
