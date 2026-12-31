@@ -147,6 +147,8 @@ export enum Target {
 	VSCode = 'vscode',
 	GitHubCopilot = 'github-copilot',
 	Claude = 'claude',
+	/** Path-inferred for `.cursor/rules` / `.nexuside/rules` (not a YAML `target:` value). */
+	Cursor = 'cursor',
 	Undefined = 'undefined',
 }
 
