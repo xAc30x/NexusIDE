@@ -37,6 +37,8 @@ suite('NexusChatConfiguration', () => {
 			colorTheme: describe('workbench.colorTheme'),
 			preferredDarkTheme: describe('workbench.preferredDarkColorTheme'),
 			secondarySideBar: describe('workbench.secondarySideBar.defaultVisibility'),
+			activityBarCompact: describe('workbench.activityBar.compact'),
+			secondarySideBarLabels: describe('workbench.secondarySideBar.showLabels'),
 		}, {
 			titleBarSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			welcomePageSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
@@ -49,6 +51,8 @@ suite('NexusChatConfiguration', () => {
 			colorTheme: { value: 'Nexus Dark', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			preferredDarkTheme: { value: 'Nexus Dark', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			secondarySideBar: { value: 'visible', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			activityBarCompact: { value: true, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			secondarySideBarLabels: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 		});
 	});
 
