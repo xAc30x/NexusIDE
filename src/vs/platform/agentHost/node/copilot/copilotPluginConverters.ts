@@ -1435,8 +1435,10 @@ export function toSdkHooks(
 	if (afterAgentResponseCommands.length || stopCommands.length) {
 		hooks.onAgentStop = async (input: AgentStopHookInput): Promise<AgentStopHookOutput> => {
 			let blocked: AgentStopHookOutput | undefined;
-			if (afterAgentResponseCommands.length) {
-				const output = await runSessionHookCommands(afterAgentResponseCommands, input) as { decision?: unknown; reason?: unknown } | undefined;
+			// Cursor afterAgentResponse matcher is compared against `AgentResponse`.
+			const matchedResponse = filterHooksByMatcher(afterAgentResponseCommands, 'AgentResponse');
+			if (matchedResponse.length) {
+				const output = await runSessionHookCommands(matchedResponse, input) as { decision?: unknown; reason?: unknown } | undefined;
 				if (output && output.decision === 'block' && typeof output.reason === 'string') {
 					blocked = { decision: 'block', reason: output.reason };
 				}
