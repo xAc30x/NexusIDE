@@ -7,7 +7,7 @@ import { dirname } from '../../../../../../base/common/resources.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
 import { SpecedToolAliases } from '../../tools/languageModelToolsService.js';
-import { CLAUDE_AGENTS_SOURCE_FOLDER, isInClaudeRulesFolder } from '../config/promptFileLocations.js';
+import { CLAUDE_AGENTS_SOURCE_FOLDER, isInClaudeRulesFolder, isInCursorRulesFolder } from '../config/promptFileLocations.js';
 import { IValue, PromptHeader, PromptHeaderAttributes } from '../promptFileParser.js';
 import { PromptsType, Target } from '../promptTypes.js';
 
@@ -99,6 +99,14 @@ export const instructionAttributes: Record<string, IAttributeDefinition> = {
 			'\'**/*.php\'',
 			'\'**/*.py\''
 		],
+	},
+	[PromptHeaderAttributes.globs]: {
+		type: ['scalar', 'sequence'],
+		description: localize('promptHeader.instructions.globs', 'Cursor-style glob list for when this rule applies. Same role as applyTo; preferred for `.cursor/rules` and `.nexuside/rules` files.'),
+	},
+	[PromptHeaderAttributes.alwaysApply]: {
+		type: 'scalar',
+		description: localize('promptHeader.instructions.alwaysApply', 'When true, always attach this rule (Cursor project rules). When omitted and no globs are set, the rule is available on demand instead of auto-attached.'),
 	},
 	[PromptHeaderAttributes.excludeAgent]: {
 		type: ['scalar', 'sequence'],
@@ -428,6 +436,10 @@ export function getValidAttributeNames(promptType: PromptsType, includeNonRecomm
 			return Object.keys(claudeRulesAttributes);
 		}
 		return Object.keys(claudeAgentAttributes);
+	} else if (target === Target.Cursor) {
+		if (promptType === PromptsType.instructions) {
+			return Object.keys(cursorRulesAttributes);
+		}
 	} else if (target === Target.GitHubCopilot) {
 		if (promptType === PromptsType.agent) {
 			return Object.keys(githubCopilotAgentAttributes);
@@ -447,6 +459,9 @@ export function getAttributeDefinition(attributeName: string, promptType: Prompt
 		case PromptsType.instructions:
 			if (target === Target.Claude) {
 				return getOwnDefinition(claudeRulesAttributes);
+			}
+			if (target === Target.Cursor) {
+				return getOwnDefinition(cursorRulesAttributes);
 			}
 			return getOwnDefinition(instructionAttributes);
 		case PromptsType.skill:
@@ -615,6 +630,24 @@ export const claudeRulesAttributes: Record<string, IAttributeDefinition> = {
 	},
 };
 
+/**
+ * Attributes supported in Cursor / NexusIDE project rules (`.cursor/rules/*.mdc`, `.nexuside/rules/*.mdc`).
+ */
+export const cursorRulesAttributes: Record<string, IAttributeDefinition> = {
+	'description': {
+		type: 'scalar',
+		description: localize('attribute.cursorRules.description', "A description of what this rule covers. Used when the rule is agent-requested (not alwaysApply and no globs)."),
+	},
+	'globs': {
+		type: ['scalar', 'sequence'],
+		description: localize('attribute.cursorRules.globs', "Glob pattern(s) for when this rule auto-attaches. Example: `**/*.ts` or a YAML list."),
+	},
+	'alwaysApply': {
+		type: 'scalar',
+		description: localize('attribute.cursorRules.alwaysApply', "When true, always attach this rule. When omitted and no globs are set, the rule is available on demand."),
+	},
+};
+
 export function isVSCodeOrDefaultTarget(target: Target): boolean {
 	return target === Target.VSCode || target === Target.Undefined;
 }
@@ -636,6 +669,9 @@ export function getTarget(promptType: PromptsType, header: PromptHeader | URI, d
 	} else if (promptType === PromptsType.instructions) {
 		if (isInClaudeRulesFolder(uri)) {
 			return Target.Claude;
+		}
+		if (isInCursorRulesFolder(uri)) {
+			return Target.Cursor;
 		}
 	}
 	return Target.Undefined;
