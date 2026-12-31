@@ -9,6 +9,8 @@ import { Emitter, Event } from '../../../../../base/common/event.js';
 import { isWeb } from '../../../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IInlineCompletionsService } from '../../../../../editor/browser/services/inlineCompletionsService.js';
+import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
+import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { ContextKeyExpression, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { MockContextKeyService } from '../../../../../platform/keybinding/test/common/mockKeybindingService.js';
 import { IMarkdownRendererService } from '../../../../../platform/markdown/browser/markdownRenderer.js';
@@ -19,6 +21,7 @@ import { IStatusbarEntry, IStatusbarEntryAccessor, IStatusbarService, ToggleTool
 import { workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 import { TestLifecycleService } from '../../../../test/common/workbenchTestServices.js';
 import { InEditorZenModeContext } from '../../../../common/contextkeys.js';
+import { ChatConfiguration } from '../../common/constants.js';
 import { ChatQuotaResumeState, ChatStatusBarEntry, computeQuotaResumeState } from '../../browser/chatStatus/chatStatusEntry.js';
 import { IChatStatusItemService } from '../../browser/chatStatus/chatStatusItemService.js';
 import { ChatStatusPromo } from '../../browser/chatStatus/chatStatusPromo.js';
@@ -125,7 +128,7 @@ suite('ChatStatusBarEntry', () => {
 		};
 	}
 
-	function createEntry(opts: { quotas?: Quotas; entitlement?: ChatEntitlement; persisted?: ChatQuotaResumeState; updateTitleBar?: boolean; updateTitleBarChatInProgress?: boolean; inDebugMode?: boolean; inZenMode?: boolean; sentiment?: IChatSentiment; snoozed?: boolean; promo?: boolean }) {
+	function createEntry(opts: { quotas?: Quotas; entitlement?: ChatEntitlement; persisted?: ChatQuotaResumeState; updateTitleBar?: boolean; updateTitleBarChatInProgress?: boolean; inDebugMode?: boolean; inZenMode?: boolean; sentiment?: IChatSentiment; snoozed?: boolean; promo?: boolean; statusBarEntryEnabled?: boolean }) {
 		const instantiationService = workbenchInstantiationService({
 			contextKeyService: () => new TestContextKeyService(),
 		}, store);
@@ -133,6 +136,11 @@ suite('ChatStatusBarEntry', () => {
 		const lifecycle = store.add(new TestLifecycleService());
 		lifecycle.usePhases = true;
 		instantiationService.stub(ILifecycleService, lifecycle);
+		if (opts.statusBarEntryEnabled !== undefined) {
+			instantiationService.stub(IConfigurationService, new TestConfigurationService({
+				[ChatConfiguration.StatusBarEntryEnabled]: opts.statusBarEntryEnabled,
+			}));
+		}
 		const promoChanged = store.add(new Emitter<void>());
 		const promo = { showPip: true, ariaLabel: 'Sale', tooltip: { content: 'Sale', commands: [] } };
 		const promoQueries: boolean[] = [];
@@ -278,6 +286,18 @@ suite('ChatStatusBarEntry', () => {
 		}, {
 			signedIn: ToggleTooltipCommand,
 			signedOut: CHAT_SETUP_ACTION_ID,
+		});
+	});
+
+	test('hides the status bar entry when chat.statusBarEntry.enabled is false', () => {
+		const enabled = createEntry({ entitlement: ChatEntitlement.Free, quotas: { premiumChat: available } });
+		const disabled = createEntry({ entitlement: ChatEntitlement.Free, quotas: { premiumChat: available }, statusBarEntryEnabled: false });
+		assert.deepStrictEqual({
+			enabled: !!enabled.statusbar.current,
+			disabled: disabled.statusbar.current,
+		}, {
+			enabled: true,
+			disabled: undefined,
 		});
 	});
 
