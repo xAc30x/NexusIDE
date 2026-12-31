@@ -2465,8 +2465,8 @@ export class AgentService extends Disposable implements IAgentService {
 		});
 	}
 
-	requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }> {
-		return this._tabCompletions.complete(request, token);
+	requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken, connectionKind?: string): Promise<{ readonly insertText?: string }> {
+		return this._tabCompletions.complete(request, token, connectionKind);
 	}
 
 	reportTabFileEdit(request: {
@@ -2484,8 +2484,8 @@ export class AgentService extends Disposable implements IAgentService {
 			readonly old_line: string;
 			readonly new_line: string;
 		}[];
-	}): Promise<void> {
-		return this._tabCompletions.reportTabFileEdit(request);
+	}, connectionKind?: string): Promise<void> {
+		return this._tabCompletions.reportTabFileEdit(request, connectionKind);
 	}
 
 	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {

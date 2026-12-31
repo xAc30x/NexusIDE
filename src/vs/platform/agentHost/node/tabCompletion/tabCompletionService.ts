@@ -24,6 +24,7 @@ import {
 	allowBeforeTabFileRead,
 	collectAfterTabFileEditCommands,
 	collectBeforeTabFileReadCommands,
+	isCursorTabRemoteConnectionKind,
 	runAfterTabFileEdit,
 	type IAfterTabFileEditInput,
 	type ICursorTabHookCommonInput,
@@ -52,9 +53,9 @@ export interface IAgentHostTabCompletionResult {
  */
 export interface IAgentHostTabCompletionService {
 	readonly _serviceBrand: undefined;
-	complete(request: IAgentHostTabCompletionRequest, token?: CancellationToken): Promise<IAgentHostTabCompletionResult>;
+	complete(request: IAgentHostTabCompletionRequest, token?: CancellationToken, connectionKind?: string): Promise<IAgentHostTabCompletionResult>;
 	/** Fires Cursor `afterTabFileEdit` after the workbench accepts a Tab insert. */
-	reportTabFileEdit(request: IAgentHostTabFileEditRequest): Promise<void>;
+	reportTabFileEdit(request: IAgentHostTabFileEditRequest, connectionKind?: string): Promise<void>;
 }
 
 export interface IAgentHostTabFileEditRequest {
@@ -80,7 +81,7 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 		private readonly _runAfterTabFileEdit: typeof runAfterTabFileEdit = runAfterTabFileEdit,
 	) { }
 
-	async complete(request: IAgentHostTabCompletionRequest, token: CancellationToken = CancellationToken.None): Promise<IAgentHostTabCompletionResult> {
+	async complete(request: IAgentHostTabCompletionRequest, token: CancellationToken = CancellationToken.None, connectionKind?: string): Promise<IAgentHostTabCompletionResult> {
 		if (token.isCancellationRequested) {
 			return {};
 		}
@@ -110,7 +111,7 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 		const filePath = resource.scheme === 'file' ? resource.fsPath : resource.toString();
 		const content = `${request.prefix}${request.suffix}`;
 		const beforeTabCommands = await this._collectBeforeTabFileReadCommands(folder);
-		const allowed = await this._allowBeforeTabFileRead(beforeTabCommands, { file_path: filePath, content }, undefined, await this._cursorTabHookCommon(folder));
+		const allowed = await this._allowBeforeTabFileRead(beforeTabCommands, { file_path: filePath, content }, undefined, await this._cursorTabHookCommon(folder, connectionKind));
 		if (!allowed || token.isCancellationRequested) {
 			return {};
 		}
@@ -158,20 +159,21 @@ export class AgentHostTabCompletionService implements IAgentHostTabCompletionSer
 		return {};
 	}
 
-	async reportTabFileEdit(request: IAgentHostTabFileEditRequest): Promise<void> {
+	async reportTabFileEdit(request: IAgentHostTabFileEditRequest, connectionKind?: string): Promise<void> {
 		const resource = safeParseUri(request.resource);
 		if (!resource) {
 			return;
 		}
 		const filePath = resource.scheme === 'file' ? resource.fsPath : resource.toString();
 		const commands = await this._collectAfterTabFileEditCommands(request.workspaceFolder);
-		await this._runAfterTabFileEdit(commands, { file_path: filePath, edits: request.edits }, undefined, await this._cursorTabHookCommon(request.workspaceFolder));
+		await this._runAfterTabFileEdit(commands, { file_path: filePath, edits: request.edits }, undefined, await this._cursorTabHookCommon(request.workspaceFolder, connectionKind));
 	}
 
-	private async _cursorTabHookCommon(workspaceFolder: string | undefined): Promise<ICursorTabHookCommonInput> {
+	private async _cursorTabHookCommon(workspaceFolder: string | undefined, connectionKind?: string): Promise<ICursorTabHookCommonInput> {
 		return {
 			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
 			user_email: await this._resolveCursorTabHookUserEmail(),
+			code_remote: isCursorTabRemoteConnectionKind(connectionKind),
 		};
 	}
 

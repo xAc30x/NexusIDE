@@ -1067,7 +1067,7 @@ export interface IAgentService {
 	/** Removes a recorded artifact or reference, awaiting host metadata persistence, and resolves to the entry it removed, if any. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<ISessionArtifact | undefined>;
 	/** One-shot Tab ghost-text completion (prefix/suffix → insertText). */
-	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
+	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken, connectionKind?: string): Promise<{ readonly insertText?: string }>;
 	/** Notify the host that Tab accepted an insert (Cursor afterTabFileEdit). */
 	reportTabFileEdit?(request: {
 		readonly resource: string;
@@ -1084,7 +1084,7 @@ export interface IAgentService {
 			readonly old_line: string;
 			readonly new_line: string;
 		}[];
-	}): Promise<void>;
+	}, connectionKind?: string): Promise<void>;
 	/** One-shot Ctrl+K inline edit (prompt → model reply text). */
 	requestInlineEdit?(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }>;
 	/** Stops a chat's background work entry. Resolves false when it had already finished or is not tracked. */

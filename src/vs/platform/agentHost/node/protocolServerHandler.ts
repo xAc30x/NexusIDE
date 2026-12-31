@@ -3812,7 +3812,7 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 		}
 	}
 
-	private _handleRequestTabCompletionRequest(params: unknown): Promise<unknown> | undefined {
+	private _handleRequestTabCompletionRequest(params: unknown, connectionKind?: string): Promise<unknown> | undefined {
 		if (!this._agentService.requestTabCompletion) {
 			return undefined;
 		}
@@ -3820,10 +3820,10 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 		if (validated.error) {
 			return Promise.reject(new ProtocolError(JsonRpcErrorCodes.InvalidParams, validated.error.message));
 		}
-		return this._agentService.requestTabCompletion(validated.content);
+		return this._agentService.requestTabCompletion(validated.content, undefined, connectionKind);
 	}
 
-	private _handleReportTabFileEditRequest(params: unknown): Promise<unknown> | undefined {
+	private _handleReportTabFileEditRequest(params: unknown, connectionKind?: string): Promise<unknown> | undefined {
 		if (!this._agentService.reportTabFileEdit) {
 			return undefined;
 		}
@@ -3831,7 +3831,7 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 		if (validated.error) {
 			return Promise.reject(new ProtocolError(JsonRpcErrorCodes.InvalidParams, validated.error.message));
 		}
-		return this._agentService.reportTabFileEdit(validated.content);
+		return this._agentService.reportTabFileEdit(validated.content, connectionKind);
 	}
 
 	private _handleRequestInlineEditRequest(params: unknown): Promise<unknown> | undefined {
@@ -4365,10 +4365,10 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 			return this._handleRemoveSessionArtifactRequest(params);
 		}
 		if (method === RequestTabCompletionExtensionMethod) {
-			return this._handleRequestTabCompletionRequest(params);
+			return this._handleRequestTabCompletionRequest(params, client.telemetryContext.connectionKind);
 		}
 		if (method === ReportTabFileEditExtensionMethod) {
-			return this._handleReportTabFileEditRequest(params);
+			return this._handleReportTabFileEditRequest(params, client.telemetryContext.connectionKind);
 		}
 		if (method === RequestInlineEditExtensionMethod) {
 			return this._handleRequestInlineEditRequest(params);
