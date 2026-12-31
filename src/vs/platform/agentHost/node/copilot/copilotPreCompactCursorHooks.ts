@@ -23,11 +23,14 @@ export interface ICursorCompatHookCommand {
 	readonly cwd: string;
 }
 
-export async function collectPreCompactCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly ICursorCompatHookCommand[]> {
+export async function collectPreCompactCommands(workspaceFolder: string | readonly string[] | undefined, userHome: string = homedir()): Promise<readonly ICursorCompatHookCommand[]> {
 	const files: { readonly path: string; readonly cwd: string }[] = [];
-	if (workspaceFolder) {
-		files.push({ path: join(workspaceFolder, '.cursor', 'hooks.json'), cwd: workspaceFolder });
-		files.push({ path: join(workspaceFolder, '.nexuside', 'hooks.json'), cwd: workspaceFolder });
+	const workspaceFolders = (Array.isArray(workspaceFolder) ? workspaceFolder : workspaceFolder ? [workspaceFolder] : [])
+		.map(folder => folder.trim())
+		.filter(Boolean);
+	for (const folder of workspaceFolders) {
+		files.push({ path: join(folder, '.cursor', 'hooks.json'), cwd: folder });
+		files.push({ path: join(folder, '.nexuside', 'hooks.json'), cwd: folder });
 	}
 	files.push({ path: join(userHome, '.cursor', 'hooks.json'), cwd: join(userHome, '.cursor') });
 
