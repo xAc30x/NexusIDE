@@ -19,6 +19,7 @@ import product from '../../../product/common/product.js';
 export interface ICursorCompatHookCommand {
 	readonly command: string;
 	readonly cwd: string;
+	readonly matcher?: string;
 }
 
 export interface IClaudeCursorSessionStartInput {
