@@ -310,6 +310,25 @@ suite('Instant Grep', function () {
 		]);
 	});
 
+	test('Grep and Glob with no path do not leak .cursorignore or .nexusignore files', async () => {
+		const repo = createRepo('no-path-ignore');
+		mkdirSync(join(repo, 'secrets'));
+		writeFileSync(join(repo, 'src', 'visible.ts'), 'export const NO_PATH_NEEDLE = 1;\n');
+		writeFileSync(join(repo, 'secrets', 'hidden.ts'), 'export const NO_PATH_NEEDLE = 2;\n');
+		writeFileSync(join(repo, '.cursorignore'), 'secrets/\n');
+		commit(repo, 'no-path-ignore');
+		const host = new InstantGrepHost();
+		await host.open(repo);
+		const grep = await host.search(request(repo, 'grep', 'NO_PATH_NEEDLE'));
+		const glob = await host.search(request(repo, 'glob', '**/*.ts'));
+		host.dispose();
+		assert.ok(grep.text.includes('src/visible.ts'), grep.text);
+		assert.ok(!grep.text.includes('secrets/hidden.ts'), grep.text);
+		assert.ok(!grep.text.includes('NO_PATH_NEEDLE = 2'), grep.text);
+		assert.ok(glob.text.includes('src/visible.ts'), glob.text);
+		assert.ok(!glob.text.includes('secrets/hidden.ts'), glob.text);
+	});
+
 	test('new ignore rules mean a rebuild under them', async () => {
 		const repo = createRepo('ignore');
 		writeFileSync(join(repo, 'src', 'pay.ts'), 'export const PAY_NEEDLE = 1;\n');

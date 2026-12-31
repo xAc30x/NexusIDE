@@ -955,6 +955,42 @@ suite('pluginParsers', () => {
 			]);
 		});
 
+		test('maps Cursor overlapping aliases through workspaceOpen', () => {
+			const groups = parse({
+				hooks: {
+					stop: [{ command: 'echo stop' }],
+					beforeSubmitPrompt: [{ command: 'echo prompt' }],
+					postToolUseFailure: [{ command: 'echo fail' }],
+					beforeShellExecution: [{ command: 'echo shell' }],
+					afterShellExecution: [{ command: 'echo after-shell' }],
+					beforeMCPExecution: [{ command: 'echo mcp' }],
+					afterMCPExecution: [{ command: 'echo mcp-after' }],
+					beforeReadFile: [{ command: 'echo read' }],
+					afterFileEdit: [{ command: 'echo edit' }],
+					afterAgentResponse: [{ command: 'echo response' }],
+					workspaceOpen: [{ command: 'echo open' }],
+					afterAgentThought: [{ command: 'echo thought' }],
+				},
+			});
+			assert.deepStrictEqual(groups.map(g => ({
+				type: g.type,
+				originalId: g.originalId,
+				commands: g.commands.map(c => c.command),
+			})), [
+				{ type: 'Stop', originalId: 'stop', commands: ['echo stop'] },
+				{ type: 'UserPromptSubmit', originalId: 'beforeSubmitPrompt', commands: ['echo prompt'] },
+				{ type: 'ErrorOccurred', originalId: 'postToolUseFailure', commands: ['echo fail'] },
+				{ type: 'BeforeShellExecution', originalId: 'beforeShellExecution', commands: ['echo shell'] },
+				{ type: 'AfterShellExecution', originalId: 'afterShellExecution', commands: ['echo after-shell'] },
+				{ type: 'BeforeMCPExecution', originalId: 'beforeMCPExecution', commands: ['echo mcp'] },
+				{ type: 'AfterMCPExecution', originalId: 'afterMCPExecution', commands: ['echo mcp-after'] },
+				{ type: 'BeforeReadFile', originalId: 'beforeReadFile', commands: ['echo read'] },
+				{ type: 'AfterFileEdit', originalId: 'afterFileEdit', commands: ['echo edit'] },
+				{ type: 'AfterAgentResponse', originalId: 'afterAgentResponse', commands: ['echo response'] },
+				{ type: 'WorkspaceOpen', originalId: 'workspaceOpen', commands: ['echo open'] },
+			]);
+		});
+
 		test('recognizes a userPromptTransformed-only hook file', () => {
 			const groups = parse({ hooks: { userPromptTransformed: [{ type: 'command', command: 'echo context' }] } });
 			assert.deepStrictEqual(groups.map(group => ({ type: group.type, originalId: group.originalId, commands: group.commands.map(command => command.command) })), [

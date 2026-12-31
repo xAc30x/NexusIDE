@@ -229,6 +229,7 @@ import './contrib/keybindings/electron-browser/systemWideKeybindings.contributio
 
 // NexusIDE Chat (needs the AI service, which only runs in the desktop app)
 import './contrib/nexusChat/browser/nexusChat.contribution.js';
+import './contrib/nexusAgents/browser/nexusAgents.contribution.js';
 
 //#endregion
 
