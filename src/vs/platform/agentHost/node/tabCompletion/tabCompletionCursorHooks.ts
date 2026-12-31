@@ -104,9 +104,9 @@ export interface IAfterTabFileEditInput {
 }
 
 /**
- * Runs Cursor beforeTabFileRead commands. Fail-open on crash/timeout/non-schema
- * output (Cursor default). Returns false only when a hook returns
- * `{ permission: "deny" }`.
+ * Runs Cursor beforeTabFileRead commands. Crash, timeout, and other non-zero
+ * exits fail open. Exit code 2, invalid JSON, and an invalid permission value
+ * deny the Tab read.
  */
 export async function allowBeforeTabFileRead(
 	commands: readonly string[],
@@ -118,26 +118,43 @@ export async function allowBeforeTabFileRead(
 	}
 	const stdin = JSON.stringify(input);
 	for (const command of commands) {
+		let result: string | { readonly code: number; readonly stdout: string };
 		try {
-			const result = await runCommand(command, stdin);
-			const code = typeof result === 'string' ? 0 : result.code;
-			const output = typeof result === 'string' ? result : result.stdout;
-			// Cursor exit code 2 is equivalent to permission deny.
-			if (code === 2) {
-				return false;
-			}
-			if (code !== 0) {
-				continue;
-			}
-			if (!output.trim()) {
-				continue;
-			}
-			const parsed = JSON.parse(output) as { permission?: unknown };
-			if (parsed && typeof parsed === 'object' && parsed.permission === 'deny') {
-				return false;
-			}
+			result = await runCommand(command, stdin);
 		} catch {
-			// Fail-open: hook failures do not block Tab.
+			// Fail-open: hook crashes do not block Tab.
+			continue;
+		}
+		const code = typeof result === 'string' ? 0 : result.code;
+		const output = typeof result === 'string' ? result : result.stdout;
+		// Cursor exit code 2 is equivalent to permission deny.
+		if (code === 2) {
+			return false;
+		}
+		if (code !== 0) {
+			continue;
+		}
+		if (!output.trim()) {
+			continue;
+		}
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(output);
+		} catch {
+			return false;
+		}
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			return false;
+		}
+		const permission = (parsed as { permission?: unknown }).permission;
+		if (permission === undefined) {
+			continue;
+		}
+		if (permission !== 'allow' && permission !== 'deny') {
+			return false;
+		}
+		if (permission === 'deny') {
+			return false;
 		}
 	}
 	return true;
