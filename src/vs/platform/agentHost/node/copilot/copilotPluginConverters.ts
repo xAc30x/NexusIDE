@@ -737,7 +737,24 @@ async function runHookCommands(
 	const stdin = JSON.stringify(hookEventName ? withCursorCommonHookStdin(input, hookEventName, model, generationId, transcriptPath, modelId, modelParams, userEmail, workspaceRoots) : input);
 	for (const cmd of commands) {
 		try {
-			const output = await executeHookCommand(cmd, stdin, sessionEnv, codeRemote);
+			const result = denyMalformedPermissionResponse
+				? await executeHookCommandResult(cmd, stdin, sessionEnv, codeRemote)
+				: undefined;
+			if (result && result.code === 2) {
+				const reason = result.stdout.trim() || result.stderr.trim() || 'Hook exited with code 2';
+				return cursorMalformedPermissionDeny(reason);
+			}
+			if (result && result.code !== 0) {
+				if (cmd.failClosed) {
+					const reason = result.stderr.trim() || result.stdout.trim() || `Hook command exited with code ${result.code}`;
+					return {
+						permissionDecision: 'deny',
+						permissionDecisionReason: reason,
+					};
+				}
+				continue;
+			}
+			const output = result ? result.stdout : await executeHookCommand(cmd, stdin, sessionEnv, codeRemote);
 			if (output.trim()) {
 				try {
 					const parsed = JSON.parse(output);

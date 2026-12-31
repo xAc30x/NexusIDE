@@ -883,6 +883,13 @@ suite('copilotPluginConverters', () => {
 			return { command: `node ${filePath}`, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
 		}
 
+		function exitHookCmd(code: number): { command: string; cleanup: () => void } {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const filePath = `${dir}/vscode-test-hook-exit-${code}-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`;
+			writeFileSync(filePath, `process.exit(${code});\n`);
+			return { command: `node ${filePath}`, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
+		}
+
 		function echoStdoutCmd(stdout: string): { command: string; cleanup: () => void } {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const filePath = `${dir}/vscode-test-hook-stdout-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`;
@@ -1311,6 +1318,24 @@ suite('copilotPluginConverters', () => {
 			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
 			assert.ok(result);
 			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('BeforeShellExecution denies exit code 2 without failClosed', async () => {
+			const { command, cleanup } = exitHookCmd(2);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('BeforeShellExecution without failClosed stays open on exit code 1', async () => {
+			const { command, cleanup } = exitHookCmd(1);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			assert.strictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), undefined);
 		});
 
 		test('BeforeShellExecution allows an empty JSON object', async () => {
