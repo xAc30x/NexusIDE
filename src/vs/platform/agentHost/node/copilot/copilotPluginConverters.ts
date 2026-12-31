@@ -422,8 +422,9 @@ function cursorVersionEnv(): Record<string, string> | undefined {
 /**
  * Cursor common hook stdin fields that Agent Host can populate today.
  * {@code user_email} stays omitted until the host surfaces it.
+ * {@code model_id} uses the current session model id; NexusIDE has no separate legacy slug.
  */
-function withCursorCommonHookStdin(input: unknown, hookEventName: string, model?: string, generationId?: string, transcriptPath?: string): unknown {
+function withCursorCommonHookStdin(input: unknown, hookEventName: string, model?: string, generationId?: string, transcriptPath?: string, modelId?: string): unknown {
 	if (!input || typeof input !== 'object' || Array.isArray(input)) {
 		return input;
 	}
@@ -433,6 +434,7 @@ function withCursorCommonHookStdin(input: unknown, hookEventName: string, model?
 			: undefined;
 	const workingDirectory = typeof base.workingDirectory === 'string' ? base.workingDirectory : undefined;
 	const resolvedModel = typeof base.model === 'string' && base.model.trim() ? base.model : model;
+	const resolvedModelId = typeof base.model_id === 'string' && base.model_id.trim() ? base.model_id : (modelId ?? resolvedModel);
 	const resolvedGenerationId = typeof base.generation_id === 'string' && base.generation_id.trim() ? base.generation_id : generationId;
 	const resolvedTranscriptPath = typeof base.transcript_path === 'string' && base.transcript_path.trim() ? base.transcript_path : transcriptPath;
 	return {
@@ -443,6 +445,7 @@ function withCursorCommonHookStdin(input: unknown, hookEventName: string, model?
 		...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
 		...(workingDirectory ? { workspace_roots: Array.isArray(base.workspace_roots) ? base.workspace_roots : [workingDirectory] } : {}),
 		...(resolvedModel ? { model: resolvedModel } : {}),
+		...(resolvedModelId ? { model_id: resolvedModelId } : {}),
 		...(resolvedTranscriptPath ? { transcript_path: resolvedTranscriptPath } : {}),
 	};
 }
@@ -529,9 +532,10 @@ async function runBeforeSubmitPromptCommands(
 	model?: string,
 	generationId?: string,
 	transcriptPath?: string,
+	modelId?: string,
 ): Promise<{ readonly decision: 'block'; readonly reason?: string } | undefined> {
 	// Cursor stdin shape; keep SDK fields for native Copilot hooks.
-	const stdin = JSON.stringify(withCursorCommonHookStdin({ ...input, attachments: [] }, 'beforeSubmitPrompt', model, generationId, transcriptPath));
+	const stdin = JSON.stringify(withCursorCommonHookStdin({ ...input, attachments: [] }, 'beforeSubmitPrompt', model, generationId, transcriptPath, modelId));
 	for (const cmd of commands) {
 		try {
 			const result = await executeHookCommandResult(cmd, stdin, sessionEnv);
@@ -578,11 +582,12 @@ async function runHookCommands(
 	model?: string,
 	generationId?: string,
 	transcriptPath?: string,
+	modelId?: string,
 ): Promise<object | undefined> {
 	if (!commands) {
 		return undefined;
 	}
-	const stdin = JSON.stringify(hookEventName ? withCursorCommonHookStdin(input, hookEventName, model, generationId, transcriptPath) : input);
+	const stdin = JSON.stringify(hookEventName ? withCursorCommonHookStdin(input, hookEventName, model, generationId, transcriptPath, modelId) : input);
 	for (const cmd of commands) {
 		try {
 			const output = await executeHookCommand(cmd, stdin, sessionEnv);
@@ -1075,9 +1080,11 @@ export function toSdkHooks(
 		readonly model?: string | (() => string | undefined);
 		readonly generationId?: string | (() => string | undefined);
 		readonly transcriptPath?: string;
+		readonly modelId?: string | (() => string | undefined);
 	},
 ): SessionHooks {
 	const currentModel = (): string | undefined => typeof options?.model === 'function' ? options.model() : options?.model;
+	const currentModelId = (): string | undefined => typeof options?.modelId === 'function' ? options.modelId() : (options?.modelId ?? currentModel());
 	const currentGenerationId = (): string | undefined => typeof options?.generationId === 'function' ? options.generationId() : options?.generationId;
 	const transcriptPath = options?.transcriptPath;
 	// Group all commands by SDK handler key
@@ -1177,7 +1184,7 @@ export function toSdkHooks(
 		commands: readonly IParsedHookCommand[] | undefined,
 		input: unknown,
 		hookEventName: string,
-	) => runHookCommands(commands, input, sessionEnv, hookEventName, currentModel(), currentGenerationId(), transcriptPath);
+	) => runHookCommands(commands, input, sessionEnv, hookEventName, currentModel(), currentGenerationId(), transcriptPath, currentModelId());
 	const executeSessionHookCommand = (
 		hook: IParsedHookCommand,
 		stdin?: string,
@@ -1185,7 +1192,7 @@ export function toSdkHooks(
 	const runSessionBeforeSubmitPromptCommands = (
 		commands: readonly IParsedHookCommand[],
 		input: UserPromptSubmittedHookInput,
-	) => runBeforeSubmitPromptCommands(commands, input, sessionEnv, currentModel(), currentGenerationId(), transcriptPath);
+	) => runBeforeSubmitPromptCommands(commands, input, sessionEnv, currentModel(), currentGenerationId(), transcriptPath, currentModelId());
 
 	// Cursor afterMCPExecution: remember MCP calls from onPreMcpToolCall, then fire on PostToolUse.
 	const pendingMcpToolCallIds = new Set<string>();
@@ -1452,7 +1459,7 @@ export function toSdkHooks(
 				await runSessionHookCommands(workspaceOpenCommands, input, 'workspaceOpen');
 			}
 			const contexts: string[] = [];
-			const sessionStartStdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionStartInput(input, options?.composerMode), 'sessionStart', currentModel(), currentGenerationId(), transcriptPath));
+			const sessionStartStdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionStartInput(input, options?.composerMode), 'sessionStart', currentModel(), currentGenerationId(), transcriptPath, currentModelId()));
 			for (const cmd of startCommands ?? []) {
 				try {
 					const stdout = await executeSessionHookCommand(cmd, sessionStartStdin);
@@ -1479,7 +1486,7 @@ export function toSdkHooks(
 	const endCommands = commandsByKey.get('onSessionEnd');
 	if (endCommands?.length) {
 		hooks.onSessionEnd = async (input: SessionEndHookInput) => {
-			const stdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionEndInput(input, sessionStartMs), 'sessionEnd', currentModel(), currentGenerationId(), transcriptPath));
+			const stdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionEndInput(input, sessionStartMs), 'sessionEnd', currentModel(), currentGenerationId(), transcriptPath, currentModelId()));
 			for (const cmd of endCommands) {
 				try {
 					await executeSessionHookCommand(cmd, stdin);
@@ -1494,7 +1501,7 @@ export function toSdkHooks(
 	const errorCommands = commandsByKey.get('onErrorOccurred');
 	if (errorCommands?.length) {
 		hooks.onErrorOccurred = async (input: ErrorOccurredHookInput) => {
-			const stdin = JSON.stringify(withCursorCommonHookStdin(input, 'errorOccurred', currentModel(), currentGenerationId(), transcriptPath));
+			const stdin = JSON.stringify(withCursorCommonHookStdin(input, 'errorOccurred', currentModel(), currentGenerationId(), transcriptPath, currentModelId()));
 			for (const cmd of errorCommands) {
 				try {
 					await executeSessionHookCommand(cmd, stdin);
