@@ -108,6 +108,29 @@ suite('cursorCompatHookScan', () => {
 		assert.deepStrictEqual(groups, []);
 	});
 
+	test('runs user hooks from ~/.cursor and project hooks from the workspace root', async () => {
+		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
+			hooks: { sessionStart: [{ command: '.cursor/hooks/init.sh' }] },
+		}));
+		await seed('/workspace/.nexuside/hooks.json', JSON.stringify({
+			hooks: { stop: [{ command: '.nexuside/hooks/stop.sh' }] },
+		}));
+		await seed('/home/.cursor/hooks.json', JSON.stringify({
+			hooks: { sessionStart: [{ command: './hooks/user-init.sh' }] },
+		}));
+
+		const groups = await scanCursorCompatHooks(workspace, userHome, fileService);
+
+		assert.deepStrictEqual(
+			groups.map(g => ({ command: g.commands[0]?.command, cwd: g.commands[0]?.cwd?.path })),
+			[
+				{ command: '.cursor/hooks/init.sh', cwd: '/workspace' },
+				{ command: '.nexuside/hooks/stop.sh', cwd: '/workspace' },
+				{ command: './hooks/user-init.sh', cwd: '/home/.cursor' },
+			],
+		);
+	});
+
 	test('parses afterMCPExecution for Copilot PostToolUse tracking', async () => {
 		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
 			hooks: { afterMCPExecution: [{ command: 'echo mcp-after' }] },

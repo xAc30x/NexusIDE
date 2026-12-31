@@ -3788,7 +3788,7 @@ export class CopilotAgentSession extends Disposable {
 	 */
 	private async _fireCursorAfterAgentThoughtHooks(thought: { readonly text: string; readonly duration_ms: number }): Promise<void> {
 		const workspaceFolder = this._workingDirectory?.scheme === Schemas.file ? this._workingDirectory.fsPath : undefined;
-		let commands: readonly string[];
+		let commands: Awaited<ReturnType<typeof collectAfterAgentThoughtCommands>>;
 		try {
 			commands = await collectAfterAgentThoughtCommands(workspaceFolder);
 		} catch (err) {
@@ -3823,7 +3823,7 @@ export class CopilotAgentSession extends Disposable {
 	 */
 	private async _fireCursorPreCompactHooks(e: SessionEventPayload<'session.compaction_start'>): Promise<void> {
 		const workspaceFolder = this._workingDirectory?.scheme === Schemas.file ? this._workingDirectory.fsPath : undefined;
-		let commands: readonly string[];
+		let commands: Awaited<ReturnType<typeof collectPreCompactCommands>>;
 		try {
 			commands = await collectPreCompactCommands(workspaceFolder);
 		} catch (err) {

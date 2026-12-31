@@ -17,22 +17,30 @@ import product from '../../../product/common/product.js';
  *
  * @see https://cursor.com/docs/hooks
  */
-export async function collectAfterAgentThoughtCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly string[]> {
-	const files: string[] = [];
-	if (workspaceFolder) {
-		files.push(join(workspaceFolder, '.cursor', 'hooks.json'));
-		files.push(join(workspaceFolder, '.nexuside', 'hooks.json'));
-	}
-	files.push(join(userHome, '.cursor', 'hooks.json'));
+/** A Cursor hook command and the working directory Cursor runs it from. */
+export interface ICursorCompatHookCommand {
+	readonly command: string;
+	readonly cwd: string;
+}
 
-	const commands: string[] = [];
+export async function collectAfterAgentThoughtCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly ICursorCompatHookCommand[]> {
+	const files: { readonly path: string; readonly cwd: string }[] = [];
+	if (workspaceFolder) {
+		files.push({ path: join(workspaceFolder, '.cursor', 'hooks.json'), cwd: workspaceFolder });
+		files.push({ path: join(workspaceFolder, '.nexuside', 'hooks.json'), cwd: workspaceFolder });
+	}
+	files.push({ path: join(userHome, '.cursor', 'hooks.json'), cwd: join(userHome, '.cursor') });
+
+	const commands: ICursorCompatHookCommand[] = [];
 	const seen = new Set<string>();
 	for (const file of files) {
-		if (seen.has(file)) {
+		if (seen.has(file.path)) {
 			continue;
 		}
-		seen.add(file);
-		commands.push(...await readAfterAgentThoughtCommands(file));
+		seen.add(file.path);
+		for (const command of await readAfterAgentThoughtCommands(file.path)) {
+			commands.push({ command, cwd: file.cwd });
+		}
 	}
 	return commands;
 }
@@ -105,19 +113,21 @@ export interface IAfterAgentThoughtHookInput {
  * output (Cursor default). No supported output fields.
  */
 export async function runAfterAgentThoughtHooks(
-	commands: readonly string[],
+	commands: readonly (string | ICursorCompatHookCommand)[],
 	input: IAfterAgentThoughtHookInput,
-	runCommand?: (command: string, stdin: string) => Promise<string>,
+	runCommand?: (command: string, stdin: string, cwd?: string) => Promise<string>,
 	codeRemote?: boolean,
 ): Promise<void> {
 	if (!commands.length) {
 		return;
 	}
 	const stdin = JSON.stringify(input);
-	const runner = runCommand ?? ((command, hookStdin) => runShellCommand(command, hookStdin, codeRemote));
-	for (const command of commands) {
+	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, codeRemote, cwd));
+	for (const entry of commands) {
+		const command = typeof entry === 'string' ? entry : entry.command;
+		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
 		try {
-			await runner(command, stdin);
+			await runner(command, stdin, cwd);
 		} catch {
 			// Fail-open: hook failures do not affect the agent turn.
 		}
@@ -175,11 +185,12 @@ function cursorCodeRemoteEnv(codeRemote?: boolean): Record<string, string> | und
 	return codeRemote ? { CURSOR_CODE_REMOTE: 'true' } : undefined;
 }
 
-function runShellCommand(command: string, stdin: string, codeRemote?: boolean): Promise<string> {
+function runShellCommand(command: string, stdin: string, codeRemote?: boolean, cwd?: string): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
+			...(cwd ? { cwd } : {}),
 			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...cursorCodeRemoteEnv(codeRemote), ...cursorVersionEnv() },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
