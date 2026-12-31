@@ -3799,10 +3799,9 @@ export class CopilotAgentSession extends Disposable {
 	 */
 	private async _fireCursorAfterAgentThoughtHooks(thought: { readonly text: string; readonly duration_ms: number }): Promise<void> {
 		const workspaceRoots = this._cursorHookWorkspaceRoots();
-		const workspaceFolder = workspaceRoots[0];
 		let commands: Awaited<ReturnType<typeof collectAfterAgentThoughtCommands>>;
 		try {
-			commands = await collectAfterAgentThoughtCommands(workspaceFolder);
+			commands = await collectAfterAgentThoughtCommands(workspaceRoots);
 		} catch (err) {
 			this._logService.trace(`[Copilot:${this.sessionId}] afterAgentThought collect failed: ${getErrorMessage(err)}`);
 			return;
