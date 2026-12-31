@@ -99,7 +99,6 @@ suite('cursorCompatHookScan', () => {
 	test('missing files and non-executable Cursor-only events yield no groups', async () => {
 		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
 			hooks: {
-				afterAgentThought: [{ command: 'echo thought' }],
 				beforeTabFileRead: [{ command: 'echo tab-read' }],
 			},
 		}));
@@ -107,6 +106,20 @@ suite('cursorCompatHookScan', () => {
 		const groups = await scanCursorCompatHooks(workspace, userHome, fileService);
 
 		assert.deepStrictEqual(groups, []);
+	});
+
+	test('parses afterAgentThought for the reasoning-finish host path', async () => {
+		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
+			hooks: {
+				afterAgentThought: [{ command: 'echo thought' }],
+			},
+		}));
+
+		const groups = await scanCursorCompatHooks(workspace, userHome, fileService);
+
+		assert.deepStrictEqual(groups.map(g => ({ type: g.type, originalId: g.originalId, command: g.commands[0]?.command })), [
+			{ type: 'AfterAgentThought', originalId: 'afterAgentThought', command: 'echo thought' },
+		]);
 	});
 
 	test('runs user hooks from ~/.cursor and project hooks from the workspace root', async () => {
