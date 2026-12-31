@@ -110,6 +110,8 @@ export const RequestAgentHostMcpAuthenticationExtensionMethod = 'vscode/requestM
 export const RemoveSessionArtifactExtensionMethod = 'vscode/removeSessionArtifact';
 /** One-shot Tab ghost-text completion (prefix/suffix → insertText). */
 export const RequestTabCompletionExtensionMethod = 'vscode/requestTabCompletion';
+/** Notify the host that Tab accepted an insert (Cursor afterTabFileEdit). */
+export const ReportTabFileEditExtensionMethod = 'vscode/reportTabFileEdit';
 /** One-shot Ctrl+K inline edit (prompt → model reply text). */
 export const RequestInlineEditExtensionMethod = 'vscode/requestInlineEdit';
 export const StopBackgroundWorkExtensionMethod = 'vscode/stopBackgroundWork';
@@ -290,6 +292,23 @@ export const requestTabCompletionResultValidator = vObj({
 	insertText: vOptionalProp(vString()),
 });
 
+export const reportTabFileEditParamsValidator = vObj({
+	resource: vString(),
+	workspaceFolder: vOptionalProp(vString()),
+	edits: vArray(vObj({
+		old_string: vString(),
+		new_string: vString(),
+		range: vObj({
+			start_line_number: vNumber(),
+			start_column: vNumber(),
+			end_line_number: vNumber(),
+			end_column: vNumber(),
+		}),
+		old_line: vString(),
+		new_line: vString(),
+	})),
+});
+
 export const requestInlineEditParamsValidator = vObj({
 	resource: vString(),
 	languageId: vOptionalProp(vString()),
@@ -453,6 +472,10 @@ export interface IAgentHostExtensionCommandMap {
 	[RequestTabCompletionExtensionMethod]: {
 		params: ValidatorType<typeof requestTabCompletionParamsValidator>;
 		result: ValidatorType<typeof requestTabCompletionResultValidator>;
+	};
+	[ReportTabFileEditExtensionMethod]: {
+		params: ValidatorType<typeof reportTabFileEditParamsValidator>;
+		result: void;
 	};
 	[RequestInlineEditExtensionMethod]: {
 		params: ValidatorType<typeof requestInlineEditParamsValidator>;

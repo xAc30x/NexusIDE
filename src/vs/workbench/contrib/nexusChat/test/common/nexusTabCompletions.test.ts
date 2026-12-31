@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import {
+	buildTabAcceptedEdit,
 	buildTabCompletionSystemPrompt,
 	buildTabCompletionUserPrompt,
 	clipTabContext,
@@ -48,5 +49,28 @@ suite('NexusTabCompletions', () => {
 		assert.strictEqual(normalizeTabCompletionText('```ts\nfoo();\n```'), 'foo();');
 		assert.strictEqual(normalizeTabCompletionText('\nbar'), 'bar');
 		assert.strictEqual(normalizeTabCompletionText('   '), '');
+	});
+
+	test('buildTabAcceptedEdit shapes Cursor afterTabFileEdit payload', () => {
+		assert.deepStrictEqual(buildTabAcceptedEdit({
+			insertText: '1;',
+			startLineNumber: 1,
+			startColumn: 11,
+			endLineNumber: 1,
+			endColumn: 11,
+			replacedText: '',
+			oldLine: 'const x = ',
+		}), {
+			old_string: '',
+			new_string: '1;',
+			range: {
+				start_line_number: 1,
+				start_column: 11,
+				end_line_number: 1,
+				end_column: 11,
+			},
+			old_line: 'const x = ',
+			new_line: 'const x = 1;',
+		});
 	});
 });

@@ -67,7 +67,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from `main
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Tab autocomplete | Partial | Provider + Agent Host RPC; Anthropic/Copilot utility; trust + ignore; Cursor `beforeTabFileRead` deny gate on host |
+| Tab autocomplete | Partial | Provider + Agent Host RPC; Anthropic/Copilot utility; trust + ignore; Cursor `beforeTabFileRead` deny gate + `afterTabFileEdit` on accept |
 | Terminal tools (shell profile) | Done | Agent Host shell init script default-on (profile PATH / Python env) |
 | Cloud agents | Missing | Planned slice 4 |
 | Worktree isolation | Done | Isolate Chat in Worktree |
