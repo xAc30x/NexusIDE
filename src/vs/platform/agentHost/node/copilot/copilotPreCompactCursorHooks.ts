@@ -8,6 +8,7 @@ import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { isWindows } from '../../../../base/common/platform.js';
+import product from '../../../product/common/product.js';
 
 /**
  * Cursor `preCompact` commands. Project `.cursor`/`.nexuside` hooks.json plus
@@ -147,12 +148,19 @@ function cursorTranscriptPathEnvFromStdin(stdin: string): Record<string, string>
 	return undefined;
 }
 
+function cursorVersionEnv(): Record<string, string> | undefined {
+	if (typeof product.version === 'string' && product.version.trim()) {
+		return { CURSOR_VERSION: product.version };
+	}
+	return undefined;
+}
+
 function runShellCommand(command: string, stdin: string): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
-			env: { ...process.env, ...cursorTranscriptPathEnvFromStdin(stdin) },
+			env: { ...process.env, ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorVersionEnv() },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});
