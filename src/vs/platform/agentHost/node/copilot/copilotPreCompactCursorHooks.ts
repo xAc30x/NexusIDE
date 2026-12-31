@@ -1,0 +1,153 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { spawn } from 'child_process';
+import { promises as fs } from 'fs';
+import { homedir } from 'os';
+import { join } from '../../../../base/common/path.js';
+import { isWindows } from '../../../../base/common/platform.js';
+
+/**
+ * Cursor `preCompact` commands. Project `.cursor`/`.nexuside` hooks.json plus
+ * `~/.cursor/hooks.json`. Kept out of Copilot SessionHooks — the SDK has no
+ * compact handler; we fire on `session.compaction_start`.
+ *
+ * @see https://cursor.com/docs/hooks
+ */
+export async function collectPreCompactCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly string[]> {
+	const files: string[] = [];
+	if (workspaceFolder) {
+		files.push(join(workspaceFolder, '.cursor', 'hooks.json'));
+		files.push(join(workspaceFolder, '.nexuside', 'hooks.json'));
+	}
+	files.push(join(userHome, '.cursor', 'hooks.json'));
+
+	const commands: string[] = [];
+	const seen = new Set<string>();
+	for (const file of files) {
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		commands.push(...await readPreCompactCommands(file));
+	}
+	return commands;
+}
+
+async function readPreCompactCommands(filePath: string): Promise<readonly string[]> {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(await fs.readFile(filePath, 'utf8'));
+	} catch {
+		return [];
+	}
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return [];
+	}
+	const hooks = (raw as { hooks?: unknown }).hooks;
+	if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) {
+		return [];
+	}
+	const entries = (hooks as { preCompact?: unknown }).preCompact;
+	if (!Array.isArray(entries)) {
+		return [];
+	}
+	const commands: string[] = [];
+	for (const entry of entries) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+			continue;
+		}
+		const command = (entry as { command?: unknown }).command;
+		if (typeof command === 'string' && command.trim()) {
+			commands.push(command);
+		}
+	}
+	return commands;
+}
+
+/** Cursor preCompact stdin — observational; cannot block compaction. */
+export interface IPreCompactHookInput {
+	readonly trigger: 'auto' | 'manual';
+	readonly context_usage_percent?: number;
+	readonly context_tokens?: number;
+	readonly context_window_size?: number;
+	readonly message_count?: number;
+	readonly messages_to_compact?: number;
+	readonly is_first_compaction?: boolean;
+}
+
+export interface IPreCompactHookResult {
+	/** Concatenated Cursor `user_message` fields from hook stdout. */
+	readonly userMessage?: string;
+}
+
+/**
+ * Runs Cursor preCompact commands. Fail-open on crash/timeout/non-schema
+ * output (Cursor default). Compaction is never blocked.
+ */
+export async function runPreCompactHooks(
+	commands: readonly string[],
+	input: IPreCompactHookInput,
+	runCommand: (command: string, stdin: string) => Promise<string> = runShellCommand,
+): Promise<IPreCompactHookResult> {
+	if (!commands.length) {
+		return {};
+	}
+	const stdin = JSON.stringify(input);
+	const userMessages: string[] = [];
+	for (const command of commands) {
+		try {
+			const output = await runCommand(command, stdin);
+			if (!output.trim()) {
+				continue;
+			}
+			const parsed = JSON.parse(output) as { user_message?: unknown };
+			if (parsed && typeof parsed === 'object' && typeof parsed.user_message === 'string' && parsed.user_message.trim()) {
+				userMessages.push(parsed.user_message.trim());
+			}
+		} catch {
+			// Fail-open: hook failures do not block or modify compaction.
+		}
+	}
+	return userMessages.length ? { userMessage: userMessages.join('\n') } : {};
+}
+
+/** Maps Copilot compaction trigger onto Cursor's auto/manual values. */
+export function toCursorPreCompactTrigger(trigger: string | undefined): 'auto' | 'manual' {
+	return trigger === 'manual' ? 'manual' : 'auto';
+}
+
+export function contextUsagePercent(currentTokens: number | undefined, tokenLimit: number | undefined): number | undefined {
+	if (currentTokens === undefined || tokenLimit === undefined || tokenLimit <= 0) {
+		return undefined;
+	}
+	return Math.max(0, Math.min(100, Math.round((currentTokens / tokenLimit) * 100)));
+}
+
+function runShellCommand(command: string, stdin: string): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
+		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
+		const child = spawn(shell, shellArgs, {
+			stdio: ['pipe', 'pipe', 'pipe'],
+			timeout: 30_000,
+		});
+		let stdout = '';
+		let stderr = '';
+		child.stdout.on('data', (data: Buffer) => { stdout += data.toString(); });
+		child.stderr.on('data', (data: Buffer) => { stderr += data.toString(); });
+		child.stdin.on('error', () => { /* hooks may exit without reading stdin */ });
+		child.stdin.write(stdin);
+		child.stdin.end();
+		child.on('error', reject);
+		child.on('close', code => {
+			if (code === 0) {
+				resolve(stdout);
+			} else {
+				reject(new Error(stderr || stdout || `exit ${code}`));
+			}
+		});
+	});
+}
