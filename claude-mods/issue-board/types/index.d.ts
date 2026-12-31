@@ -30,6 +30,19 @@ export type LoadState =
 	| { kind: 'loading' }
 	| { kind: 'failed'; reason: string }
 
+export type Move = 'backlog' | 'todo-agent' | 'todo-human' | 'in-progress' | 'in-review' | 'done'
+
+export type Priority = 'high' | 'medium' | 'low' | 'none'
+
+export type Change = { kind: 'status'; to: Move } | { kind: 'priority'; to: Priority }
+
+/** The one edit under way or last refused. `number` is the issue it is about. */
+export type EditState =
+	| { kind: 'idle' }
+	| { kind: 'confirming'; number: number }
+	| { kind: 'saving'; number: number }
+	| { kind: 'failed'; number: number; reason: string }
+
 /** Which column a narrow window shows, and which page of the middle column. */
 export type Position = { column: 'views' | 'items' | 'detail'; page: number }
 
@@ -40,6 +53,7 @@ declare module 'claude-code' {
 			choice: Shaped<Choice>
 			load: Shaped<LoadState>
 			position: Shaped<Position>
+			edit: Shaped<EditState>
 		}
 	}
 }

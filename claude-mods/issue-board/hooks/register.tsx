@@ -6,9 +6,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Choice, Item, LoadState, Position, Snapshot, View } from '../types'
-import { fetchItems } from './github'
-import { groupsOf, statusOf, VIEWS, workerOf } from './groups'
+import type { Change, Choice, EditState, Item, LoadState, Position, Snapshot, View } from '../types'
+import { fetchItems, saveChange } from './github'
+import { groupsOf, moveOf, MOVES, PRIORITIES, priorityOf, statusOf, VIEWS, workerOf } from './groups'
 
 const PANE = 'issue-board'
 const TITLE = 'NexusIDE issues'
@@ -20,6 +20,7 @@ const snapshot = atom({ plugin: 'issue-board', key: 'snapshot' } as const, null,
 const choice = atom({ plugin: 'issue-board', key: 'choice' } as const, { view: 'active', selected: null }, { shape: 'choice-1' })
 const load = atom({ plugin: 'issue-board', key: 'load' } as const, { kind: 'idle' }, { shape: 'load-1' })
 const position = atom({ plugin: 'issue-board', key: 'position' } as const, { column: 'items', page: 0 }, { shape: 'position-1' })
+const edit = atom({ plugin: 'issue-board', key: 'edit' } as const, { kind: 'idle' }, { shape: 'edit-1' })
 
 // What outlives the session. Change the number when the stored shape changes.
 const STORED_SNAPSHOT = 'snapshot-1'
@@ -31,6 +32,8 @@ export const register: Register = on => {
 			name: 'board',
 			description: 'Show the GitHub issues of NexusIDE on a board',
 		})
+		// A reload ends whatever edit was under way, so nothing would ever finish it.
+		await update($, edit, (): EditState => ({ kind: 'idle' }))
 		await restore($)
 
 		return next(e)
@@ -47,11 +50,12 @@ export const register: Register = on => {
 	})
 
 	on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-		const { Box, Button, Link, Text } = $.ui.resolve(e)
+		const { Box, Button, Link, Select, Text } = $.ui.resolve(e)
 		const held = await read($, snapshot)
 		const { view, selected } = await read($, choice)
 		const state = await read($, load)
 		const { column, page } = await read($, position)
+		const editing = await read($, edit)
 
 		const items = held?.items ?? []
 		const isNarrow = e.props.bodyColumns < NARROW_BELOW
@@ -62,7 +66,8 @@ export const register: Register = on => {
 		const onPage = new Set(
 			listed.slice(shownPage * PAGE_ITEMS, (shownPage + 1) * PAGE_ITEMS).map(item => item.number),
 		)
-		const picked = listed.find(item => item.number === selected)
+		// From every item: an issue moved to another view stays open here.
+		const picked = items.find(item => item.number === selected)
 		const viewTitle = VIEWS.find(one => one.id === view)?.title ?? ''
 
 		const header = (
@@ -122,7 +127,7 @@ export const register: Register = on => {
 										>
 											{item.title}
 										</Text>
-										{workerOf(item) !== undefined && <Text dimColor> · {workerOf(item)}</Text>}
+										{tagsOf(item).map(tag => <Text key={tag} dimColor> · {tag}</Text>)}
 									</Button>
 								))}
 						</Box>
@@ -137,6 +142,29 @@ export const register: Register = on => {
 			</Box>
 		)
 
+		const editRow = (item: Item) => {
+			const own = editing.kind !== 'idle' && editing.number === item.number ? editing : undefined
+			if (own?.kind === 'saving') return <Box key="saving"><Text dimColor>Saving to GitHub…</Text></Box>
+			if (own?.kind === 'confirming') {
+				return (
+					<Box key="confirm" flexDirection="column" gap="xs">
+						<Text>Mark #{String(item.number)} as Done? This closes the issue on GitHub.</Text>
+						<Box gap={1}>
+							<Button key="confirm-done" variant="primary" onPress={() => save($, item.number, { kind: 'status', to: 'done' })}>Close Issue</Button>
+							<Button key="cancel-done" onPress={() => endEdit($)}>Cancel</Button>
+						</Box>
+					</Box>
+				)
+			}
+			return (
+				<Box key="edit" flexDirection="column" gap="xs">
+					<Select key="status" label="Status" options={MOVES} value={moveOf(item)} onSelect={value => pickStatus($, item, value)} />
+					<Select key="priority" label="Priority" options={PRIORITIES} value={priorityOf(item)} onSelect={value => pickPriority($, item, value)} />
+					{own?.kind === 'failed' && <Box key="edit-error"><Text color="error">{own.reason}</Text></Box>}
+				</Box>
+			)
+		}
+
 		const detailColumn = (
 			<Box key="detail" flexDirection="column" gap="sm" width={isNarrow ? '100%' : '40%'} flexShrink={0}>
 				{picked === undefined ? (
@@ -145,6 +173,7 @@ export const register: Register = on => {
 					<Box flexDirection="column" gap="sm">
 						<Text size="heading" weight="semibold">{picked.title}</Text>
 						<Text dimColor>{factsOf(picked)}</Text>
+						{!picked.isPull && editRow(picked)}
 						{picked.labels.length > 0 && <Text dimColor>Labels: {picked.labels.join(', ')}</Text>}
 						<Link href={picked.url}>Open on GitHub</Link>
 						<Text>{picked.body.trim() === '' ? 'No description.' : picked.body}</Text>
@@ -188,10 +217,69 @@ let running: Promise<void> | undefined
 
 /** One load at a time: a second Refresh joins the one under way. */
 function refresh($: EngineInterface): Promise<void> {
-	running ??= loadItems($).finally(() => {
+	running ??= inTurn(() => loadItems($)).finally(() => {
 		running = undefined
 	})
 	return running
+}
+
+let last: Promise<unknown> = Promise.resolve()
+
+/** Loads and saves take turns, so a list read before a save never hides it. */
+function inTurn(work: () => Promise<void>): Promise<void> {
+	const turn = last.then(work)
+	last = turn.catch(() => undefined)
+	return turn
+}
+
+let isSaving = false
+
+/** One save at a time: a second press while one is under way does nothing. */
+async function save($: EngineInterface, number: number, change: Change): Promise<void> {
+	if (isSaving) return
+	isSaving = true
+	try {
+		await update($, edit, (): EditState => ({ kind: 'saving', number }))
+		await inTurn(() => saveItem($, number, change))
+	} finally {
+		isSaving = false
+	}
+}
+
+async function saveItem($: EngineInterface, number: number, change: Change): Promise<void> {
+	const result = await saveChange((argv, init) => $.process.run(argv, init), number, change)
+	if (!result.isSaved) {
+		await update($, edit, (): EditState => ({ kind: 'failed', number, reason: result.reason }))
+		return
+	}
+
+	await update($, snapshot, now => now && {
+		...now,
+		items: now.items.map(item => (item.number === number ? result.item : item)),
+	})
+	await endEdit($)
+	const held = await read($, snapshot)
+	if (held !== null) await keep($, STORED_SNAPSHOT, held)
+}
+
+async function endEdit($: EngineInterface): Promise<void> {
+	await update($, edit, (): EditState => ({ kind: 'idle' }))
+}
+
+async function pickStatus($: EngineInterface, item: Item, value: string): Promise<void> {
+	const move = MOVES.find(one => one.value === value)?.value
+	if (isSaving || move === undefined || move === moveOf(item)) return
+	if (move === 'done') {
+		await update($, edit, (): EditState => ({ kind: 'confirming', number: item.number }))
+		return
+	}
+	await save($, item.number, { kind: 'status', to: move })
+}
+
+async function pickPriority($: EngineInterface, item: Item, value: string): Promise<void> {
+	const priority = PRIORITIES.find(one => one.value === value)?.value
+	if (priority === undefined || priority === priorityOf(item)) return
+	await save($, item.number, { kind: 'priority', to: priority })
 }
 
 async function loadItems($: EngineInterface): Promise<void> {
@@ -227,7 +315,7 @@ async function keep($: EngineInterface, key: string, value: Snapshot | Choice): 
 }
 
 async function openView($: EngineInterface, view: View): Promise<void> {
-	await update($, choice, now => ({ ...now, view }))
+	await update($, choice, () => ({ view, selected: null }))
 	await update($, position, (): Position => ({ column: 'items', page: 0 }))
 	await keep($, STORED_CHOICE, await read($, choice))
 }
@@ -249,6 +337,14 @@ async function showColumn($: EngineInterface, column: Position['column']): Promi
 function emptyText(held: Snapshot | null, state: LoadState): string {
 	if (held !== null) return 'Nothing here.'
 	return state.kind === 'failed' ? 'No list has been loaded yet.' : 'Loading…'
+}
+
+/** What a row says after its title. */
+function tagsOf(item: Item): string[] {
+	if (item.isPull) return []
+	const priority = priorityOf(item)
+	const label = PRIORITIES.find(one => one.value === priority)?.label
+	return [workerOf(item), priority === 'none' ? undefined : label].filter(tag => tag !== undefined)
 }
 
 function factsOf(item: Item): string {
