@@ -86,6 +86,7 @@ export interface IPreCompactHookInput {
 	readonly model_params?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
 	readonly generation_id?: string;
 	readonly transcript_path?: string;
+	readonly user_email?: string | null;
 }
 
 export interface IPreCompactHookResult {
