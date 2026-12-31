@@ -1065,9 +1065,10 @@ export function toSdkHooks(
 	},
 	options?: {
 		readonly composerMode?: string;
-		readonly model?: string;
+		readonly model?: string | (() => string | undefined);
 	},
 ): SessionHooks {
+	const currentModel = (): string | undefined => typeof options?.model === 'function' ? options.model() : options?.model;
 	// Group all commands by SDK handler key
 	const commandsByKey = new Map<keyof SessionHooks, IParsedHookCommand[]>();
 	const beforeShellCommands: IParsedHookCommand[] = [];
@@ -1165,7 +1166,7 @@ export function toSdkHooks(
 		commands: readonly IParsedHookCommand[] | undefined,
 		input: unknown,
 		hookEventName: string,
-	) => runHookCommands(commands, input, sessionEnv, hookEventName, options?.model);
+	) => runHookCommands(commands, input, sessionEnv, hookEventName, currentModel());
 	const executeSessionHookCommand = (
 		hook: IParsedHookCommand,
 		stdin?: string,
@@ -1173,7 +1174,7 @@ export function toSdkHooks(
 	const runSessionBeforeSubmitPromptCommands = (
 		commands: readonly IParsedHookCommand[],
 		input: UserPromptSubmittedHookInput,
-	) => runBeforeSubmitPromptCommands(commands, input, sessionEnv, options?.model);
+	) => runBeforeSubmitPromptCommands(commands, input, sessionEnv, currentModel());
 
 	// Cursor afterMCPExecution: remember MCP calls from onPreMcpToolCall, then fire on PostToolUse.
 	const pendingMcpToolCallIds = new Set<string>();
@@ -1440,7 +1441,7 @@ export function toSdkHooks(
 				await runSessionHookCommands(workspaceOpenCommands, input, 'workspaceOpen');
 			}
 			const contexts: string[] = [];
-			const sessionStartStdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionStartInput(input, options?.composerMode), 'sessionStart', options?.model));
+			const sessionStartStdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionStartInput(input, options?.composerMode), 'sessionStart', currentModel()));
 			for (const cmd of startCommands ?? []) {
 				try {
 					const stdout = await executeSessionHookCommand(cmd, sessionStartStdin);
@@ -1467,7 +1468,7 @@ export function toSdkHooks(
 	const endCommands = commandsByKey.get('onSessionEnd');
 	if (endCommands?.length) {
 		hooks.onSessionEnd = async (input: SessionEndHookInput) => {
-			const stdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionEndInput(input, sessionStartMs), 'sessionEnd', options?.model));
+			const stdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionEndInput(input, sessionStartMs), 'sessionEnd', currentModel()));
 			for (const cmd of endCommands) {
 				try {
 					await executeSessionHookCommand(cmd, stdin);
@@ -1482,7 +1483,7 @@ export function toSdkHooks(
 	const errorCommands = commandsByKey.get('onErrorOccurred');
 	if (errorCommands?.length) {
 		hooks.onErrorOccurred = async (input: ErrorOccurredHookInput) => {
-			const stdin = JSON.stringify(withCursorCommonHookStdin(input, 'errorOccurred', options?.model));
+			const stdin = JSON.stringify(withCursorCommonHookStdin(input, 'errorOccurred', currentModel()));
 			for (const cmd of errorCommands) {
 				try {
 					await executeSessionHookCommand(cmd, stdin);

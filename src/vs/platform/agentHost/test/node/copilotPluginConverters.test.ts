@@ -1956,6 +1956,40 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(parsed.hook_event_name, 'preToolUse');
 		});
 
+		test('PreToolUse reads the current Cursor common stdin model', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-live-model-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-live-model-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').appendFileSync(${JSON.stringify(logPath)}, stdin + '\\n');
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let model = 'gpt-5';
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { model: () => model });
+			const input = {
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			};
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+			model = 'claude-sonnet';
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+
+			const models = readFileSync(logPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { model: string }).model);
+			assert.deepStrictEqual(models, ['gpt-5', 'claude-sonnet']);
+		});
+
 		test('SessionStart receives Cursor common stdin fields', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
