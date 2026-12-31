@@ -38,6 +38,7 @@ import { AgentHostUtilityModelService, IAgentHostUtilityModelService } from './a
 import { AgentHostFileMonitorService, IAgentHostFileMonitorService } from './agentHostFileMonitorService.js';
 import { CodebaseIndexService, IAgentHostCodebaseIndexService } from './codebaseIndex/codebaseIndexService.js';
 import { IInstantGrepService, InstantGrepService } from './instantGrep/instantGrepService.js';
+import { AgentHostTabCompletionService, IAgentHostTabCompletionService } from './tabCompletion/tabCompletionService.js';
 import { AgentHostInlineEditService, IAgentHostInlineEditService } from './inlineEdit/inlineEditService.js';
 import { AgentHostGitService } from './agentHostGitService.js';
 import { AgentPluginManager } from './agentPluginManager.js';
@@ -123,6 +124,7 @@ export function registerAgentHostCoreServices(services: ServiceCollection, input
 		undefined,
 	]));
 	services.set(IInstantGrepService, new SyncDescriptor(InstantGrepService, [undefined]));
+	services.set(IAgentHostTabCompletionService, new SyncDescriptor(AgentHostTabCompletionService));
 	services.set(IAgentHostInlineEditService, new SyncDescriptor(AgentHostInlineEditService));
 	services.set(INetworkDiagnosticsService, new SyncDescriptor(NetworkDiagnosticsService));
 	services.set(IDiffComputeService, new SyncDescriptor(NodeWorkerDiffComputeService));
