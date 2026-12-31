@@ -175,6 +175,51 @@ suite('claudeCursorSessionStartHooks', () => {
 		}
 	});
 
+	test('runClaudeCursorSessionStartHooks sets CURSOR_TRANSCRIPT_PATH from stdin transcript_path', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-transcript-env-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_TRANSCRIPT_PATH || '');\n`);
+		try {
+			await runClaudeCursorSessionStartHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{
+					session_id: 'sess-1',
+					is_background_agent: false,
+					composer_mode: 'agent',
+					conversation_id: 'sess-1',
+					hook_event_name: 'sessionStart',
+					transcript_path: '/home/you/.claude/projects/-repo/sess-1.jsonl',
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), '/home/you/.claude/projects/-repo/sess-1.jsonl');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorSessionStartHooks omits CURSOR_TRANSCRIPT_PATH when stdin transcript_path is absent', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-transcript-env-absent-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_TRANSCRIPT_PATH') ? 'set' : 'unset');\n`);
+		try {
+			await runClaudeCursorSessionStartHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{
+					session_id: 'sess-1',
+					is_background_agent: false,
+					composer_mode: 'agent',
+					conversation_id: 'sess-1',
+					hook_event_name: 'sessionStart',
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'unset');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorSessionStartHooks omits CURSOR_USER_EMAIL when stdin user_email is null', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-user-email-env-null-'));
 		const scriptPath = join(dir, 'log-env.cjs');
