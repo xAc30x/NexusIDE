@@ -316,6 +316,26 @@ suite('claudeSdkOptions / buildOptions plugins projection', () => {
 		});
 	});
 
+	test('UserPromptSubmit can block a Cursor beforeSubmitPrompt deny', async () => {
+		const opts = await buildOptions({
+			...input(undefined),
+			onUserPromptSubmit: prompt => prompt === 'sk-live-secret'
+				? { decision: 'block', reason: 'Prompt looks like a secret' }
+				: { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'ok' } },
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.UserPromptSubmit?.[0].hooks[0];
+		assert.deepStrictEqual(await hook?.({
+			hook_event_name: 'UserPromptSubmit',
+			prompt: 'sk-live-secret',
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+		}, undefined, { signal: new AbortController().signal }), {
+			decision: 'block',
+			reason: 'Prompt looks like a secret',
+		});
+	});
+
 	test('PreToolUse projects a host runtime restriction', async () => {
 		const opts = await buildOptions({
 			...input(undefined),

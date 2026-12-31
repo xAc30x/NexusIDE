@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PreToolUseHookInput, Settings, SyncHookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
+import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PreToolUseHookInput, Settings, SyncHookJSONOutput, UserPromptSubmitHookInput } from '@anthropic-ai/claude-agent-sdk';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { tmpdir } from 'os';
 import { delimiter, dirname, normalize } from '../../../../base/common/path.js';
@@ -98,6 +98,11 @@ export interface IBuildOptionsInput {
 	readonly telemetry?: IAgentHostNativeOTelConfig;
 	readonly traceContext?: IAgentHostTraceContext;
 	readonly getUserPromptAdditionalContext?: () => string | undefined | Promise<string | undefined>;
+	/**
+	 * Cursor `beforeSubmitPrompt` plus host additional context. When set, this
+	 * owns {@link Options.hooks.UserPromptSubmit} and may block the prompt.
+	 */
+	readonly onUserPromptSubmit?: (prompt: string) => SyncHookJSONOutput | undefined | Promise<SyncHookJSONOutput | undefined>;
 }
 
 /**
@@ -158,7 +163,14 @@ export async function buildOptions(
 			}],
 		}];
 	}
-	if (input.getUserPromptAdditionalContext) {
+	if (input.onUserPromptSubmit) {
+		hooks.UserPromptSubmit = [{
+			hooks: [async hookInput => {
+				const submitted = hookInput as UserPromptSubmitHookInput;
+				return await input.onUserPromptSubmit?.(submitted.prompt) ?? {};
+			}],
+		}];
+	} else if (input.getUserPromptAdditionalContext) {
 		hooks.UserPromptSubmit = [{
 			hooks: [async () => ({
 				hookSpecificOutput: {

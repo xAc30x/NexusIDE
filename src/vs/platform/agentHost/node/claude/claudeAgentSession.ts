@@ -63,6 +63,7 @@ import { AgentHostGitHubMcpServerEnabledConfigKey, AgentHostHooksEnabledConfigKe
 import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrust.js';
 import product from '../../../product/common/product.js';
 import { claudeSessionTranscriptPath, collectClaudeCursorSessionStartCommands, isClaudeCursorRemoteConnectionKind, runClaudeCursorSessionStartHooks, toClaudeCursorModelParams } from './claudeCursorSessionStartHooks.js';
+import { collectClaudeCursorBeforeSubmitPromptCommands, runClaudeCursorBeforeSubmitPromptHooks } from './claudeCursorBeforeSubmitPromptHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -628,11 +629,59 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		this._materializedOwner = launchOwner;
 	}
 
-	private async _userPromptAdditionalContext(): Promise<string | undefined> {
+	/** Runs Cursor beforeSubmitPrompt, then joins sessionStart additional context. */
+	private async _onUserPromptSubmit(prompt: string): Promise<SyncHookJSONOutput> {
 		if (this._cursorSessionStartPromise) {
 			await this._cursorSessionStartPromise;
 		}
-		return this._cursorSessionStartAdditionalContext();
+		const blocked = await this._runCursorBeforeSubmitPromptHooks(prompt);
+		if (blocked) {
+			return { decision: 'block', ...(blocked.reason ? { reason: blocked.reason } : {}) };
+		}
+		return {
+			hookSpecificOutput: {
+				hookEventName: 'UserPromptSubmit',
+				additionalContext: this._cursorSessionStartAdditionalContext(),
+			},
+		};
+	}
+
+	private async _runCursorBeforeSubmitPromptHooks(prompt: string): Promise<{ readonly decision: 'block'; readonly reason?: string } | undefined> {
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return undefined;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorBeforeSubmitPromptCommands>>;
+		try {
+			commands = await collectClaudeCursorBeforeSubmitPromptCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeSubmitPrompt collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+		if (!commands.length) {
+			return undefined;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			return await runClaudeCursorBeforeSubmitPromptHooks(commands, {
+				prompt,
+				attachments: [],
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'beforeSubmitPrompt',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind));
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeSubmitPrompt failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
 	}
 
 	private _cursorSessionStartAdditionalContext(): string | undefined {
@@ -798,7 +847,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				agent: agentName,
 				telemetry,
 				traceContext,
-				getUserPromptAdditionalContext: () => this._userPromptAdditionalContext(),
+				onUserPromptSubmit: prompt => this._onUserPromptSubmit(prompt),
 				onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, agentMergeRestrictedMcpServerNames),
 			},
 			ctx.transport,
@@ -928,7 +977,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 					agent: rebuildAgentName,
 					telemetry,
 					traceContext,
-					getUserPromptAdditionalContext: () => this._userPromptAdditionalContext(),
+					onUserPromptSubmit: prompt => this._onUserPromptSubmit(prompt),
 					onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, rebuildAgentMergeRestrictedMcpServerNames),
 				},
 				rebuildTransport,
