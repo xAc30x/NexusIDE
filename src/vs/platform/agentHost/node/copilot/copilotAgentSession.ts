@@ -3819,6 +3819,7 @@ export class CopilotAgentSession extends Disposable {
 		const isFirst = this._cursorPreCompactCount === 0;
 		this._cursorPreCompactCount++;
 		const data = e.data;
+		const model = this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id;
 		const result = await runPreCompactHooks(commands, {
 			trigger: toCursorPreCompactTrigger(data.trigger),
 			context_usage_percent: contextUsagePercent(data.currentTokens, data.tokenLimit),
@@ -3829,6 +3830,7 @@ export class CopilotAgentSession extends Disposable {
 			hook_event_name: 'preCompact',
 			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
 			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
+			...(model ? { model } : {}),
 		});
 		if (result.userMessage) {
 			this._logService.info(`[Copilot:${this.sessionId}] preCompact user_message: ${result.userMessage}`);
