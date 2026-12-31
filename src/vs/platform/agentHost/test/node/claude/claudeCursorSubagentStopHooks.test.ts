@@ -68,6 +68,81 @@ suite('claudeCursorSubagentStopHooks', () => {
 		});
 	});
 
+	test('collects subagentStop matcher from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-stop-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-stop-matcher-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { subagentStop: [{ command: '.cursor/hooks/audit.sh', matcher: 'Explore' }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorSubagentStopCommands(workspace, home),
+			[{ command: '.cursor/hooks/audit.sh', cwd: workspace, matcher: 'Explore' }],
+		);
+	});
+
+	test('runClaudeCursorSubagentStopHooks skips a matcher that misses subagent_type', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-stop-matcher-skip-'));
+		const scriptPath = join(dir, 'stdin.cjs');
+		const logPath = join(dir, 'stdin.json');
+		writeFileSync(scriptPath, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync(${JSON.stringify(logPath)}, data));\n`);
+		try {
+			await runClaudeCursorSubagentStopHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'generalPurpose' }],
+				{
+					subagent_type: 'Explore',
+					status: 'completed',
+					task: 'go',
+					description: 'Count files',
+					summary: 'done',
+					duration_ms: 12,
+					message_count: 0,
+					tool_call_count: 0,
+					loop_count: 0,
+					modified_files: [],
+					agent_transcript_path: null,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'subagentStop',
+				},
+			);
+			await assert.rejects(() => fs.readFile(logPath, 'utf8'));
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorSubagentStopHooks runs a matcher that hits subagent_type', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-stop-matcher-run-'));
+		const scriptPath = join(dir, 'stdin.cjs');
+		const logPath = join(dir, 'stdin.json');
+		writeFileSync(scriptPath, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync(${JSON.stringify(logPath)}, data));\n`);
+		try {
+			await runClaudeCursorSubagentStopHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'Explore' }],
+				{
+					subagent_type: 'Explore',
+					status: 'completed',
+					task: 'go',
+					description: 'Count files',
+					summary: 'done',
+					duration_ms: 12,
+					message_count: 0,
+					tool_call_count: 0,
+					loop_count: 0,
+					modified_files: [],
+					agent_transcript_path: null,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'subagentStop',
+				},
+			);
+			assert.strictEqual(JSON.parse(await fs.readFile(logPath, 'utf8')).subagent_type, 'Explore');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorSubagentStopHooks sends Cursor stdin and fails open', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-stop-stdin-'));
 		const scriptPath = join(dir, 'stdin.cjs');
