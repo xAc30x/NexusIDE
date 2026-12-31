@@ -317,6 +317,48 @@ suite('copilotPreCompactCursorHooks', () => {
 		});
 	});
 
+	test('runPreCompactHooks sets CURSOR_USER_EMAIL from stdin user_email', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-compact-user-email-env-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_USER_EMAIL || '');\n`);
+		try {
+			await runPreCompactHooks(
+				[`node ${scriptPath}`],
+				{
+					trigger: 'auto',
+					user_email: 'dev@example.com',
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'dev@example.com');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runPreCompactHooks omits CURSOR_USER_EMAIL when stdin user_email is null', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-compact-user-email-env-null-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_USER_EMAIL') ? 'set' : 'unset');\n`);
+		try {
+			await runPreCompactHooks(
+				[`node ${scriptPath}`],
+				{
+					trigger: 'auto',
+					user_email: null,
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'unset');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('maps compaction trigger and usage percent for Cursor stdin', () => {
 		assert.strictEqual(toCursorPreCompactTrigger('manual'), 'manual');
 		assert.strictEqual(toCursorPreCompactTrigger('threshold'), 'auto');

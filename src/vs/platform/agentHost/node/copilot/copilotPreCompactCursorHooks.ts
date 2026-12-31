@@ -165,6 +165,18 @@ function cursorTranscriptPathEnvFromStdin(stdin: string): Record<string, string>
 	return undefined;
 }
 
+function cursorUserEmailEnvFromStdin(stdin: string): Record<string, string> | undefined {
+	try {
+		const parsed = JSON.parse(stdin) as { user_email?: unknown };
+		if (typeof parsed.user_email === 'string' && parsed.user_email.trim()) {
+			return { CURSOR_USER_EMAIL: parsed.user_email };
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return undefined;
+}
+
 function cursorVersionEnv(): Record<string, string> | undefined {
 	if (typeof product.version === 'string' && product.version.trim()) {
 		return { CURSOR_VERSION: product.version };
@@ -177,7 +189,7 @@ function runShellCommand(command: string, stdin: string): Promise<string> {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
-			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorVersionEnv() },
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...cursorVersionEnv() },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});
