@@ -4,11 +4,19 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { VSBuffer } from '../../../../../../base/common/buffer.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
+import { CommandsRegistry } from '../../../../../../platform/commands/common/commands.js';
+import { IFileService } from '../../../../../../platform/files/common/files.js';
+import { createInMemoryFileService } from '../../../../../../platform/files/test/common/inMemoryFileService.js';
+import { TestInstantiationService } from '../../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
+import { INotificationService } from '../../../../../../platform/notification/common/notification.js';
+import { IQuickInputService } from '../../../../../../platform/quickinput/common/quickInput.js';
 import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
-import { isHookResourceInWorkspace } from '../../../browser/promptSyntax/hookActions.js';
+import { IEditorService } from '../../../../../services/editor/common/editorService.js';
+import { isHookResourceInWorkspace, NEW_CURSOR_HOOK_COMMAND_ID, registerHookActions } from '../../../browser/promptSyntax/hookActions.js';
 
 suite('hookActions', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -33,5 +41,63 @@ suite('hookActions', () => {
 			second: false,
 			unscoped: true,
 		});
+	});
+});
+
+suite('New Cursor Hook command', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const workspaceRoot = URI.file('/workspace');
+	const hookFileUri = URI.joinPath(workspaceRoot, '.cursor', 'hooks.json');
+	const expectedContent = '{\n\t"version": 1,\n\t"hooks": {}\n}\n';
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, hookFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, {});
+		instantiationService.stub(INotificationService, { error: () => undefined } as any);
+		instantiationService.stub(IWorkspaceContextService, {
+			getWorkspace: () => ({ id: 'test', folders: [{ uri: workspaceRoot, name: 'workspace', index: 0 }] }),
+		} as any);
+		store.add(registerHookActions());
+		return { instantiationService, fileService };
+	}
+
+	test('creates .cursor/hooks.json starter and opens it', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedUri: URI | undefined;
+		instantiationService.stub(IEditorService, {
+			openEditor: async input => {
+				openedUri = (input as { resource: URI }).resource;
+				return undefined;
+			},
+		} as any);
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_HOOK_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedUri?.toString(), hookFileUri.toString());
+		assert.strictEqual((await fileService.readFile(hookFileUri)).value.toString(), expectedContent);
+	});
+
+	test('reopens existing .cursor/hooks.json without overwriting', async () => {
+		const { instantiationService, fileService } = setup();
+		const existing = '{\n\t"version": 1,\n\t"hooks": {\n\t\t"stop": [{ "command": "./keep.sh" }]\n\t}\n}\n';
+		await fileService.createFolder(URI.joinPath(workspaceRoot, '.cursor'));
+		await fileService.writeFile(hookFileUri, VSBuffer.fromString(existing));
+
+		let openedUri: URI | undefined;
+		instantiationService.stub(IEditorService, {
+			openEditor: async input => {
+				openedUri = (input as { resource: URI }).resource;
+				return undefined;
+			},
+		} as any);
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_HOOK_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedUri?.toString(), hookFileUri.toString());
+		assert.strictEqual((await fileService.readFile(hookFileUri)).value.toString(), existing);
 	});
 });
