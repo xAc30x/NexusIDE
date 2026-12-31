@@ -6,11 +6,17 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, CODEX_SKILLS_SOURCE_FOLDER, CODEX_USER_SKILLS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_HOOKS_FILE, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_HOOKS_FILE, CURSOR_USER_SKILLS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_HOOK_FILE_PATHS, DEFAULT_PROMPT_SOURCE_FOLDERS, DEFAULT_SKILL_SOURCE_FOLDERS, getAgentFileExtensionForFolder, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_HOOKS_FILE, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, CODEX_SKILLS_SOURCE_FOLDER, CODEX_USER_SKILLS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_HOOKS_FILE, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_HOOKS_FILE, CURSOR_USER_RULES_SOURCE_FOLDER, CURSOR_USER_SKILLS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_HOOK_FILE_PATHS, DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS, DEFAULT_PROMPT_SOURCE_FOLDERS, DEFAULT_SKILL_SOURCE_FOLDERS, getAgentFileExtensionForFolder, getCleanPromptName, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_HOOKS_FILE, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_RULES_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('default instruction folders include Cursor and NexusIDE user rules', () => {
+		const paths = DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS.map(folder => folder.path);
+		assert.ok(paths.includes(CURSOR_USER_RULES_SOURCE_FOLDER));
+		assert.ok(paths.includes(NEXUS_USER_RULES_SOURCE_FOLDER));
+	});
 
 	suite('getPromptFileType', () => {
 		test('.prompt.md files', () => {
@@ -115,8 +121,17 @@ suite('promptFileLocations', function () {
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.cursor/rules/nested/api.mdc')), PromptsType.instructions);
 		});
 
+		test('.mdc files in ~/.cursor/rules should be recognized as user instructions', () => {
+			assert.strictEqual(getPromptFileType(URI.file('/home/user/.cursor/rules/house-style.mdc')), PromptsType.instructions);
+			assert.strictEqual(getPromptFileType(URI.file('/home/user/.cursor/rules/nested/api.mdc')), PromptsType.instructions);
+		});
+
 		test('.md files in .nexuside/rules should be recognized as instructions', () => {
 			assert.strictEqual(getPromptFileType(URI.file('/workspace/.nexuside/rules/policy.md')), PromptsType.instructions);
+		});
+
+		test('.md files in ~/.nexuside/rules should be recognized as user instructions', () => {
+			assert.strictEqual(getPromptFileType(URI.file('/home/user/.nexuside/rules/policy.md')), PromptsType.instructions);
 		});
 
 		test('.mdc outside Cursor/Nexus rules folders should return undefined', () => {
