@@ -11,6 +11,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import {
 	collectClaudeCursorSessionStartCommands,
 	runClaudeCursorSessionStartHooks,
+	toClaudeCursorModelParams,
 } from '../../../node/claude/claudeCursorSessionStartHooks.js';
 
 suite('claudeCursorSessionStartHooks', () => {
@@ -128,6 +129,13 @@ suite('claudeCursorSessionStartHooks', () => {
 			},
 		);
 		assert.strictEqual(JSON.parse(stdin).model_id, 'claude-opus-4.6');
+	});
+
+	test('toClaudeCursorModelParams maps thinkingLevel onto Cursor model_params', () => {
+		assert.deepStrictEqual(toClaudeCursorModelParams({ config: { thinkingLevel: 'high' } }), [
+			{ id: 'thinking', value: 'true' },
+			{ id: 'effort', value: 'high' },
+		]);
 	});
 
 	test('runClaudeCursorSessionStartHooks sets CURSOR_USER_EMAIL from stdin user_email', async () => {

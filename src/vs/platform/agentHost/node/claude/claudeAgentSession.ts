@@ -61,7 +61,7 @@ import { McpServerType, type IMcpServerConfiguration } from '../../../mcp/common
 import { AgentHostGitHubMcpServerEnabledConfigKey, AgentHostHooksEnabledConfigKey, AgentHostWorkspaceTrustConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
 import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrust.js';
 import product from '../../../product/common/product.js';
-import { collectClaudeCursorSessionStartCommands, runClaudeCursorSessionStartHooks } from './claudeCursorSessionStartHooks.js';
+import { collectClaudeCursorSessionStartCommands, runClaudeCursorSessionStartHooks, toClaudeCursorModelParams } from './claudeCursorSessionStartHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -664,6 +664,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
 			user_email: await this._resolveCursorSessionStartUserEmail(),
 			...(toClaudeSdkModelId(this._provisionalModel) ? { model: toClaudeSdkModelId(this._provisionalModel), model_id: toClaudeSdkModelId(this._provisionalModel) } : {}),
+			...(toClaudeCursorModelParams(this._provisionalModel) ? { model_params: toClaudeCursorModelParams(this._provisionalModel) } : {}),
 		});
 
 		this._cursorSessionStartContext = result.additionalContext;
