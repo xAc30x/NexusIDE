@@ -7,9 +7,12 @@ import assert from 'assert';
 import { promises as fs, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { CustomizationType, type HookCustomization } from '../../../common/state/protocol/state.js';
 import {
 	collectClaudeCursorBeforeShellExecutionCommands,
+	collectClaudeCursorBeforeShellExecutionPluginCommands,
 	isClaudeCursorShellExecutionTool,
 	runClaudeCursorBeforeShellExecutionHooks,
 } from '../../../node/claude/claudeCursorBeforeShellExecutionHooks.js';
@@ -45,9 +48,55 @@ suite('claudeCursorBeforeShellExecutionHooks', () => {
 		);
 	});
 
+	test('collects beforeShellExecution from plugin hooks after project and user hooks', () => {
+		const pluginDir = URI.file('/plugins/example');
+		assert.deepStrictEqual(
+			collectClaudeCursorBeforeShellExecutionPluginCommands([{
+				pluginDir,
+				hooks: [{
+					type: 'BeforeShellExecution',
+					originalId: 'beforeShellExecution',
+					uri: URI.joinPath(pluginDir, 'hooks.json'),
+					customization: { type: CustomizationType.Hook, id: 'hook:beforeShellExecution', uri: pluginDir.toString(), name: 'hooks.json' } satisfies HookCustomization,
+					commands: [
+						{ command: 'guard.sh', matcher: 'curl|wget', failClosed: true, cwd: pluginDir, env: { PLUGIN_ROOT: pluginDir.fsPath } },
+					],
+				}],
+			}]),
+			[{
+				command: 'guard.sh',
+				cwd: pluginDir.fsPath,
+				matcher: 'curl|wget',
+				failClosed: true,
+				env: { PLUGIN_ROOT: pluginDir.fsPath, CURSOR_PLUGIN_ROOT: pluginDir.fsPath },
+			}],
+		);
+	});
+
 	test('maps Claude Bash onto Cursor shell execution tools', () => {
 		assert.strictEqual(isClaudeCursorShellExecutionTool('Bash'), true);
 		assert.strictEqual(isClaudeCursorShellExecutionTool('Read'), false);
+	});
+
+	test('runClaudeCursorBeforeShellExecutionHooks sets CURSOR_PLUGIN_ROOT for a plugin hook', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-shell-plugin-root-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_PLUGIN_ROOT || '');process.stdout.write('{}');\n`);
+		try {
+			assert.strictEqual(await runClaudeCursorBeforeShellExecutionHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, env: { CURSOR_PLUGIN_ROOT: dir } }],
+				{
+					command: 'ls',
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeShellExecution',
+				},
+			), undefined);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), dir);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 
 	test('runClaudeCursorBeforeShellExecutionHooks denies on Cursor permission deny', async () => {

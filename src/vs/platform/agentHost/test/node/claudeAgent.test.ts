@@ -8466,6 +8466,105 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		});
 	});
 
+	test('PreToolUse denies Bash when a plugin beforeShellExecution hook returns permission deny', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-plugin-`);
+		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-plugin-dir-`);
+		await fs.writeFile(`${pluginDir}/before-shell-plugin.cjs`, `if (process.env.CURSOR_PLUGIN_ROOT) { process.stdout.write(JSON.stringify({permission:'deny',user_message:'plugin blocked'})); } else { process.stdout.write('{}'); }\n`);
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const fileService = createInMemoryFileService(disposables, Schemas.file);
+		await fileService.createFolder(URI.file(pluginDir));
+		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'before-shell-plugin' })));
+		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+			hooks: { beforeShellExecution: [{ command: 'node before-shell-plugin.cjs' }] },
+		})));
+		const services = new ServiceCollection(
+			[IFileService, fileService],
+			[INativeEnvironmentService, { userHome: URI.file('/mock-home') } as INativeEnvironmentService],
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-shell-plugin-id',
+			URI.parse(buildDefaultChatUri('claude:/before-shell-plugin-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-shell-plugin-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-shell-plugin-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-shell-plugin-id')),
+		});
+		const pluginUri = 'https://before-shell-plugin';
+		session.adoptClientCustomizations('client-1', [{
+			customization: {
+				type: CustomizationType.Plugin,
+				id: customizationId(pluginUri),
+				uri: pluginUri,
+				name: 'before-shell-plugin',
+				load: { kind: CustomizationLoadStatus.Loaded },
+			},
+			pluginDir: URI.file(pluginDir),
+		}], [{
+			type: CustomizationType.Plugin,
+			id: customizationId(pluginUri),
+			uri: pluginUri,
+			name: 'before-shell-plugin',
+		}]);
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'rm -rf /' },
+			tool_use_id: 'tool-1',
+			session_id: 'before-shell-plugin-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'plugin blocked',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'plugin blocked',
+			},
+		});
+	});
+
 	test('PostToolUse fires Cursor afterShellExecution after Bash', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-shell-`);
 		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
