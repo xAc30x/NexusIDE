@@ -10219,7 +10219,10 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 
 	test('PreCompact fires plugin preCompact after the project hook with CURSOR_PLUGIN_ROOT', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-precompact-plugin-`);
-		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-precompact-plugin-dir-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-precompact-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
 		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
 		await fs.writeFile(`${workspace}/precompact-hook.cjs`, `require('fs').appendFileSync('precompact-order.log', 'project\\n');\n`);
 		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
@@ -10240,9 +10243,9 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
 		const sessionData = new RecordingSessionDataService(createSessionDataService());
 		const fileService = createInMemoryFileService(disposables, Schemas.file);
-		await fileService.createFolder(URI.file(pluginDir));
-		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'precompact-plugin' })));
-		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'precompact-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
 			hooks: { preCompact: [{ command: 'node precompact-plugin.cjs' }] },
 		})));
 		const services = new ServiceCollection(
@@ -10293,7 +10296,7 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 				name: 'precompact-plugin',
 				load: { kind: CustomizationLoadStatus.Loaded },
 			},
-			pluginDir: URI.file(pluginDir),
+			pluginDir: pluginFolder,
 		}], [{
 			type: CustomizationType.Plugin,
 			id: customizationId(pluginUri),
