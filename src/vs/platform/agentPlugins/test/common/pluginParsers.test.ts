@@ -731,6 +731,29 @@ suite('pluginParsers', () => {
 				});
 			});
 
+			test('defaults plugin hook cwd to the plugin install directory', async () => {
+				await write('/plugins/example/plugin.json', JSON.stringify({
+					$schema: AGENT_PLUGIN_SCHEMA,
+					name: 'example',
+					extensions: {
+						'com.github.copilot': {
+							hooks: {
+								SessionStart: [
+									{ type: 'command', command: 'echo start' },
+									{ type: 'command', command: 'echo nested', cwd: 'scripts' },
+								],
+							},
+						},
+					},
+				}));
+
+				const plugin = await parse();
+				assert.deepStrictEqual(
+					plugin.hooks.flatMap(group => group.commands).map(command => command.cwd?.path),
+					['/plugins/example', '/plugins/example/scripts'],
+				);
+			});
+
 			test('reads inline Copilot extension hooks and MCP servers', async () => {
 				await write('/plugins/example/plugin.json', JSON.stringify({
 					$schema: AGENT_PLUGIN_SCHEMA,

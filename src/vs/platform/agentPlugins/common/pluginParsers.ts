@@ -1559,15 +1559,18 @@ export async function parsePlugin(
 
 	// Handle embedded hooks in manifest
 	let embeddedHooks: IParsedHookGroup[] = [];
+	// Cursor plugin hooks run from the plugin install directory unless a caller
+	// supplies a different hook cwd root.
+	const hookCwdRoot = workspaceRoot ?? pluginUri;
 	if (hooksSection && typeof hooksSection === 'object' && !Array.isArray(hooksSection) && !(hasKey(hooksSection, { paths: true }))) {
 		const manifestUri = joinPath(pluginUri, formatConfig.manifestPath);
-		embeddedHooks = formatConfig.parseHooks(manifestUri, hooksSection, pluginUri, workspaceRoot, userHome);
+		embeddedHooks = formatConfig.parseHooks(manifestUri, hooksSection, pluginUri, hookCwdRoot, userHome);
 	}
 
 	const [hooks, mcpServers, skills, agents, instructions] = await Promise.all([
 		embeddedHooks.length > 0
 			? Promise.resolve(embeddedHooks)
-			: readHooks(pluginUri, hookDirs, formatConfig, fileService, workspaceRoot, userHome),
+			: readHooks(pluginUri, hookDirs, formatConfig, fileService, hookCwdRoot, userHome),
 		embeddedMcp.length > 0
 			? Promise.resolve(embeddedMcp)
 			: readPluginMcpServers(pluginUri, mcpDirs, formatConfig, fileService),
