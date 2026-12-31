@@ -76,6 +76,10 @@ export namespace PromptHeaderAttributes {
 	export const reasoningEffort = 'reasoning-effort';
 	export const applyTo = 'applyTo';
 	export const paths = 'paths';
+	/** Cursor project-rule frontmatter: always include this rule. */
+	export const alwaysApply = 'alwaysApply';
+	/** Cursor project-rule frontmatter: glob list (same role as applyTo / paths). */
+	export const globs = 'globs';
 	export const tools = 'tools';
 	export const handOffs = 'handoffs';
 	export const advancedOptions = 'advancedOptions';
@@ -210,6 +214,20 @@ export class PromptHeader {
 	 */
 	public get paths(): readonly string[] | undefined {
 		return this.getStringOrStringArrayAttribute(PromptHeaderAttributes.paths);
+	}
+
+	/**
+	 * Cursor project-rule flag: when true the rule is always attached.
+	 */
+	public get alwaysApply(): boolean | undefined {
+		return this.getBooleanAttribute(PromptHeaderAttributes.alwaysApply);
+	}
+
+	/**
+	 * Cursor project-rule globs (path-scoped attach). Prefer over {@link applyTo} when set.
+	 */
+	public get globs(): readonly string[] | undefined {
+		return this.getStringOrStringArrayAttribute(PromptHeaderAttributes.globs);
 	}
 
 	public get argumentHint(): string | undefined {
@@ -691,12 +709,32 @@ export function parseCommaSeparatedList(stringValue: IScalarValue): ISequenceVal
 }
 
 /**
- * Returns the effective `applyTo` pattern for an instruction file.
- * Claude rules use `paths` (defaulting to `**`), while regular instructions use `applyTo`.
+ * How {@link evaluateApplyToPattern} interprets instruction frontmatter.
+ * - `default`: VS Code / Copilot `applyTo`
+ * - `claude`: Claude `.claude/rules` `paths` (default `**`)
+ * - `cursor`: Cursor `.cursor/rules` / `.nexuside/rules` `alwaysApply` + `globs`
  */
-export function evaluateApplyToPattern(header: PromptHeader | undefined, isClaudeRules: boolean): string | undefined {
-	if (isClaudeRules) {
+export type InstructionApplyKind = 'default' | 'claude' | 'cursor';
+
+/**
+ * Returns the effective `applyTo` pattern for an instruction file.
+ * Claude rules use `paths` (defaulting to `**`). Cursor rules use `alwaysApply` /
+ * `globs` (description-only rules stay on-demand). Regular instructions use `applyTo`.
+ */
+export function evaluateApplyToPattern(header: PromptHeader | undefined, kind: InstructionApplyKind | boolean = 'default'): string | undefined {
+	const applyKind: InstructionApplyKind = kind === true ? 'claude' : kind === false ? 'default' : kind;
+	if (applyKind === 'claude') {
 		return header?.paths?.join(', ') ?? '**';
+	}
+	if (applyKind === 'cursor') {
+		if (header?.alwaysApply === true) {
+			return '**';
+		}
+		const globs = header?.globs ?? header?.paths;
+		if (globs?.length) {
+			return globs.join(', ');
+		}
+		return header?.applyTo;
 	}
 	return header?.applyTo;
 }
