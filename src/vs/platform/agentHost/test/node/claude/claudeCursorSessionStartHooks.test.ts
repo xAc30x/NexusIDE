@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { promises as fs } from 'fs';
+import { promises as fs, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -88,5 +88,51 @@ suite('claudeCursorSessionStartHooks', () => {
 			},
 		);
 		assert.strictEqual(JSON.parse(stdin).user_email, 'dev@example.com');
+	});
+
+	test('runClaudeCursorSessionStartHooks sets CURSOR_USER_EMAIL from stdin user_email', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-user-email-env-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_USER_EMAIL || '');\n`);
+		try {
+			await runClaudeCursorSessionStartHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{
+					session_id: 'sess-1',
+					is_background_agent: false,
+					composer_mode: 'agent',
+					conversation_id: 'sess-1',
+					hook_event_name: 'sessionStart',
+					user_email: 'dev@example.com',
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'dev@example.com');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorSessionStartHooks omits CURSOR_USER_EMAIL when stdin user_email is null', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-user-email-env-null-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_USER_EMAIL') ? 'set' : 'unset');\n`);
+		try {
+			await runClaudeCursorSessionStartHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{
+					session_id: 'sess-1',
+					is_background_agent: false,
+					composer_mode: 'agent',
+					conversation_id: 'sess-1',
+					hook_event_name: 'sessionStart',
+					user_email: null,
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'unset');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 });
