@@ -387,16 +387,21 @@ interface IHookCommandResult {
 /**
  * Cursor always injects {@code CURSOR_PROJECT_DIR} (and Claude alias
  * {@code CLAUDE_PROJECT_DIR}) from the workspace root. Copilot hook stdin
- * carries that as {@code workingDirectory}.
+ * carries that as {@code workingDirectory}; Cursor {@code workspaceOpen}
+ * stdin carries it as {@code workspace_roots}.
  */
 function cursorProjectDirEnvFromStdin(stdin?: string): Record<string, string> | undefined {
 	if (!stdin?.trim()) {
 		return undefined;
 	}
 	try {
-		const parsed = JSON.parse(stdin) as { workingDirectory?: unknown };
-		if (typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim()) {
-			const dir = parsed.workingDirectory;
+		const parsed = JSON.parse(stdin) as { workingDirectory?: unknown; workspace_roots?: unknown };
+		const fromWorkingDirectory = typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim() ? parsed.workingDirectory : undefined;
+		const fromWorkspaceRoots = Array.isArray(parsed.workspace_roots) && typeof parsed.workspace_roots[0] === 'string' && parsed.workspace_roots[0].trim()
+			? parsed.workspace_roots[0]
+			: undefined;
+		const dir = fromWorkingDirectory ?? fromWorkspaceRoots;
+		if (dir) {
 			return {
 				CURSOR_PROJECT_DIR: dir,
 				CLAUDE_PROJECT_DIR: dir,
@@ -818,6 +823,20 @@ function cursorSessionStartInput(input: SessionStartHookInput, composerMode?: st
 		session_id: input.sessionId,
 		is_background_agent: false,
 		...(composerMode ? { composer_mode: composerMode } : {}),
+	};
+}
+
+/**
+ * Cursor {@code workspaceOpen} is an app-lifecycle hook. Stdin carries only
+ * {@code hook_event_name}, {@code cursor_version}, {@code workspace_roots},
+ * and {@code user_email}.
+ */
+function cursorWorkspaceOpenInput(workingDirectory: string, userEmail?: string): object {
+	return {
+		hook_event_name: 'workspaceOpen',
+		...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+		workspace_roots: [workingDirectory],
+		user_email: typeof userEmail === 'string' && userEmail.trim() ? userEmail : null,
 	};
 }
 
@@ -1581,8 +1600,16 @@ export function toSdkHooks(
 	if (startCommands?.length || workspaceOpenCommands.length) {
 		hooks.onSessionStart = async (input: SessionStartHookInput): Promise<SessionStartHookOutput> => {
 			sessionStartMs = input.timestamp instanceof Date ? input.timestamp.getTime() : Date.now();
-			if (workspaceOpenCommands.length) {
-				await runSessionHookCommands(workspaceOpenCommands, input, 'workspaceOpen');
+			const workspaceRoot = typeof input.workingDirectory === 'string' ? input.workingDirectory.trim() : '';
+			if (workspaceOpenCommands.length && workspaceRoot) {
+				const workspaceOpenStdin = JSON.stringify(cursorWorkspaceOpenInput(workspaceRoot, currentUserEmail()));
+				for (const cmd of workspaceOpenCommands) {
+					try {
+						await executeSessionHookCommand(cmd, workspaceOpenStdin);
+					} catch {
+						// Hook failures are non-fatal
+					}
+				}
 			}
 			const contexts: string[] = [];
 			const sessionStartStdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionStartInput(input, options?.composerMode), 'sessionStart', currentModel(), currentGenerationId(), transcriptPath, currentModelId(), currentModelParams(), currentUserEmail()));
