@@ -90,6 +90,26 @@ suite('claudeCursorSessionStartHooks', () => {
 		assert.strictEqual(JSON.parse(stdin).user_email, 'dev@example.com');
 	});
 
+	test('runClaudeCursorSessionStartHooks forwards stdin model', async () => {
+		let stdin = '';
+		await runClaudeCursorSessionStartHooks(
+			['capture'],
+			{
+				session_id: 'sess-1',
+				is_background_agent: false,
+				composer_mode: 'agent',
+				conversation_id: 'sess-1',
+				hook_event_name: 'sessionStart',
+				model: 'claude-opus-4.6',
+			},
+			async (_command, hookStdin) => {
+				stdin = hookStdin;
+				return '';
+			},
+		);
+		assert.strictEqual(JSON.parse(stdin).model, 'claude-opus-4.6');
+	});
+
 	test('runClaudeCursorSessionStartHooks sets CURSOR_USER_EMAIL from stdin user_email', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-user-email-env-'));
 		const scriptPath = join(dir, 'log-env.cjs');

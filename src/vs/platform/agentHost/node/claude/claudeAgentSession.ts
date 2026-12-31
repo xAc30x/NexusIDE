@@ -663,6 +663,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
 			...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
 			user_email: await this._resolveCursorSessionStartUserEmail(),
+			...(toClaudeSdkModelId(this._provisionalModel) ? { model: toClaudeSdkModelId(this._provisionalModel) } : {}),
 		});
 
 		this._cursorSessionStartContext = result.additionalContext;
