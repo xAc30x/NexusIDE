@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PreToolUseHookInput, Settings, SyncHookJSONOutput, UserPromptSubmitHookInput } from '@anthropic-ai/claude-agent-sdk';
+import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PostToolUseHookInput, PreToolUseHookInput, Settings, SyncHookJSONOutput, UserPromptSubmitHookInput } from '@anthropic-ai/claude-agent-sdk';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { tmpdir } from 'os';
 import { delimiter, dirname, normalize } from '../../../../base/common/path.js';
@@ -56,6 +56,10 @@ export interface IBuildOptionsInput {
 	readonly canUseTool: NonNullable<Options['canUseTool']>;
 	readonly onElicitation: OnElicitation;
 	readonly onPreToolUse?: (toolName: string, input: unknown) => SyncHookJSONOutput | undefined | Promise<SyncHookJSONOutput | undefined>;
+	/**
+	 * Cursor `afterShellExecution`. Observational; never rewrites the tool result.
+	 */
+	readonly onPostToolUse?: (toolName: string, input: unknown, response: unknown, durationMs?: number) => void | Promise<void>;
 	readonly isResume: boolean;
 	/**
 	 * One-shot SDK assistant-message uuid to resume *up to and including*
@@ -160,6 +164,15 @@ export async function buildOptions(
 			hooks: [async hookInput => {
 				const preToolUse = hookInput as PreToolUseHookInput;
 				return await input.onPreToolUse?.(preToolUse.tool_name, preToolUse.tool_input) ?? {};
+			}],
+		}];
+	}
+	if (input.onPostToolUse) {
+		hooks.PostToolUse = [{
+			hooks: [async hookInput => {
+				const postToolUse = hookInput as PostToolUseHookInput;
+				await input.onPostToolUse?.(postToolUse.tool_name, postToolUse.tool_input, postToolUse.tool_response, postToolUse.duration_ms);
+				return {};
 			}],
 		}];
 	}
