@@ -8583,6 +8583,99 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			cwd: workspace,
 		}, undefined, { signal: new AbortController().signal }), {});
 	});
+
+	test('PreToolUse denies MCP when Cursor beforeMCPExecution returns permission deny', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-mcp-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-mcp-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>{require('fs').writeFileSync('before-mcp-stdin.json', data);process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by policy'}));});\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeMCPExecution: [{ command: 'node before-mcp-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-mcp-id',
+			URI.parse(buildDefaultChatUri('claude:/before-mcp-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-mcp-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-mcp-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-mcp-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'mcp__linear__list_issues',
+			tool_input: { id: 1 },
+			tool_use_id: 'tool-1',
+			session_id: 'before-mcp-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'blocked by policy',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by policy',
+			},
+		});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/before-mcp-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.tool_name, 'list_issues');
+		assert.strictEqual(stdin.tool_input, '{"id":1}');
+		assert.strictEqual(stdin.mcp_server_name, 'linear');
+		assert.strictEqual(stdin.hook_event_name, 'beforeMCPExecution');
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/readme.md` },
+			tool_use_id: 'tool-2',
+			session_id: 'before-mcp-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
