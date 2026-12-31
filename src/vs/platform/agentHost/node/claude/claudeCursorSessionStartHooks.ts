@@ -31,6 +31,7 @@ export interface IClaudeCursorSessionStartInput {
 	readonly workspace_roots?: readonly string[];
 	readonly user_email?: string | null;
 	readonly model?: string;
+	readonly model_id?: string;
 }
 
 export interface IClaudeCursorSessionStartResult {
