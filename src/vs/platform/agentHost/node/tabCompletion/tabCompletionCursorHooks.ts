@@ -111,7 +111,7 @@ export interface IAfterTabFileEditInput {
 export async function allowBeforeTabFileRead(
 	commands: readonly string[],
 	input: IBeforeTabFileReadInput,
-	runCommand: (command: string, stdin: string) => Promise<string> = runShellCommand,
+	runCommand: (command: string, stdin: string) => Promise<string | { readonly code: number; readonly stdout: string }> = runShellCommandResult,
 ): Promise<boolean> {
 	if (!commands.length) {
 		return true;
@@ -119,7 +119,16 @@ export async function allowBeforeTabFileRead(
 	const stdin = JSON.stringify(input);
 	for (const command of commands) {
 		try {
-			const output = await runCommand(command, stdin);
+			const result = await runCommand(command, stdin);
+			const code = typeof result === 'string' ? 0 : result.code;
+			const output = typeof result === 'string' ? result : result.stdout;
+			// Cursor exit code 2 is equivalent to permission deny.
+			if (code === 2) {
+				return false;
+			}
+			if (code !== 0) {
+				continue;
+			}
 			if (!output.trim()) {
 				continue;
 			}
@@ -155,7 +164,7 @@ export async function runAfterTabFileEdit(
 	}
 }
 
-function runShellCommand(command: string, stdin: string): Promise<string> {
+function runShellCommandResult(command: string, stdin: string): Promise<{ readonly code: number; readonly stdout: string }> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
@@ -172,11 +181,16 @@ function runShellCommand(command: string, stdin: string): Promise<string> {
 		child.stdin.end();
 		child.on('error', reject);
 		child.on('close', code => {
-			if (code === 0) {
-				resolve(stdout);
-			} else {
-				reject(new Error(stderr || stdout || `exit ${code}`));
-			}
+			resolve({ code: code ?? 1, stdout });
 		});
+	});
+}
+
+function runShellCommand(command: string, stdin: string): Promise<string> {
+	return runShellCommandResult(command, stdin).then(result => {
+		if (result.code === 0) {
+			return result.stdout;
+		}
+		throw new Error(result.stdout || `exit ${result.code}`);
 	});
 }
