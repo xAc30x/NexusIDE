@@ -8471,7 +8471,10 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 
 	test('PreToolUse denies Bash when a plugin beforeShellExecution hook returns permission deny', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-plugin-`);
-		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-plugin-dir-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-before-shell-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
 		await fs.writeFile(`${pluginDir}/before-shell-plugin.cjs`, `if (process.env.CURSOR_PLUGIN_ROOT) { process.stdout.write(JSON.stringify({permission:'deny',user_message:'plugin blocked'})); } else { process.stdout.write('{}'); }\n`);
 		const sdk = new FakeClaudeAgentSdkService();
 		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
@@ -8487,9 +8490,9 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
 		const sessionData = new RecordingSessionDataService(createSessionDataService());
 		const fileService = createInMemoryFileService(disposables, Schemas.file);
-		await fileService.createFolder(URI.file(pluginDir));
-		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'before-shell-plugin' })));
-		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'before-shell-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
 			hooks: { beforeShellExecution: [{ command: 'node before-shell-plugin.cjs' }] },
 		})));
 		const services = new ServiceCollection(
@@ -8540,7 +8543,7 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 				name: 'before-shell-plugin',
 				load: { kind: CustomizationLoadStatus.Loaded },
 			},
-			pluginDir: URI.file(pluginDir),
+			pluginDir: pluginFolder,
 		}], [{
 			type: CustomizationType.Plugin,
 			id: customizationId(pluginUri),
