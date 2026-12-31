@@ -5,6 +5,7 @@
 
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Schemas } from '../../../../base/common/network.js';
 import { Position } from '../../../../editor/common/core/position.js';
 import { Range } from '../../../../editor/common/core/range.js';
 import {
@@ -25,6 +26,7 @@ import {
 	buildTabAcceptedEdit,
 	clipTabContext,
 	clipTabSuffix,
+	cursorTabWorkspaceRoots,
 	ITabAcceptedEdit,
 	NEXUS_TAB_COMPLETIONS_SETTING_ID,
 	nexusTabCompletionGateReason,
@@ -56,6 +58,7 @@ interface INexusTabInlineCompletion extends InlineCompletion {
 	readonly range: Range;
 	readonly nexusAfterTabEdit?: ITabAcceptedEdit;
 	readonly nexusWorkspaceFolder?: string;
+	readonly nexusWorkspaceRoots?: readonly string[];
 	readonly nexusResource?: string;
 }
 
@@ -94,13 +97,21 @@ export class NexusTabCompletionsProvider implements InlineCompletionsProvider<In
 		const prefix = clipTabContext(value.slice(0, offset));
 		const suffix = clipTabSuffix(value.slice(offset));
 		const folder = this._workspaceContextService.getWorkspaceFolder(model.uri);
+		const workspaceFolder = folder?.uri.scheme === Schemas.file ? folder.uri.fsPath : undefined;
+		const workspaceRoots = cursorTabWorkspaceRoots(
+			workspaceFolder,
+			this._workspaceContextService.getWorkspace().folders
+				.filter(candidate => candidate.uri.scheme === Schemas.file)
+				.map(candidate => candidate.uri.fsPath),
+		);
 
 		const result = await this._agentHostService.requestTabCompletion({
 			resource: model.uri.toString(),
 			languageId: model.getLanguageId(),
 			prefix,
 			suffix,
-			workspaceFolder: folder?.uri.scheme === 'file' ? folder.uri.fsPath : undefined,
+			workspaceFolder,
+			workspaceRoots,
 		}, token);
 
 		if (token.isCancellationRequested || !result.insertText) {
@@ -124,7 +135,8 @@ export class NexusTabCompletionsProvider implements InlineCompletionsProvider<In
 				insertText: result.insertText,
 				range,
 				nexusAfterTabEdit: edit,
-				nexusWorkspaceFolder: folder?.uri.scheme === 'file' ? folder.uri.fsPath : undefined,
+				nexusWorkspaceFolder: workspaceFolder,
+				nexusWorkspaceRoots: workspaceRoots,
 				nexusResource: model.uri.toString(),
 			}],
 		};
@@ -145,6 +157,7 @@ export class NexusTabCompletionsProvider implements InlineCompletionsProvider<In
 		void this._agentHostService.reportTabFileEdit({
 			resource: item.nexusResource,
 			workspaceFolder: item.nexusWorkspaceFolder,
+			workspaceRoots: item.nexusWorkspaceRoots,
 			edits: [item.nexusAfterTabEdit],
 		});
 	}
