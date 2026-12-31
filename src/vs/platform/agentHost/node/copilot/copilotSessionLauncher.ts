@@ -1947,6 +1947,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 							)
 							: undefined,
 					),
+					...(model?.id ? { model: model.id } : {}),
 				}),
 			},
 			workingDirectory: await getCopilotRuntimeWorkingDirectory(plan),
