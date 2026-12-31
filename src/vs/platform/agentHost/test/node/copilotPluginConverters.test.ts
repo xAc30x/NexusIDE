@@ -29,6 +29,13 @@ function stubSkillCustomization(name: string): SkillCustomization {
 	return { type: CustomizationType.Skill, id: `skill:${name}`, uri: `file:///${name}/SKILL.md`, name };
 }
 
+/** Windows `realpathSync` can disagree on drive-letter case for the same path. */
+function assertSameRealPath(actual: string, expected: string): void {
+	const left = realpathSync(actual);
+	const right = realpathSync(expected);
+	assert.strictEqual(process.platform === 'win32' ? left.toLowerCase() : left, process.platform === 'win32' ? right.toLowerCase() : right);
+}
+
 suite('copilotPluginConverters', () => {
 
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
@@ -2659,7 +2666,7 @@ suite('copilotPluginConverters', () => {
 			}]);
 			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
 			await hooks.onSessionStart!(input, { sessionId: 'test' });
-			assert.strictEqual(realpathSync(readFileSync(logPath, 'utf8')), realpathSync(pluginDir));
+			assertSameRealPath(readFileSync(logPath, 'utf8'), pluginDir);
 		});
 
 		test('Project hook processes omit CURSOR_PLUGIN_ROOT', async () => {
