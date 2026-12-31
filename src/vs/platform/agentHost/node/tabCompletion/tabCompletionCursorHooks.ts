@@ -75,11 +75,25 @@ async function readHookCommands(filePath: string, hookName: CursorTabHookName): 
 			continue;
 		}
 		const command = (entry as { command?: unknown }).command;
-		if (typeof command === 'string' && command.trim()) {
+		if (typeof command === 'string' && command.trim() && tabHookMatcherMatches((entry as { matcher?: unknown }).matcher, hookName)) {
 			commands.push(command);
 		}
 	}
 	return commands;
+}
+
+/** Cursor Tab matcher values: `TabRead` for beforeTabFileRead, `TabWrite` for afterTabFileEdit. */
+function tabHookMatcherMatches(matcher: unknown, hookName: CursorTabHookName): boolean {
+	if (typeof matcher !== 'string' || !matcher.trim() || matcher.trim() === '*') {
+		return true;
+	}
+	const candidate = hookName === 'beforeTabFileRead' ? 'TabRead' : 'TabWrite';
+	try {
+		return new RegExp(matcher).test(candidate);
+	} catch {
+		// Invalid matcher regex fails open, matching SessionHooks.
+		return true;
+	}
 }
 
 export interface IBeforeTabFileReadInput {
