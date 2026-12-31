@@ -13,12 +13,12 @@ export const VIEWS: readonly { id: View; title: string }[] = [
 ]
 
 export type Status =
-	| 'Todo' | 'In Review' | 'Backlog' | 'Done' // issues
+	| 'In Progress' | 'Todo' | 'In Review' | 'Backlog' | 'Done' // issues
 	| 'Open' | 'Draft' | 'Closed' // pull requests
 
-// The order of the groups in each view. Phase 2 adds In Progress to `active`.
+// The order of the groups in each view.
 const GROUPS: Record<View, readonly Status[]> = {
-	active: ['Todo', 'In Review'],
+	active: ['In Progress', 'Todo', 'In Review'],
 	backlog: ['Backlog'],
 	done: ['Done'],
 	pulls: ['Open', 'Draft'],
@@ -30,11 +30,19 @@ export function statusOf(item: Item): Status {
 		return item.isDraft ? 'Draft' : 'Open'
 	}
 	if (!item.isOpen) return 'Done'
-	// needs-triage wins over a ready label: nobody has settled the issue yet.
+	// needs-triage wins over every other label: nobody has settled the issue yet.
 	if (item.labels.includes('needs-triage')) return 'Backlog'
-	if (item.labels.includes('ready-for-human')) return 'In Review'
-	if (item.labels.includes('ready-for-agent')) return 'Todo'
+	// The furthest step wins, so a label left behind from an earlier one does no harm.
+	if (item.labels.includes('in-review')) return 'In Review'
+	if (item.labels.includes('in-progress')) return 'In Progress'
+	if (item.labels.includes('ready-for-human') || item.labels.includes('ready-for-agent')) return 'Todo'
 	return 'Backlog'
+}
+
+/** Who a Todo issue is ready for. An issue marked for both needs a human. */
+export function workerOf(item: Item): 'Agent' | 'Human' | undefined {
+	if (statusOf(item) !== 'Todo') return undefined
+	return item.labels.includes('ready-for-human') ? 'Human' : 'Agent'
 }
 
 export type Group = { status: Status; items: Item[] }
