@@ -409,6 +409,25 @@ function cursorProjectDirEnvFromStdin(stdin?: string): Record<string, string> | 
 }
 
 /**
+ * Cursor injects {@code CURSOR_TRANSCRIPT_PATH} when a transcript file is available.
+ * SessionHooks already carry that path as stdin {@code transcript_path}.
+ */
+function cursorTranscriptPathEnvFromStdin(stdin?: string): Record<string, string> | undefined {
+	if (!stdin?.trim()) {
+		return undefined;
+	}
+	try {
+		const parsed = JSON.parse(stdin) as { transcript_path?: unknown };
+		if (typeof parsed.transcript_path === 'string' && parsed.transcript_path.trim()) {
+			return { CURSOR_TRANSCRIPT_PATH: parsed.transcript_path };
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return undefined;
+}
+
+/**
  * Cursor always injects {@code CURSOR_VERSION} for hook processes.
  * NexusIDE uses the product version string (Cursor-compatible env name).
  */
@@ -522,8 +541,8 @@ function executeHookCommandResult(
 
 		const child = spawn(shell, shellArgs, {
 			cwd,
-			// Cursor project dir → sessionStart env → CURSOR_VERSION → per-command env (last wins).
-			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...sessionEnv, ...cursorVersionEnv(), ...hook.env },
+			// Cursor project dir → transcript path → sessionStart env → CURSOR_VERSION → per-command env (last wins).
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...sessionEnv, ...cursorVersionEnv(), ...hook.env },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout,
 		});
