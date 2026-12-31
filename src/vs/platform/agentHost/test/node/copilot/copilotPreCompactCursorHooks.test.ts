@@ -47,6 +47,33 @@ suite('copilotPreCompactCursorHooks', () => {
 		assert.deepStrictEqual(await runPreCompactHooks(['hook'], input, async () => { throw new Error('boom'); }), {});
 	});
 
+	test('runPreCompactHooks forwards Cursor common stdin fields', async () => {
+		const seen: string[] = [];
+		await runPreCompactHooks(
+			['compact'],
+			{
+				trigger: 'auto',
+				context_usage_percent: 90,
+				conversation_id: 'conv-9',
+				hook_event_name: 'preCompact',
+				cursor_version: '1.2.3',
+				workspace_roots: ['/ws'],
+			},
+			async (_cmd, stdin) => {
+				seen.push(stdin);
+				return '';
+			},
+		);
+		assert.deepStrictEqual(JSON.parse(seen[0]), {
+			trigger: 'auto',
+			context_usage_percent: 90,
+			conversation_id: 'conv-9',
+			hook_event_name: 'preCompact',
+			cursor_version: '1.2.3',
+			workspace_roots: ['/ws'],
+		});
+	});
+
 	test('maps compaction trigger and usage percent for Cursor stdin', () => {
 		assert.strictEqual(toCursorPreCompactTrigger('manual'), 'manual');
 		assert.strictEqual(toCursorPreCompactTrigger('threshold'), 'auto');

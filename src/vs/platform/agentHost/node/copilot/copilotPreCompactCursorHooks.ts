@@ -76,6 +76,10 @@ export interface IPreCompactHookInput {
 	readonly message_count?: number;
 	readonly messages_to_compact?: number;
 	readonly is_first_compaction?: boolean;
+	readonly conversation_id?: string;
+	readonly hook_event_name?: string;
+	readonly cursor_version?: string;
+	readonly workspace_roots?: readonly string[];
 }
 
 export interface IPreCompactHookResult {
