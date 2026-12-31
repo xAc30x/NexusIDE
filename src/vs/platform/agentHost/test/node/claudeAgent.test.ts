@@ -7891,6 +7891,76 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			reason: 'Prompt looks like a secret',
 		});
 	});
+
+	test('UserPromptSubmit skips Cursor beforeSubmitPrompt when matcher is not UserPromptSubmit', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-submit-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-submit-hook.cjs`, `process.stdout.write(JSON.stringify({continue:false,user_message:'should not run'}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeSubmitPrompt: [{ command: 'node before-submit-hook.cjs', matcher: 'SomethingElse' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-submit-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/before-submit-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-submit-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-submit-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-submit-matcher-id')),
+		});
+		const submit = sdk.capturedStartupOptions[0]?.hooks?.UserPromptSubmit?.[0]?.hooks?.[0];
+		assert.ok(submit);
+		const output = await submit({
+			hook_event_name: 'UserPromptSubmit',
+			prompt: 'hello',
+			session_id: 'before-submit-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.notStrictEqual((output as { decision?: string }).decision, 'block');
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
