@@ -447,6 +447,13 @@ function cursorUserEmailEnvFromStdin(stdin?: string): Record<string, string> | u
 }
 
 /**
+ * Cursor injects {@code CURSOR_CODE_REMOTE} as {@code "true"} in a remote workspace.
+ */
+function cursorCodeRemoteEnv(codeRemote?: boolean): Record<string, string> | undefined {
+	return codeRemote ? { CURSOR_CODE_REMOTE: 'true' } : undefined;
+}
+
+/**
  * Cursor always injects {@code CURSOR_VERSION} for hook processes.
  * NexusIDE uses the product version string (Cursor-compatible env name).
  */
@@ -455,6 +462,11 @@ function cursorVersionEnv(): Record<string, string> | undefined {
 		return { CURSOR_VERSION: product.version };
 	}
 	return undefined;
+}
+
+/** Remote Agent Host client connections that mean the workspace is remote. */
+export function isCursorRemoteConnectionKind(kind: string | undefined): boolean {
+	return kind === 'ssh' || kind === 'wsl' || kind === 'dev_container' || kind === 'remote_extension_host' || kind === 'dev_tunnel';
 }
 
 /** Cursor {@code model_params} item: selected thinking, context, or effort. */
@@ -547,6 +559,7 @@ function executeHookCommandResult(
 	hook: IParsedHookCommand,
 	stdin?: string,
 	sessionEnv?: Readonly<Record<string, string>>,
+	codeRemote?: boolean,
 ): Promise<IHookCommandResult> {
 	const command = resolveEffectiveCommand(hook, OS);
 	if (!command) {
@@ -563,8 +576,8 @@ function executeHookCommandResult(
 
 		const child = spawn(shell, shellArgs, {
 			cwd,
-			// Cursor project dir → transcript path → user email → sessionStart env → CURSOR_VERSION → per-command env (last wins).
-			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...sessionEnv, ...cursorVersionEnv(), ...hook.env },
+			// Cursor project dir → transcript path → user email → remote flag → sessionStart env → CURSOR_VERSION → per-command env (last wins).
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...cursorCodeRemoteEnv(codeRemote), ...sessionEnv, ...cursorVersionEnv(), ...hook.env },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout,
 		});
@@ -601,8 +614,9 @@ async function executeHookCommand(
 	hook: IParsedHookCommand,
 	stdin?: string,
 	sessionEnv?: Readonly<Record<string, string>>,
+	codeRemote?: boolean,
 ): Promise<string> {
-	const result = await executeHookCommandResult(hook, stdin, sessionEnv);
+	const result = await executeHookCommandResult(hook, stdin, sessionEnv, codeRemote);
 	if (result.code === 0) {
 		return result.stdout;
 	}
@@ -624,12 +638,13 @@ async function runBeforeSubmitPromptCommands(
 	modelId?: string,
 	modelParams?: readonly ICursorModelParam[],
 	userEmail?: string,
+	codeRemote?: boolean,
 ): Promise<{ readonly decision: 'block'; readonly reason?: string } | undefined> {
 	// Cursor stdin shape; keep SDK fields for native Copilot hooks.
 	const stdin = JSON.stringify(withCursorCommonHookStdin({ ...input, attachments: [] }, 'beforeSubmitPrompt', model, generationId, transcriptPath, modelId, modelParams, userEmail));
 	for (const cmd of commands) {
 		try {
-			const result = await executeHookCommandResult(cmd, stdin, sessionEnv);
+			const result = await executeHookCommandResult(cmd, stdin, sessionEnv, codeRemote);
 			if (result.code === 2) {
 				const reason = result.stdout.trim() || result.stderr.trim();
 				return { decision: 'block', ...(reason ? { reason } : {}) };
@@ -676,6 +691,7 @@ async function runHookCommands(
 	modelId?: string,
 	modelParams?: readonly ICursorModelParam[],
 	userEmail?: string,
+	codeRemote?: boolean,
 ): Promise<object | undefined> {
 	if (!commands) {
 		return undefined;
@@ -683,7 +699,7 @@ async function runHookCommands(
 	const stdin = JSON.stringify(hookEventName ? withCursorCommonHookStdin(input, hookEventName, model, generationId, transcriptPath, modelId, modelParams, userEmail) : input);
 	for (const cmd of commands) {
 		try {
-			const output = await executeHookCommand(cmd, stdin, sessionEnv);
+			const output = await executeHookCommand(cmd, stdin, sessionEnv, codeRemote);
 			if (output.trim()) {
 				try {
 					const parsed = JSON.parse(output);
@@ -1177,6 +1193,7 @@ export function toSdkHooks(
 		readonly modelParams?: readonly ICursorModelParam[] | (() => readonly ICursorModelParam[] | undefined);
 		readonly responseText?: string | (() => string | undefined);
 		readonly userEmail?: string | (() => string | undefined);
+		readonly codeRemote?: boolean | (() => boolean | undefined);
 	},
 ): SessionHooks {
 	const currentModel = (): string | undefined => typeof options?.model === 'function' ? options.model() : options?.model;
@@ -1190,6 +1207,10 @@ export function toSdkHooks(
 	const currentUserEmail = (): string | undefined => {
 		const value = typeof options?.userEmail === 'function' ? options.userEmail() : options?.userEmail;
 		return typeof value === 'string' && value.trim() ? value : undefined;
+	};
+	const currentCodeRemote = (): boolean => {
+		const value = typeof options?.codeRemote === 'function' ? options.codeRemote() : options?.codeRemote;
+		return value === true;
 	};
 	const transcriptPath = options?.transcriptPath;
 	// Group all commands by SDK handler key
@@ -1289,15 +1310,15 @@ export function toSdkHooks(
 		commands: readonly IParsedHookCommand[] | undefined,
 		input: unknown,
 		hookEventName: string,
-	) => runHookCommands(commands, input, sessionEnv, hookEventName, currentModel(), currentGenerationId(), transcriptPath, currentModelId(), currentModelParams(), currentUserEmail());
+	) => runHookCommands(commands, input, sessionEnv, hookEventName, currentModel(), currentGenerationId(), transcriptPath, currentModelId(), currentModelParams(), currentUserEmail(), currentCodeRemote());
 	const executeSessionHookCommand = (
 		hook: IParsedHookCommand,
 		stdin?: string,
-	) => executeHookCommand(hook, stdin, sessionEnv);
+	) => executeHookCommand(hook, stdin, sessionEnv, currentCodeRemote());
 	const runSessionBeforeSubmitPromptCommands = (
 		commands: readonly IParsedHookCommand[],
 		input: UserPromptSubmittedHookInput,
-	) => runBeforeSubmitPromptCommands(commands, input, sessionEnv, currentModel(), currentGenerationId(), transcriptPath, currentModelId(), currentModelParams(), currentUserEmail());
+	) => runBeforeSubmitPromptCommands(commands, input, sessionEnv, currentModel(), currentGenerationId(), transcriptPath, currentModelId(), currentModelParams(), currentUserEmail(), currentCodeRemote());
 
 	// Cursor afterMCPExecution: remember MCP calls from onPreMcpToolCall, then fire on PostToolUse.
 	const pendingMcpToolCallIds = new Set<string>();
