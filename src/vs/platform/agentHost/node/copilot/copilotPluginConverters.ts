@@ -1132,11 +1132,16 @@ export function toSdkHooks(
 		readonly transcriptPath?: string;
 		readonly modelId?: string | (() => string | undefined);
 		readonly modelParams?: readonly ICursorModelParam[] | (() => readonly ICursorModelParam[] | undefined);
+		readonly responseText?: string | (() => string | undefined);
 	},
 ): SessionHooks {
 	const currentModel = (): string | undefined => typeof options?.model === 'function' ? options.model() : options?.model;
 	const currentModelId = (): string | undefined => typeof options?.modelId === 'function' ? options.modelId() : (options?.modelId ?? currentModel());
 	const currentModelParams = (): readonly ICursorModelParam[] | undefined => typeof options?.modelParams === 'function' ? options.modelParams() : options?.modelParams;
+	const currentResponseText = (): string => {
+		const value = typeof options?.responseText === 'function' ? options.responseText() : options?.responseText;
+		return typeof value === 'string' ? value : '';
+	};
 	const currentGenerationId = (): string | undefined => typeof options?.generationId === 'function' ? options.generationId() : options?.generationId;
 	const transcriptPath = options?.transcriptPath;
 	// Group all commands by SDK handler key
@@ -1571,7 +1576,7 @@ export function toSdkHooks(
 			// Cursor afterAgentResponse matcher is compared against `AgentResponse`.
 			const matchedResponse = filterHooksByMatcher(afterAgentResponseCommands, 'AgentResponse');
 			if (matchedResponse.length) {
-				const output = await runSessionHookCommands(matchedResponse, input, 'afterAgentResponse') as { decision?: unknown; reason?: unknown } | undefined;
+				const output = await runSessionHookCommands(matchedResponse, { ...input, text: currentResponseText() }, 'afterAgentResponse') as { decision?: unknown; reason?: unknown } | undefined;
 				if (output && output.decision === 'block' && typeof output.reason === 'string') {
 					blocked = { decision: 'block', reason: output.reason };
 				}

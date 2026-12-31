@@ -1518,6 +1518,36 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), undefined);
 		});
 
+		test('AfterAgentResponse receives Cursor stdin text', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-after-response-text-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-after-response-text-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('AfterAgentResponse', `node ${scriptPath}`)], undefined, { responseText: 'done reviewing' });
+			await hooks.onAgentStop!({
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+				stopReason: 'end_turn',
+			}, { sessionId: 'test' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { text: string; hook_event_name: string };
+			assert.strictEqual(parsed.text, 'done reviewing');
+			assert.strictEqual(parsed.hook_event_name, 'afterAgentResponse');
+		});
+
 		test('AfterAgentResponse matcher runs for AgentResponse', async () => {
 			const expected = { decision: 'block' as const, reason: 'continue reviewing' };
 			const { command, cleanup } = echoJsonCmd(expected);

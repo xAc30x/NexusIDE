@@ -2134,6 +2134,8 @@ export class CopilotAgentSession extends Disposable {
 	 * an LLM turn precedes that turn's `tool_use` events.
 	 */
 	private _lastSeenModelId: string | undefined;
+	/** Root assistant markdown for Cursor {@code afterAgentResponse} stdin {@code text}. */
+	private _cursorHookResponseText = '';
 	/**
 	 * Latest session-wide nano-AIU total reported by the SDK's usage metrics
 	 * (`rpc.usage.getMetrics`), which is authoritative for what the session as a
@@ -4006,6 +4008,7 @@ export class CopilotAgentSession extends Disposable {
 
 	private _startTurn(turnId: string, senderClientId: string | undefined, clientContext = createUnknownAgentHostClientTelemetryContext(AgentHostClientType.Unknown), providerInitiated = false): void {
 		this._reasoningTiming.clear(undefined);
+		this._cursorHookResponseText = '';
 		this._clearActivity();
 		this._setManagedPluginActivity(undefined);
 		this._detectInterruptedTurnOnRestore = false;
@@ -6641,6 +6644,7 @@ export class CopilotAgentSession extends Disposable {
 			getCursorHookModel: () => this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id,
 			getCursorHookModelSelection: () => this._appliedModelSelection ?? this._requestedModel,
 			getCursorHookGenerationId: () => this.currentTurnId,
+			getCursorHookResponseText: () => this._cursorHookResponseText,
 			reportManagedSettingsActivity: activity => this._setManagedSettingsActivity(activity),
 			getLaunchSandboxConfig: (isResume, requestExtensions) => this._sandbox.getLaunchConfig(isResume, requestExtensions ? this._copilotHomeService.home : undefined),
 			applyLaunchSandbox: (session, isResume) => this._sandbox.applyLaunchConfig(session, isResume),
@@ -11706,7 +11710,11 @@ export class CopilotAgentSession extends Disposable {
 			if (this._shouldDropUnmappedSubagentEvent(e, 'assistant.message_delta')) {
 				return;
 			}
-			this._emitMarkdownDelta(e.data.deltaContent, this._parentToolCallIdForSubagentEvent(e));
+			const parentToolCallId = this._parentToolCallIdForSubagentEvent(e);
+			if (!parentToolCallId && e.data.deltaContent) {
+				this._cursorHookResponseText += e.data.deltaContent;
+			}
+			this._emitMarkdownDelta(e.data.deltaContent, parentToolCallId);
 		}));
 
 		// Fusion phases stream no reasoning deltas, so a phase's reasoning arrives only with its complete message.
@@ -11735,6 +11743,11 @@ export class CopilotAgentSession extends Disposable {
 			const isEmptyFinalAnswer = isLastMessageChunk && e.data.phase === 'final_answer' && !e.data.content && !e.data.toolRequests?.length;
 			// Fusion sends distinct complete chunks without preceding text deltas.
 			if (e.data.content && (isFusionMessage || (!state?.markdownPartIds.has(markdownScope) && !this._reasoningTiming.hasMarkdown(contentParentToolCallId)))) {
+				if (!contentParentToolCallId) {
+					this._cursorHookResponseText = isFusionMessage
+						? this._cursorHookResponseText + e.data.content
+						: (this._cursorHookResponseText || e.data.content);
+				}
 				const partId = generateUuid();
 				state?.markdownPartIds.set(markdownScope, partId);
 				this._emitAction({

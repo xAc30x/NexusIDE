@@ -394,6 +394,8 @@ export interface ICopilotSessionRuntime {
 	readonly getCursorHookModelSelection?: () => ModelSelection | undefined;
 	/** Current turn id for Cursor hook stdin {@code generation_id}; omitted when idle. */
 	readonly getCursorHookGenerationId?: () => string | undefined;
+	/** Root assistant markdown for Cursor {@code afterAgentResponse} stdin {@code text}. */
+	readonly getCursorHookResponseText?: () => string | undefined;
 	/** The sandbox policy to pass when the SDK session opens; `undefined` when the launch applies it another way. */
 	getLaunchSandboxConfig(isResume: boolean, requestExtensions?: boolean): SandboxConfig | undefined;
 	/** Applies the launch-time sandbox policy and diagnostics before the SDK session is attached. */
@@ -1956,6 +1958,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 					model: () => runtime.getCursorHookModel?.() ?? model?.id,
 					modelParams: () => toCursorModelParams(runtime.getCursorHookModelSelection?.() ?? model),
 					generationId: () => runtime.getCursorHookGenerationId?.(),
+					responseText: () => runtime.getCursorHookResponseText?.() ?? '',
 					transcriptPath: joinPath(this._copilotHomeService.home, 'session-state', plan.sessionId, 'events.jsonl').fsPath,
 				}),
 			},
