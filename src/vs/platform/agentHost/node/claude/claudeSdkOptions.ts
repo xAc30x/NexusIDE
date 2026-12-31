@@ -55,7 +55,7 @@ export interface IBuildOptionsInput {
 	readonly permissionMode: ClaudePermissionMode;
 	readonly canUseTool: NonNullable<Options['canUseTool']>;
 	readonly onElicitation: OnElicitation;
-	readonly onPreToolUse?: (toolName: string, input: unknown) => SyncHookJSONOutput | undefined | Promise<SyncHookJSONOutput | undefined>;
+	readonly onPreToolUse?: (toolName: string, input: unknown, toolUseId?: string) => SyncHookJSONOutput | undefined | Promise<SyncHookJSONOutput | undefined>;
 	/**
 	 * Cursor `afterShellExecution`. Observational; never rewrites the tool result.
 	 */
@@ -163,7 +163,7 @@ export async function buildOptions(
 		hooks.PreToolUse = [{
 			hooks: [async hookInput => {
 				const preToolUse = hookInput as PreToolUseHookInput;
-				return await input.onPreToolUse?.(preToolUse.tool_name, preToolUse.tool_input) ?? {};
+				return await input.onPreToolUse?.(preToolUse.tool_name, preToolUse.tool_input, preToolUse.tool_use_id) ?? {};
 			}],
 		}];
 	}
