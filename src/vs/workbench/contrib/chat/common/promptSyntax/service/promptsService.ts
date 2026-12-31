@@ -491,6 +491,8 @@ export enum AgentInstructionFileType {
 	agentsMd = 'agentsMd',
 	claudeMd = 'claudeMd',
 	copilotInstructionsMd = 'copilotInstructionsMd',
+	/** Legacy single-file Cursor rules at the workspace root (`.cursorrules`). */
+	cursorRules = 'cursorRules',
 }
 
 /**
