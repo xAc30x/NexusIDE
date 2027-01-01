@@ -275,11 +275,11 @@ export class PromptsServiceCustomizationItemProvider implements ICustomizationIt
 
 			if (pattern !== undefined) {
 				const badge = pattern === '**'
-					? localize('alwaysAdded', "always added")
+					? localize('alwaysApply', "Always Apply")
 					: pattern;
 				const badgeTooltip = pattern === '**'
-					? localize('alwaysAddedTooltip', "This instruction is automatically included in every interaction.")
-					: localize('onContextTooltip', "This instruction is automatically included when files matching '{0}' are in context.", pattern);
+					? localize('alwaysApplyTooltip', "This rule is automatically included in every interaction.")
+					: localize('onContextTooltip', "This rule is automatically included when files matching '{0}' are in context.", pattern);
 				items.push({
 					uri,
 					type: promptType,

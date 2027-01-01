@@ -73,7 +73,7 @@ suite('aiCustomizationListWidget', () => {
 		], [
 			'Search agents...',
 			'Search skills...',
-			'Search instructions...',
+			'Search rules...',
 			'Search hooks...',
 			'Search prompts...',
 		]);
@@ -1068,13 +1068,13 @@ suite('aiCustomizationListWidget', () => {
 			});
 		});
 
-		test('instruction rows use an overflow menu without loaded status or targeting badges', async () => {
+		test('rule rows show Always Apply / glob badges with an overflow menu and without loaded status', async () => {
 			const items = observableValue<readonly IAICustomizationListItem[]>('test', [{
 				id: 'instruction',
-				uri: URI.file('Q:\\workspace\\.github\\instructions\\typescript.instructions.md'),
+				uri: URI.file('Q:\\workspace\\.cursor\\rules\\typescript.mdc'),
 				name: 'TypeScript',
-				filename: '.github\\instructions\\typescript.instructions.md',
-				description: 'TypeScript instructions',
+				filename: '.cursor\\rules\\typescript.mdc',
+				description: 'TypeScript rules',
 				source: PromptsStorage.local,
 				promptType: PromptsType.instructions,
 				disabled: false,
@@ -1099,18 +1099,22 @@ suite('aiCustomizationListWidget', () => {
 
 			const row = widget.element.querySelector('.ai-customization-list-item');
 			assert.deepStrictEqual({
+				sectionTitle: widget.element.querySelector('.section-title')?.textContent,
 				badgeDisplay: row?.querySelector<HTMLElement>('.item-badge')?.style.display,
+				badgeText: row?.querySelector<HTMLElement>('.item-badge')?.textContent,
 				statusDisplay: row?.querySelector<HTMLElement>('.item-status-icon')?.style.display,
 				hasOverflowAction: !!row?.querySelector('.item-right .codicon-ellipsis'),
 				descriptionDisplay: row?.querySelector<HTMLElement>('.item-description')?.style.display,
 				secondaryText: row?.querySelector<HTMLElement>('.item-description')?.textContent,
 				usesHookSecondaryTextStyling: !row?.querySelector<HTMLElement>('.item-description')?.classList.contains('is-filename'),
 			}, {
-				badgeDisplay: 'none',
+				sectionTitle: 'Rules',
+				badgeDisplay: '',
+				badgeText: '*.ts',
 				statusDisplay: 'none',
 				hasOverflowAction: true,
 				descriptionDisplay: '',
-				secondaryText: '.github\\instructions\\typescript.instructions.md',
+				secondaryText: '.cursor\\rules\\typescript.mdc',
 				usesHookSecondaryTextStyling: true,
 			});
 		});
