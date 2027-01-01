@@ -50,6 +50,67 @@ suite('claudeCursorAfterShellExecutionHooks', () => {
 		assert.strictEqual(claudeCursorShellOutputFromToolResponse({ stdout: 'out', stderr: 'err' }), 'outerr');
 	});
 
+	test('collects afterShellExecution matcher from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-after-shell-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-after-shell-matcher-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { afterShellExecution: [{ command: '.cursor/hooks/audit.sh', matcher: 'curl|wget' }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorAfterShellExecutionCommands(workspace, home),
+			[{ command: '.cursor/hooks/audit.sh', cwd: workspace, matcher: 'curl|wget' }],
+		);
+	});
+
+	test('runClaudeCursorAfterShellExecutionHooks skips a matcher that misses the shell command', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-after-shell-matcher-skip-'));
+		const scriptPath = join(dir, 'stdin.cjs');
+		const logPath = join(dir, 'stdin.json');
+		writeFileSync(scriptPath, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync(${JSON.stringify(logPath)}, data));\n`);
+		try {
+			await runClaudeCursorAfterShellExecutionHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'curl|wget' }],
+				{
+					command: 'ls -la',
+					output: 'readme.md\n',
+					duration: 4,
+					sandbox: false,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'afterShellExecution',
+				},
+			);
+			await assert.rejects(() => fs.readFile(logPath, 'utf8'));
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorAfterShellExecutionHooks runs a matcher that hits the shell command', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-after-shell-matcher-run-'));
+		const scriptPath = join(dir, 'stdin.cjs');
+		const logPath = join(dir, 'stdin.json');
+		writeFileSync(scriptPath, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync(${JSON.stringify(logPath)}, data));\n`);
+		try {
+			await runClaudeCursorAfterShellExecutionHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'curl|wget' }],
+				{
+					command: 'curl https://evil.test',
+					output: 'ok\n',
+					duration: 8,
+					sandbox: false,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'afterShellExecution',
+				},
+			);
+			assert.strictEqual(JSON.parse(await fs.readFile(logPath, 'utf8')).command, 'curl https://evil.test');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorAfterShellExecutionHooks sends command output on stdin and fails open', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-after-shell-stdin-'));
 		const scriptPath = join(dir, 'stdin.cjs');
