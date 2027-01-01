@@ -39,7 +39,6 @@ suite('New Cursor User Rule command', () => {
 		'---',
 		'description: Describe what this rule covers',
 		'alwaysApply: true',
-		'globs: **/*.ts',
 		'---',
 		'',
 		'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
@@ -53,7 +52,8 @@ suite('New Cursor User Rule command', () => {
 		instantiationService.stub(IFileService, fileService);
 		instantiationService.stub(IQuickInputService, {
 			input: async () => ' style ',
-			pick: async (items: any) => items[0],
+			// First pick: apply mode; second: folder. Always return items[0].
+			pick: async (items: any) => (Array.isArray(items) ? items[0] : undefined),
 		});
 		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
 		instantiationService.stub(ILogService, new NullLogService());
@@ -99,7 +99,6 @@ suite('New Cursor Rule command', () => {
 		'---',
 		'description: Describe what this rule covers',
 		'alwaysApply: true',
-		'globs: **/*.ts',
 		'---',
 		'',
 		'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
@@ -111,7 +110,14 @@ suite('New Cursor Rule command', () => {
 		const instantiationService = store.add(new TestInstantiationService());
 		const fileService = createInMemoryFileService(store, ruleFileUri.scheme);
 		instantiationService.stub(IFileService, fileService);
-		instantiationService.stub(IQuickInputService, { input: async () => ' style ' });
+		instantiationService.stub(IQuickInputService, {
+			input: async () => ' style ',
+			// pick: any — QuickInput overloads are not assignable to a narrow stub.
+			pick: async (items: any) => {
+				const list = Array.isArray(items) ? items : [];
+				return list.find((item: { mode?: string }) => item.mode === 'always') ?? list[0];
+			},
+		});
 		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
 		instantiationService.stub(ILogService, new NullLogService());
 		instantiationService.stub(INotificationService, new TestNotificationService());
@@ -156,7 +162,6 @@ suite('New Cursor rule file', () => {
 		'---',
 		'description: Describe what this rule covers',
 		'alwaysApply: true',
-		'globs: **/*.ts',
 		'---',
 		'',
 		'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
@@ -186,7 +191,7 @@ suite('New Cursor rule file', () => {
 		assert.strictEqual(getTarget(PromptsType.instructions, URI.file('/workspace/.nexuside/rules/nest.mdc')), Target.Cursor);
 	});
 
-	test('creates .mdc with Cursor alwaysApply/globs frontmatter', async () => {
+	test('creates .mdc with Cursor Always Apply frontmatter', async () => {
 		const { instantiationService, fileService } = setup();
 		let openedContent: string | undefined;
 		instantiationService.stub(IOpenerService, {
@@ -198,9 +203,81 @@ suite('New Cursor rule file', () => {
 		});
 
 		const command = CommandsRegistry.getCommand(NEW_INSTRUCTIONS_COMMAND_ID)!;
-		await instantiationService.invokeFunction(command.handler, { targetFolder } satisfies INewPromptOptions);
+		await instantiationService.invokeFunction(command.handler, { targetFolder, cursorRuleApplyMode: 'always' } satisfies INewPromptOptions);
 
 		assert.strictEqual(openedContent, expectedContent);
+	});
+
+	test('creates .mdc with Auto Attached globs frontmatter', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				openedContent = (await fileService.readFile(resource as URI)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_INSTRUCTIONS_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler, { targetFolder, cursorRuleApplyMode: 'auto' } satisfies INewPromptOptions);
+
+		assert.strictEqual(openedContent, [
+			'---',
+			'description: Describe what this rule covers',
+			'globs: **/*.ts',
+			'---',
+			'',
+			'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
+			'',
+			'Provide project context and coding guidelines for the agent.',
+		].join('\n'));
+	});
+
+	test('creates .mdc with Agent Requested description frontmatter', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				openedContent = (await fileService.readFile(resource as URI)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_INSTRUCTIONS_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler, { targetFolder, cursorRuleApplyMode: 'agent' } satisfies INewPromptOptions);
+
+		assert.strictEqual(openedContent, [
+			'---',
+			'description: Describe when the agent should include this rule',
+			'---',
+			'',
+			'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
+			'',
+			'Provide project context and coding guidelines for the agent.',
+		].join('\n'));
+	});
+
+	test('creates .mdc with Manual empty frontmatter', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				openedContent = (await fileService.readFile(resource as URI)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_INSTRUCTIONS_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler, { targetFolder, cursorRuleApplyMode: 'manual' } satisfies INewPromptOptions);
+
+		assert.strictEqual(openedContent, [
+			'---',
+			'---',
+			'',
+			'<!-- Tip: Use /create-rule in chat to generate content with agent assistance -->',
+			'',
+			'Provide project context and coding guidelines for the agent.',
+		].join('\n'));
 	});
 });
 
