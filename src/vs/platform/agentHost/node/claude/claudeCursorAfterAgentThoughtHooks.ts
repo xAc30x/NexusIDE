@@ -10,7 +10,9 @@ import { homedir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { StopWatch } from '../../../../base/common/stopwatch.js';
+import { URI } from '../../../../base/common/uri.js';
 import product from '../../../product/common/product.js';
+import type { IParsedHookGroup } from '../../../agentPlugins/common/pluginParsers.js';
 import { type ICursorCompatHookCommand } from './claudeCursorSessionStartHooks.js';
 
 /**
@@ -141,6 +143,37 @@ export async function collectClaudeCursorAfterAgentThoughtCommands(workspaceFold
 	return commands;
 }
 
+/** Plugin afterAgentThought hooks run after project and user hooks. */
+export function collectClaudeCursorAfterAgentThoughtPluginCommands(plugins: readonly { readonly hooks: readonly IParsedHookGroup[]; readonly pluginDir?: URI }[]): readonly ICursorCompatHookCommand[] {
+	const commands: ICursorCompatHookCommand[] = [];
+	for (const plugin of plugins) {
+		const pluginDir = plugin.pluginDir;
+		if (!pluginDir || pluginDir.scheme !== 'file') {
+			continue;
+		}
+		for (const group of plugin.hooks) {
+			if (group.originalId !== 'afterAgentThought' && group.type !== 'AfterAgentThought') {
+				continue;
+			}
+			for (const entry of group.commands) {
+				const command = entry.command?.trim();
+				if (!command || !afterAgentThoughtMatcherMatches(entry.matcher)) {
+					continue;
+				}
+				commands.push({
+					command,
+					cwd: entry.cwd?.fsPath ?? pluginDir.fsPath,
+					env: {
+						...(entry.env ?? {}),
+						CURSOR_PLUGIN_ROOT: pluginDir.fsPath,
+					},
+				});
+			}
+		}
+	}
+	return commands;
+}
+
 async function readAfterAgentThoughtCommands(filePath: string): Promise<readonly { readonly command: string; readonly matcher?: string }[]> {
 	let raw: unknown;
 	try {
@@ -198,7 +231,7 @@ function afterAgentThoughtMatcherMatches(matcher: string | undefined): boolean {
 export async function runClaudeCursorAfterAgentThoughtHooks(
 	commands: readonly (string | ICursorCompatHookCommand)[],
 	input: IClaudeCursorAfterAgentThoughtInput,
-	runCommand?: (command: string, stdin: string, cwd?: string) => Promise<void>,
+	runCommand?: (command: string, stdin: string, cwd?: string, env?: Readonly<Record<string, string>>) => Promise<void>,
 	codeRemote?: boolean,
 	sessionEnv?: Readonly<Record<string, string>>,
 ): Promise<void> {
@@ -206,16 +239,17 @@ export async function runClaudeCursorAfterAgentThoughtHooks(
 		return;
 	}
 	const stdin = JSON.stringify(input);
-	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, cwd, codeRemote, sessionEnv));
+	const runner = runCommand ?? ((command, hookStdin, cwd, env) => runShellCommand(command, hookStdin, cwd, codeRemote, { ...sessionEnv, ...env }));
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
 		const matcher = typeof entry === 'string' ? undefined : entry.matcher;
+		const env = typeof entry === 'string' ? undefined : entry.env;
 		if (!afterAgentThoughtMatcherMatches(matcher)) {
 			continue;
 		}
 		try {
-			await runner(command, stdin, cwd);
+			await runner(command, stdin, cwd, env);
 		} catch {
 			// Fail-open: afterAgentThought never rewrites thinking.
 		}

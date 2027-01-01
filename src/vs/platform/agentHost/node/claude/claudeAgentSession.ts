@@ -53,7 +53,7 @@ import { discoverClaudeMultiRootCustomizations } from './customizations/claudeMu
 import { resolvePromptToContentBlocks } from './claudePromptResolver.js';
 import type { ClaudeTransport } from './claudeProxyService.js';
 import { SessionMcpDiscovery } from '../shared/sessionMcpDiscovery.js';
-import { parsePlugin, type IMcpServerDefinition } from '../../../agentPlugins/common/pluginParsers.js';
+import { parsePlugin, type IMcpServerDefinition, type IParsedHookGroup } from '../../../agentPlugins/common/pluginParsers.js';
 import { hasClientPluginMcpDefaultCwds, readClientPluginMcpDefaultCwd } from '../../common/meta/clientPluginCustomizationMeta.js';
 import { ClaudeSdkPipeline, IRematerializer, type ISdkResolvedCustomizations } from './claudeSdkPipeline.js';
 import { SubagentRegistry } from './claudeSubagentRegistry.js';
@@ -76,7 +76,7 @@ import { claudeCursorSubagentStopFieldsFromTool, collectClaudeCursorSubagentStop
 import { collectClaudeCursorStopCommands, runClaudeCursorStopHooks } from './claudeCursorStopHooks.js';
 import { collectClaudeCursorAfterAgentResponseCommands, runClaudeCursorAfterAgentResponseHooks } from './claudeCursorAfterAgentResponseHooks.js';
 import { claudeCursorPreCompactTrigger, collectClaudeCursorPreCompactCommands, runClaudeCursorPreCompactHooks } from './claudeCursorPreCompactHooks.js';
-import { collectClaudeCursorAfterAgentThoughtCommands, runClaudeCursorAfterAgentThoughtHooks } from './claudeCursorAfterAgentThoughtHooks.js';
+import { collectClaudeCursorAfterAgentThoughtCommands, collectClaudeCursorAfterAgentThoughtPluginCommands, runClaudeCursorAfterAgentThoughtHooks } from './claudeCursorAfterAgentThoughtHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -1417,7 +1417,10 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
 		let commands: Awaited<ReturnType<typeof collectClaudeCursorAfterAgentThoughtCommands>>;
 		try {
-			commands = await collectClaudeCursorAfterAgentThoughtCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+			commands = [
+				...await collectClaudeCursorAfterAgentThoughtCommands(workspaceRoots, this._environmentService.userHome.fsPath),
+				...collectClaudeCursorAfterAgentThoughtPluginCommands(await this._cursorHookPlugins()),
+			];
 		} catch (err) {
 			this._logService.trace(`[Claude:${this.sessionId}] afterAgentThought collect failed: ${err instanceof Error ? err.message : String(err)}`);
 			return;
@@ -2500,6 +2503,22 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			return false;
 		}
 		return [...desired].every(([name, enabled]) => this._lastReconciledMcpEnablement!.get(name) === enabled);
+	}
+
+	private async _cursorHookPlugins(): Promise<readonly { readonly hooks: readonly IParsedHookGroup[]; readonly pluginDir?: URI }[]> {
+		const plugins: { hooks: readonly IParsedHookGroup[]; pluginDir?: URI }[] = [];
+		for (const synced of this._desiredClientPlugins(this._owner.get())) {
+			if (!synced.pluginDir) {
+				continue;
+			}
+			try {
+				const parsed = await parsePlugin(synced.pluginDir, this._fileService, synced.pluginDir, this._environmentService.userHome, synced.pluginDir);
+				plugins.push({ hooks: parsed.hooks, pluginDir: synced.pluginDir });
+			} catch (err) {
+				this._logService.trace(`[Claude:${this.sessionId}] plugin hook parse failed: ${err instanceof Error ? err.message : String(err)}`);
+			}
+		}
+		return plugins;
 	}
 
 	private _desiredClientPluginPaths(owner: URI): readonly URI[] {
