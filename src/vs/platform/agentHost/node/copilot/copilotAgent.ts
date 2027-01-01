@@ -71,6 +71,7 @@ import { CopilotProjectExtensionLaunchPolicy, ICopilotProjectExtensionTrustChang
 import { buildCopilotBuiltinAgentsContainer, COPILOT_BUILTIN_AGENT_NAMES_BY_URI, CopilotBuiltinAgentsStore, COPILOT_BUILTIN_AGENTS, getCopilotBuiltinAgentUri } from './copilotBuiltinAgents.js';
 import { buildCopilotBuiltinSkillsContainer } from './copilotBuiltinSkills.js';
 import { AGENT_HOST_FILE_SCHEME, IAgentPluginManager, ISyncedCustomization } from '../../common/agentPluginManager.js';
+import { IAgentHostWorkspaceOpenService } from '../workspaceOpen/workspaceOpenService.js';
 import { toAgentCustomizationMeta } from '../../common/meta/agentCustomizationMeta.js';
 import type { IAgentChatInputResponseMeta } from '../../common/meta/agentChatInputResponseMeta.js';
 import { decodeProviderData, encodeProviderData, type IPersistedChat } from '../agentChatBackings.js';
@@ -12708,6 +12709,7 @@ class SessionPluginController extends Disposable {
 	private readonly _enablementReady: Promise<void>;
 	private _isEnablementReady = false;
 	private _runtimePlugins: readonly PluginCustomization[] = [];
+	private _workspaceOpenPlugins: readonly ICopilotPluginInfo[] = [];
 	private readonly _runtimePluginsRefresh = new Sequencer();
 	private readonly _runtimePluginsChangeCheck = this._register(new Throttler());
 	private readonly _runtimePluginContents = new ResourceMap<{ readonly version: string | undefined; readonly contentRevision: string; readonly parsed: Promise<IParsedPlugin | undefined> }>();
@@ -12750,6 +12752,7 @@ class SessionPluginController extends Disposable {
 		@IAgentHostCustomizationEnablementService private readonly _customizationEnablementService: IAgentHostCustomizationEnablementService,
 		@IAgentConfigurationService private readonly _configurationService: IAgentConfigurationService,
 		@IFileService private readonly _fileService: IFileService,
+		@IAgentHostWorkspaceOpenService private readonly _workspaceOpen: IAgentHostWorkspaceOpenService,
 	) {
 		super();
 		this._enablementReady = this._customizationEnablementService.initializeSession(this._session.toString()).then(() => {
@@ -13295,8 +13298,9 @@ class SessionPluginController extends Disposable {
 			anchor?.discoveredEntry()?.whenSettled(),
 			anchor?.mcpDiscoveryEntry()?.refresh(),
 			this._refreshRuntimePlugins(),
+			this._refreshWorkspaceOpenPlugins(),
 		]);
-		return this._appliedCustomizations(host, anchor);
+		return this._withWorkspaceOpenPlugins(this._appliedCustomizations(host, anchor));
 	}
 
 	/**
@@ -13304,7 +13308,38 @@ class SessionPluginController extends Disposable {
 	 * awaiting pending syncs or re-scanning workspace MCP configuration.
 	 */
 	public currentAppliedCustomizations(anchor: CustomizationAnchor | undefined = this._publishedAnchor()): ICopilotAppliedCustomizations {
-		return this._appliedCustomizations(this._parent.hostCustomizations(), anchor);
+		return this._withWorkspaceOpenPlugins(this._appliedCustomizations(this._parent.hostCustomizations(), anchor));
+	}
+
+	private async _refreshWorkspaceOpenPlugins(): Promise<void> {
+		if (!this._workspaceOpen) {
+			this._workspaceOpenPlugins = [];
+			return;
+		}
+		await this._workspaceOpen.whenWorkspaceOpenSettled();
+		const plugins: ICopilotPluginInfo[] = [];
+		for (const path of this._workspaceOpen.getWorkspaceOpenPluginPaths()) {
+			const pluginDir = URI.file(path);
+			const parsed = await this._parent.tryParsePlugin(pluginDir);
+			if (!parsed) {
+				continue;
+			}
+			plugins.push({
+				...parsed,
+				pluginDir,
+				mcpServers: parsed.mcpServers.map(definition => resolveCopilotMcpServerInfo(definition, pluginDir)),
+			});
+		}
+		this._workspaceOpenPlugins = plugins;
+	}
+
+	private _withWorkspaceOpenPlugins(applied: ICopilotAppliedCustomizations): ICopilotAppliedCustomizations {
+		if (!this._workspaceOpenPlugins.length) {
+			return applied;
+		}
+		const existing = new Set(applied.plugins.flatMap(plugin => plugin.pluginDir ? [plugin.pluginDir.fsPath] : []));
+		const extra = this._workspaceOpenPlugins.filter(plugin => !plugin.pluginDir || !existing.has(plugin.pluginDir.fsPath));
+		return extra.length ? { ...applied, plugins: [...applied.plugins, ...extra] } : applied;
 	}
 
 	/**
