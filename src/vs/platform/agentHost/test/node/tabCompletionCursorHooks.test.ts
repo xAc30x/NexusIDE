@@ -113,6 +113,31 @@ suite('tabCompletionCursorHooks', () => {
 		assert.strictEqual(await fs.readFile(userLog, 'utf8'), join(home, '.cursor'));
 	});
 
+	test('Tab hooks set CURSOR_PROJECT_DIR from workspace_roots', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-project-dir-'));
+		const beforeLog = join(root, 'before-project-dir.log');
+		const afterLog = join(root, 'after-project-dir.log');
+		const beforeScript = join(root, 'print-before-project-dir.cjs');
+		const afterScript = join(root, 'print-after-project-dir.cjs');
+		await fs.writeFile(beforeScript, `require('fs').writeFileSync(${JSON.stringify(beforeLog)}, [process.env.CURSOR_PROJECT_DIR || '', process.env.CLAUDE_PROJECT_DIR || ''].join('\\n'));\n`, 'utf8');
+		await fs.writeFile(afterScript, `require('fs').writeFileSync(${JSON.stringify(afterLog)}, [process.env.CURSOR_PROJECT_DIR || '', process.env.CLAUDE_PROJECT_DIR || ''].join('\\n'));\n`, 'utf8');
+
+		assert.strictEqual(await allowBeforeTabFileRead(
+			[`node ${beforeScript}`],
+			{ file_path: join(root, 'a.ts'), content: 'x' },
+			undefined,
+			{ workspace_roots: [root] },
+		), true);
+		await runAfterTabFileEdit(
+			[`node ${afterScript}`],
+			{ file_path: join(root, 'a.ts'), edits: [] },
+			undefined,
+			{ workspace_roots: [root] },
+		);
+		assert.strictEqual(await fs.readFile(beforeLog, 'utf8'), `${root}\n${root}`);
+		assert.strictEqual(await fs.readFile(afterLog, 'utf8'), `${root}\n${root}`);
+	});
+
 	test('Tab hooks send Cursor common stdin fields', async () => {
 		const seen: Record<string, unknown>[] = [];
 		const input = { file_path: '/ws/a.ts', content: 'secret' };
