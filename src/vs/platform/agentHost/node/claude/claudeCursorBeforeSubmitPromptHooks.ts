@@ -62,14 +62,14 @@ export async function collectClaudeCursorBeforeSubmitPromptCommands(workspaceFol
 			continue;
 		}
 		seen.add(file.path);
-		for (const command of await readBeforeSubmitPromptCommands(file.path)) {
-			commands.push({ command, cwd: file.cwd });
+		for (const entry of await readBeforeSubmitPromptCommands(file.path)) {
+			commands.push({ command: entry.command, cwd: file.cwd, ...(entry.matcher ? { matcher: entry.matcher } : {}) });
 		}
 	}
 	return commands;
 }
 
-async function readBeforeSubmitPromptCommands(filePath: string): Promise<readonly string[]> {
+async function readBeforeSubmitPromptCommands(filePath: string): Promise<readonly { readonly command: string; readonly matcher?: string }[]> {
 	let raw: unknown;
 	try {
 		raw = JSON.parse(await fs.readFile(filePath, 'utf8'));
@@ -87,17 +87,36 @@ async function readBeforeSubmitPromptCommands(filePath: string): Promise<readonl
 	if (!Array.isArray(entries)) {
 		return [];
 	}
-	const commands: string[] = [];
+	const commands: { command: string; matcher?: string }[] = [];
 	for (const entry of entries) {
 		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
 			continue;
 		}
 		const command = (entry as { command?: unknown }).command;
 		if (typeof command === 'string' && command.trim()) {
-			commands.push(command);
+			const matcher = (entry as { matcher?: unknown }).matcher;
+			commands.push({
+				command,
+				...(typeof matcher === 'string' && matcher.trim() ? { matcher } : {}),
+			});
 		}
 	}
 	return commands;
+}
+
+/**
+ * Cursor {@code matcher}: empty/undefined matches everything; otherwise
+ * treat as a RegExp against {@code UserPromptSubmit}. Invalid patterns fail open.
+ */
+function beforeSubmitPromptMatcherMatches(matcher: string | undefined): boolean {
+	if (!matcher) {
+		return true;
+	}
+	try {
+		return new RegExp(matcher).test('UserPromptSubmit');
+	} catch {
+		return true;
+	}
 }
 
 /**
@@ -109,15 +128,20 @@ export async function runClaudeCursorBeforeSubmitPromptHooks(
 	input: IClaudeCursorBeforeSubmitPromptInput,
 	runCommand?: (command: string, stdin: string, cwd?: string) => Promise<IHookCommandResult>,
 	codeRemote?: boolean,
+	sessionEnv?: Readonly<Record<string, string>>,
 ): Promise<IClaudeCursorBeforeSubmitPromptResult | undefined> {
 	if (!commands.length) {
 		return undefined;
 	}
 	const stdin = JSON.stringify(input);
-	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, cwd, codeRemote));
+	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, cwd, codeRemote, sessionEnv));
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
+		const matcher = typeof entry === 'string' ? undefined : entry.matcher;
+		if (!beforeSubmitPromptMatcherMatches(matcher)) {
+			continue;
+		}
 		try {
 			const result = await runner(command, stdin, cwd);
 			if (result.code === 2) {
@@ -195,13 +219,13 @@ function cursorUserEmailEnvFromStdin(stdin: string): Record<string, string> | un
 	return undefined;
 }
 
-function runShellCommand(command: string, stdin: string, cwd?: string, codeRemote?: boolean): Promise<IHookCommandResult> {
+function runShellCommand(command: string, stdin: string, cwd?: string, codeRemote?: boolean, sessionEnv?: Readonly<Record<string, string>>): Promise<IHookCommandResult> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const userEmailEnv = cursorUserEmailEnvFromStdin(stdin);
 		const transcriptEnv = cursorTranscriptPathEnvFromStdin(stdin);
-		const env: NodeJS.ProcessEnv = { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorVersionEnv(), ...userEmailEnv, ...transcriptEnv };
+		const env: NodeJS.ProcessEnv = { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorVersionEnv(), ...userEmailEnv, ...transcriptEnv, ...sessionEnv };
 		if (!userEmailEnv) {
 			delete env.CURSOR_USER_EMAIL;
 		}

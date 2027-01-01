@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PreToolUseHookInput, Settings, SyncHookJSONOutput, UserPromptSubmitHookInput } from '@anthropic-ai/claude-agent-sdk';
+import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PostToolUseHookInput, PreCompactHookInput, PreToolUseHookInput, Settings, StopHookInput, SyncHookJSONOutput, UserPromptSubmitHookInput } from '@anthropic-ai/claude-agent-sdk';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { tmpdir } from 'os';
 import { delimiter, dirname, normalize } from '../../../../base/common/path.js';
@@ -55,7 +55,19 @@ export interface IBuildOptionsInput {
 	readonly permissionMode: ClaudePermissionMode;
 	readonly canUseTool: NonNullable<Options['canUseTool']>;
 	readonly onElicitation: OnElicitation;
-	readonly onPreToolUse?: (toolName: string, input: unknown) => SyncHookJSONOutput | undefined | Promise<SyncHookJSONOutput | undefined>;
+	readonly onPreToolUse?: (toolName: string, input: unknown, toolUseId?: string) => SyncHookJSONOutput | undefined | Promise<SyncHookJSONOutput | undefined>;
+	/**
+	 * Cursor `afterShellExecution`. Observational; never rewrites the tool result.
+	 */
+	readonly onPostToolUse?: (toolName: string, input: unknown, response: unknown, durationMs?: number) => void | Promise<void>;
+	/**
+	 * Cursor `stop`. Observational in this slice; never continues the turn.
+	 */
+	readonly onStop?: (stopHookActive: boolean, lastAssistantMessage?: string) => void | Promise<void>;
+	/**
+	 * Cursor `preCompact`. Observational; never modifies compaction.
+	 */
+	readonly onPreCompact?: (trigger: 'manual' | 'auto') => void | Promise<void>;
 	readonly isResume: boolean;
 	/**
 	 * One-shot SDK assistant-message uuid to resume *up to and including*
@@ -159,7 +171,34 @@ export async function buildOptions(
 		hooks.PreToolUse = [{
 			hooks: [async hookInput => {
 				const preToolUse = hookInput as PreToolUseHookInput;
-				return await input.onPreToolUse?.(preToolUse.tool_name, preToolUse.tool_input) ?? {};
+				return await input.onPreToolUse?.(preToolUse.tool_name, preToolUse.tool_input, preToolUse.tool_use_id) ?? {};
+			}],
+		}];
+	}
+	if (input.onPostToolUse) {
+		hooks.PostToolUse = [{
+			hooks: [async hookInput => {
+				const postToolUse = hookInput as PostToolUseHookInput;
+				await input.onPostToolUse?.(postToolUse.tool_name, postToolUse.tool_input, postToolUse.tool_response, postToolUse.duration_ms);
+				return {};
+			}],
+		}];
+	}
+	if (input.onPreCompact) {
+		hooks.PreCompact = [{
+			hooks: [async hookInput => {
+				const preCompact = hookInput as PreCompactHookInput;
+				await input.onPreCompact?.(preCompact.trigger);
+				return {};
+			}],
+		}];
+	}
+	if (input.onStop) {
+		hooks.Stop = [{
+			hooks: [async hookInput => {
+				const stop = hookInput as StopHookInput;
+				await input.onStop?.(stop.stop_hook_active, stop.last_assistant_message);
+				return {};
 			}],
 		}];
 	}

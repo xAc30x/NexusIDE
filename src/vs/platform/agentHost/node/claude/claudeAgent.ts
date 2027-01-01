@@ -1644,6 +1644,7 @@ export class ClaudeAgent extends Disposable implements IAgent {
 			const target = this._findChatByUri(chatKey);
 			try {
 				if (target) {
+					await target.fireCursorSessionEndHooks('user_close');
 					await this._disposeLiveSession(target);
 				}
 			} finally {
@@ -2376,6 +2377,7 @@ export class ClaudeAgent extends Disposable implements IAgent {
 
 			await Promise.all(sessions.map(chat =>
 				this._disposeSequencer.queue(chat.sessionId, async () => {
+					await chat.fireCursorSessionEndHooks('user_close');
 					await this._disposeLiveSession(chat);
 				})
 			));

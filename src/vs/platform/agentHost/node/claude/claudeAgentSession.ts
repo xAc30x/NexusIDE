@@ -53,7 +53,7 @@ import { discoverClaudeMultiRootCustomizations } from './customizations/claudeMu
 import { resolvePromptToContentBlocks } from './claudePromptResolver.js';
 import type { ClaudeTransport } from './claudeProxyService.js';
 import { SessionMcpDiscovery } from '../shared/sessionMcpDiscovery.js';
-import { parsePlugin, type IMcpServerDefinition } from '../../../agentPlugins/common/pluginParsers.js';
+import { parsePlugin, type IMcpServerDefinition, type IParsedHookGroup } from '../../../agentPlugins/common/pluginParsers.js';
 import { hasClientPluginMcpDefaultCwds, readClientPluginMcpDefaultCwd } from '../../common/meta/clientPluginCustomizationMeta.js';
 import { ClaudeSdkPipeline, IRematerializer, type ISdkResolvedCustomizations } from './claudeSdkPipeline.js';
 import { SubagentRegistry } from './claudeSubagentRegistry.js';
@@ -64,6 +64,19 @@ import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrus
 import product from '../../../product/common/product.js';
 import { claudeSessionTranscriptPath, collectClaudeCursorSessionStartCommands, isClaudeCursorRemoteConnectionKind, runClaudeCursorSessionStartHooks, toClaudeCursorModelParams } from './claudeCursorSessionStartHooks.js';
 import { collectClaudeCursorBeforeSubmitPromptCommands, runClaudeCursorBeforeSubmitPromptHooks } from './claudeCursorBeforeSubmitPromptHooks.js';
+import { collectClaudeCursorSessionEndCommands, runClaudeCursorSessionEndHooks } from './claudeCursorSessionEndHooks.js';
+import { claudeCursorBeforeShellDeny, claudeCursorShellCommandFromToolInput, collectClaudeCursorBeforeShellExecutionCommands, collectClaudeCursorBeforeShellExecutionPluginCommands, isClaudeCursorShellExecutionTool, runClaudeCursorBeforeShellExecutionHooks } from './claudeCursorBeforeShellExecutionHooks.js';
+import { claudeCursorBeforeReadFileResult, claudeCursorReadFileContent, claudeCursorReadFilePathFromToolInput, claudeCursorResolveReadFilePath, collectClaudeCursorBeforeReadFileCommands, collectClaudeCursorBeforeReadFilePluginCommands, isClaudeCursorReadFileTool, runClaudeCursorBeforeReadFileHooks } from './claudeCursorBeforeReadFileHooks.js';
+import { claudeCursorShellOutputFromToolResponse, collectClaudeCursorAfterShellExecutionCommands, runClaudeCursorAfterShellExecutionHooks } from './claudeCursorAfterShellExecutionHooks.js';
+import { claudeCursorBeforeMcpDeny, claudeCursorMcpCallFromToolName, claudeCursorMcpToolInputString, collectClaudeCursorBeforeMcpExecutionCommands, runClaudeCursorBeforeMcpExecutionHooks } from './claudeCursorBeforeMcpExecutionHooks.js';
+import { claudeCursorMcpResultJson, collectClaudeCursorAfterMcpExecutionCommands, runClaudeCursorAfterMcpExecutionHooks } from './claudeCursorAfterMcpExecutionHooks.js';
+import { claudeCursorAfterFileEditEditsFromToolInput, claudeCursorAfterFileEditPathFromToolInput, claudeCursorResolveAfterFileEditPath, collectClaudeCursorAfterFileEditCommands, isClaudeFileEditTool, runClaudeCursorAfterFileEditHooks } from './claudeCursorAfterFileEditHooks.js';
+import { claudeCursorSubagentStartDeny, claudeCursorSubagentStartFieldsFromToolInput, collectClaudeCursorSubagentStartCommands, isClaudeCursorSubagentStartTool, runClaudeCursorSubagentStartHooks } from './claudeCursorSubagentStartHooks.js';
+import { claudeCursorSubagentStopFieldsFromTool, collectClaudeCursorSubagentStopCommands, isClaudeCursorSubagentStopTool, runClaudeCursorSubagentStopHooks } from './claudeCursorSubagentStopHooks.js';
+import { collectClaudeCursorStopCommands, runClaudeCursorStopHooks } from './claudeCursorStopHooks.js';
+import { collectClaudeCursorAfterAgentResponseCommands, runClaudeCursorAfterAgentResponseHooks } from './claudeCursorAfterAgentResponseHooks.js';
+import { claudeCursorPreCompactTrigger, collectClaudeCursorPreCompactCommands, collectClaudeCursorPreCompactPluginCommands, runClaudeCursorPreCompactHooks } from './claudeCursorPreCompactHooks.js';
+import { collectClaudeCursorAfterAgentThoughtCommands, collectClaudeCursorAfterAgentThoughtPluginCommands, runClaudeCursorAfterAgentThoughtHooks } from './claudeCursorAfterAgentThoughtHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -168,6 +181,8 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 	private _cursorSessionStartContext: string | undefined;
 	private _cursorSessionStartEnv: Readonly<Record<string, string>> | undefined;
 	private _cursorHookConnectionKind: string | undefined;
+	private _cursorSessionStartMs: number | undefined;
+	private _cursorSessionEndFired = false;
 
 	/** Records the client connection before sessionStart so a remote launch can set {@code CURSOR_CODE_REMOTE}. */
 	recordCursorHookConnectionKind(kind: string | undefined): void {
@@ -181,6 +196,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		return this._cursorSessionStartEnv;
 	}
 	private _lastSend: { turnId: string; prompt: SDKUserMessage; failed: boolean } | undefined;
+	private _cursorPreCompactCount = 0;
 
 	private _pipeline: ClaudeSdkPipeline | undefined;
 	private _rebuildContext: {
@@ -677,7 +693,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				...(modelParams ? { model_params: modelParams } : {}),
 				transcript_path: this._cursorSessionStartTranscriptPath(),
 				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
-			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind));
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
 		} catch (err) {
 			this._logService.trace(`[Claude:${this.sessionId}] beforeSubmitPrompt failed: ${err instanceof Error ? err.message : String(err)}`);
 			return undefined;
@@ -813,6 +829,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		}
 		this._transportKind = ctx.transport.kind;
 		this._materializedTransport = ctx.transport;
+		this._cursorSessionStartMs ??= Date.now();
 
 		const permissionMode = resolveCurrentPermissionMode(this._configurationService, launchOwner, this._chatChannelUri, this._inheritedPermissionMode, this._permissionModeFallback);
 		if (!ctx.isResume && !this._cursorSessionStartPromise) {
@@ -848,7 +865,10 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				telemetry,
 				traceContext,
 				onUserPromptSubmit: prompt => this._onUserPromptSubmit(prompt),
-				onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, agentMergeRestrictedMcpServerNames),
+				onPreToolUse: (toolName, input, toolUseId) => this._onPreToolUse(toolName, input, agentMergeRestrictedMcpServerNames, toolUseId),
+				onPostToolUse: (toolName, input, response, durationMs) => this._onPostToolUse(toolName, input, response, durationMs),
+				onStop: (_stopHookActive, lastAssistantMessage) => this._onStop(lastAssistantMessage),
+				onPreCompact: trigger => this._runCursorPreCompactHooks(trigger),
 			},
 			ctx.transport,
 			data => this._logService.error(`[Claude SDK stderr] ${data}`),
@@ -884,6 +904,9 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			throw err;
 		}
 		this._register(pipeline.onDidProduceSignal(s => this._onDidSessionProgress.fire(this._enrichSignalWithMcpContributor(this._enrichSignalWithCredits(s)))));
+		this._register(pipeline.onDidCompleteThought(thought => {
+			void this._runCursorAfterAgentThoughtHooks(thought);
+		}));
 		this._pipeline = pipeline;
 		this._register(this._configurationService.onDidChatConfigChange(event => {
 			if (!event.origin || event.chat !== this._chatChannelUri.toString()) {
@@ -978,7 +1001,10 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 					telemetry,
 					traceContext,
 					onUserPromptSubmit: prompt => this._onUserPromptSubmit(prompt),
-					onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, rebuildAgentMergeRestrictedMcpServerNames),
+					onPreToolUse: (toolName, input, toolUseId) => this._onPreToolUse(toolName, input, rebuildAgentMergeRestrictedMcpServerNames, toolUseId),
+					onPostToolUse: (toolName, input, response, durationMs) => this._onPostToolUse(toolName, input, response, durationMs),
+					onStop: (_stopHookActive, lastAssistantMessage) => this._onStop(lastAssistantMessage),
+					onPreCompact: trigger => this._runCursorPreCompactHooks(trigger),
 				},
 				rebuildTransport,
 				data => this._logService.error(`[Claude SDK stderr] ${data}`),
@@ -1200,6 +1226,52 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		await this._pipeline?.shutdownAndWait();
 	}
 
+	/** Fires Cursor sessionEnd once when a materialized Claude conversation ends. */
+	async fireCursorSessionEndHooks(reason: string): Promise<void> {
+		if (this._cursorSessionEndFired || !this.isPipelineReady) {
+			return;
+		}
+		this._cursorSessionEndFired = true;
+		if (this._cursorSessionStartPromise) {
+			await this._cursorSessionStartPromise;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorSessionEndCommands>>;
+		try {
+			commands = await collectClaudeCursorSessionEndCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] sessionEnd collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		const durationMs = this._cursorSessionStartMs !== undefined ? Math.max(0, Date.now() - this._cursorSessionStartMs) : undefined;
+		try {
+			await runClaudeCursorSessionEndHooks(commands, {
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'sessionEnd',
+				reason,
+				is_background_agent: false,
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] sessionEnd failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
 	/**
 	 * Seed the pipeline's current + applied config cache from
 	 * materialize-time `Options`. The SDK already starts with these
@@ -1308,14 +1380,568 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 	 * without `canUseTool`. Ignore-file denial has to live here so an
 	 * auto-approved Read/Write cannot skip `.cursorignore` / `.nexusignore`.
 	 */
-	private async _onPreToolUse(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>): Promise<SyncHookJSONOutput | undefined> {
+	private async _onPreToolUse(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>, toolUseId?: string): Promise<SyncHookJSONOutput | undefined> {
 		const workingDirectories = this.workingDirectories?.map(directory => directory.fsPath) ?? [];
 		const ignoreDeny = await claudeFileIgnorePreToolUse(workingDirectories, toolName, input);
 		if (ignoreDeny) {
 			this._logService.warn(`[Claude:${this.sessionId}] Denying ignored path tool: ${toolName}`);
 			return ignoreDeny;
 		}
+		const shellDeny = await this._runCursorBeforeShellExecutionHooks(toolName, input);
+		if (shellDeny) {
+			this._logService.warn(`[Claude:${this.sessionId}] Denying Cursor beforeShellExecution: ${toolName}`);
+			return shellDeny;
+		}
+		const readGate = await this._runCursorBeforeReadFileHooks(toolName, input);
+		if (readGate) {
+			this._logService.warn(`[Claude:${this.sessionId}] Cursor beforeReadFile gated: ${toolName}`);
+			return readGate;
+		}
+		const mcpDeny = await this._runCursorBeforeMcpExecutionHooks(toolName, input);
+		if (mcpDeny) {
+			this._logService.warn(`[Claude:${this.sessionId}] Denying Cursor beforeMCPExecution: ${toolName}`);
+			return mcpDeny;
+		}
+		const subagentDeny = await this._runCursorSubagentStartHooks(toolName, input, toolUseId);
+		if (subagentDeny) {
+			this._logService.warn(`[Claude:${this.sessionId}] Denying Cursor subagentStart: ${toolName}`);
+			return subagentDeny;
+		}
 		return this._restrictAgentMergeGitHubTool(toolName, input, restrictedMcpServerNames);
+	}
+
+	private async _runCursorAfterAgentThoughtHooks(thought: { readonly text: string; readonly duration_ms: number }): Promise<void> {
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorAfterAgentThoughtCommands>>;
+		try {
+			commands = [
+				...await collectClaudeCursorAfterAgentThoughtCommands(workspaceRoots, this._environmentService.userHome.fsPath),
+				...collectClaudeCursorAfterAgentThoughtPluginCommands(await this._cursorHookPlugins()),
+			];
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterAgentThought collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorAfterAgentThoughtHooks(commands, {
+				text: thought.text,
+				duration_ms: thought.duration_ms,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'afterAgentThought',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterAgentThought failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	private async _runCursorPreCompactHooks(trigger: unknown): Promise<void> {
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorPreCompactCommands>>;
+		try {
+			commands = [
+				...await collectClaudeCursorPreCompactCommands(workspaceRoots, this._environmentService.userHome.fsPath),
+				...collectClaudeCursorPreCompactPluginCommands(await this._cursorHookPlugins()),
+			];
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] preCompact collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const isFirst = this._cursorPreCompactCount === 0;
+		this._cursorPreCompactCount++;
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorPreCompactHooks(commands, {
+				trigger: claudeCursorPreCompactTrigger(trigger),
+				context_usage_percent: 0,
+				context_tokens: 0,
+				context_window_size: 0,
+				message_count: 0,
+				messages_to_compact: 0,
+				is_first_compaction: isFirst,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'preCompact',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] preCompact failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	private async _onStop(lastAssistantMessage?: string): Promise<void> {
+		await this._runCursorAfterAgentResponseHooks(lastAssistantMessage);
+		await this._runCursorStopHooks();
+	}
+
+	private async _runCursorAfterAgentResponseHooks(lastAssistantMessage?: string): Promise<void> {
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorAfterAgentResponseCommands>>;
+		try {
+			commands = await collectClaudeCursorAfterAgentResponseCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterAgentResponse collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorAfterAgentResponseHooks(commands, {
+				text: typeof lastAssistantMessage === 'string' ? lastAssistantMessage : '',
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'afterAgentResponse',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterAgentResponse failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	private async _runCursorStopHooks(): Promise<void> {
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorStopCommands>>;
+		try {
+			commands = await collectClaudeCursorStopCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] stop collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorStopHooks(commands, {
+				status: 'completed',
+				loop_count: 0,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'stop',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] stop failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	private async _onPostToolUse(toolName: string, input: unknown, response: unknown, durationMs?: number): Promise<void> {
+		await this._runCursorAfterShellExecutionHooks(toolName, input, response, durationMs);
+		await this._runCursorAfterMcpExecutionHooks(toolName, input, response, durationMs);
+		await this._runCursorAfterFileEditHooks(toolName, input);
+		await this._runCursorSubagentStopHooks(toolName, input, response, durationMs);
+	}
+
+	private async _runCursorSubagentStopHooks(toolName: string, input: unknown, response: unknown, durationMs?: number): Promise<void> {
+		if (!isClaudeCursorSubagentStopTool(toolName)) {
+			return;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorSubagentStopCommands>>;
+		try {
+			commands = await collectClaudeCursorSubagentStopCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] subagentStop collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorSubagentStopHooks(commands, {
+				...claudeCursorSubagentStopFieldsFromTool(input, response, durationMs),
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'subagentStop',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] subagentStop failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	private async _runCursorAfterFileEditHooks(toolName: string, input: unknown): Promise<void> {
+		if (!isClaudeFileEditTool(toolName)) {
+			return;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const requestedPath = claudeCursorAfterFileEditPathFromToolInput(toolName, input);
+		if (!requestedPath) {
+			return;
+		}
+		const filePath = claudeCursorResolveAfterFileEditPath(requestedPath, this.workingDirectory?.fsPath);
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorAfterFileEditCommands>>;
+		try {
+			commands = await collectClaudeCursorAfterFileEditCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterFileEdit collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorAfterFileEditHooks(commands, {
+				file_path: filePath,
+				edits: claudeCursorAfterFileEditEditsFromToolInput(toolName, input),
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'afterFileEdit',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv, toolName);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterFileEdit failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	private async _runCursorAfterMcpExecutionHooks(toolName: string, input: unknown, response: unknown, durationMs?: number): Promise<void> {
+		const mcpCall = claudeCursorMcpCallFromToolName(toolName);
+		if (!mcpCall) {
+			return;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorAfterMcpExecutionCommands>>;
+		try {
+			commands = await collectClaudeCursorAfterMcpExecutionCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterMCPExecution collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorAfterMcpExecutionHooks(commands, {
+				tool_name: mcpCall.toolName,
+				tool_input: claudeCursorMcpToolInputString(input),
+				mcp_server_name: mcpCall.serverName,
+				result_json: claudeCursorMcpResultJson(response),
+				duration: typeof durationMs === 'number' && Number.isFinite(durationMs) ? durationMs : 0,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'afterMCPExecution',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterMCPExecution failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	private async _runCursorAfterShellExecutionHooks(toolName: string, input: unknown, response: unknown, durationMs?: number): Promise<void> {
+		if (!isClaudeCursorShellExecutionTool(toolName)) {
+			return;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return;
+		}
+		const command = claudeCursorShellCommandFromToolInput(input);
+		if (command === undefined) {
+			return;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorAfterShellExecutionCommands>>;
+		try {
+			commands = await collectClaudeCursorAfterShellExecutionCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterShellExecution collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			await runClaudeCursorAfterShellExecutionHooks(commands, {
+				command,
+				output: claudeCursorShellOutputFromToolResponse(response),
+				duration: typeof durationMs === 'number' && Number.isFinite(durationMs) ? durationMs : 0,
+				sandbox: false,
+				...(this.workingDirectory ? { cwd: this.workingDirectory.fsPath } : {}),
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'afterShellExecution',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] afterShellExecution failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	private async _runCursorBeforeMcpExecutionHooks(toolName: string, input: unknown): Promise<SyncHookJSONOutput | undefined> {
+		const mcpCall = claudeCursorMcpCallFromToolName(toolName);
+		if (!mcpCall) {
+			return undefined;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return undefined;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorBeforeMcpExecutionCommands>>;
+		try {
+			commands = await collectClaudeCursorBeforeMcpExecutionCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeMCPExecution collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+		if (!commands.length) {
+			return undefined;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			const denied = await runClaudeCursorBeforeMcpExecutionHooks(commands, {
+				tool_name: mcpCall.toolName,
+				tool_input: claudeCursorMcpToolInputString(input),
+				mcp_server_name: mcpCall.serverName,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'beforeMCPExecution',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+			return denied ? claudeCursorBeforeMcpDeny(denied.permissionDecisionReason) : undefined;
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeMCPExecution failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+	}
+
+	private async _runCursorSubagentStartHooks(toolName: string, input: unknown, toolUseId?: string): Promise<SyncHookJSONOutput | undefined> {
+		if (!isClaudeCursorSubagentStartTool(toolName)) {
+			return undefined;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return undefined;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorSubagentStartCommands>>;
+		try {
+			commands = await collectClaudeCursorSubagentStartCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] subagentStart collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+		if (!commands.length) {
+			return undefined;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		const fields = claudeCursorSubagentStartFieldsFromToolInput(input, modelId ?? '', toolUseId);
+		try {
+			const denied = await runClaudeCursorSubagentStartHooks(commands, {
+				...fields,
+				parent_conversation_id: this.sessionId,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'subagentStart',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+			return denied ? claudeCursorSubagentStartDeny(denied.permissionDecisionReason) : undefined;
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] subagentStart failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+	}
+
+	private async _runCursorBeforeReadFileHooks(toolName: string, input: unknown): Promise<SyncHookJSONOutput | undefined> {
+		if (!isClaudeCursorReadFileTool(toolName)) {
+			return undefined;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return undefined;
+		}
+		const requestedPath = claudeCursorReadFilePathFromToolInput(input);
+		if (!requestedPath) {
+			return undefined;
+		}
+		const filePath = claudeCursorResolveReadFilePath(requestedPath, this.workingDirectory?.fsPath);
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorBeforeReadFileCommands>>;
+		try {
+			commands = [
+				...await collectClaudeCursorBeforeReadFileCommands(workspaceRoots, this._environmentService.userHome.fsPath),
+				...collectClaudeCursorBeforeReadFilePluginCommands(await this._cursorHookPlugins()),
+			];
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeReadFile collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+		if (!commands.length) {
+			return undefined;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			const gated = await runClaudeCursorBeforeReadFileHooks(commands, {
+				file_path: filePath,
+				content: await claudeCursorReadFileContent(filePath),
+				attachments: [],
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'beforeReadFile',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv, toolName);
+			return gated ? claudeCursorBeforeReadFileResult(gated.permissionDecision, gated.permissionDecisionReason) : undefined;
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeReadFile failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+	}
+
+	private async _runCursorBeforeShellExecutionHooks(toolName: string, input: unknown): Promise<SyncHookJSONOutput | undefined> {
+		if (!isClaudeCursorShellExecutionTool(toolName)) {
+			return undefined;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return undefined;
+		}
+		const command = claudeCursorShellCommandFromToolInput(input);
+		if (command === undefined) {
+			return undefined;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorBeforeShellExecutionCommands>>;
+		try {
+			commands = [
+				...await collectClaudeCursorBeforeShellExecutionCommands(workspaceRoots, this._environmentService.userHome.fsPath),
+				...collectClaudeCursorBeforeShellExecutionPluginCommands(await this._cursorHookPlugins()),
+			];
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeShellExecution collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+		if (!commands.length) {
+			return undefined;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			const denied = await runClaudeCursorBeforeShellExecutionHooks(commands, {
+				command,
+				...(this.workingDirectory ? { cwd: this.workingDirectory.fsPath } : {}),
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'beforeShellExecution',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+			return denied ? claudeCursorBeforeShellDeny(denied.permissionDecisionReason) : undefined;
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeShellExecution failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
 	}
 
 	private _restrictAgentMergeGitHubTool(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>): SyncHookJSONOutput | undefined {
@@ -1886,6 +2512,22 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			return false;
 		}
 		return [...desired].every(([name, enabled]) => this._lastReconciledMcpEnablement!.get(name) === enabled);
+	}
+
+	private async _cursorHookPlugins(): Promise<readonly { readonly hooks: readonly IParsedHookGroup[]; readonly pluginDir?: URI }[]> {
+		const plugins: { hooks: readonly IParsedHookGroup[]; pluginDir?: URI }[] = [];
+		for (const synced of this._desiredClientPlugins(this._owner.get())) {
+			if (!synced.pluginDir) {
+				continue;
+			}
+			try {
+				const parsed = await parsePlugin(synced.pluginDir, this._fileService, synced.pluginDir, this._environmentService.userHome, synced.pluginDir);
+				plugins.push({ hooks: parsed.hooks, pluginDir: synced.pluginDir });
+			} catch (err) {
+				this._logService.trace(`[Claude:${this.sessionId}] plugin hook parse failed: ${err instanceof Error ? err.message : String(err)}`);
+			}
+		}
+		return plugins;
 	}
 
 	private _desiredClientPluginPaths(owner: URI): readonly URI[] {

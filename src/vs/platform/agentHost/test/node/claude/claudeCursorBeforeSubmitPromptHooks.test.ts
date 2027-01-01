@@ -115,6 +115,88 @@ suite('claudeCursorBeforeSubmitPromptHooks', () => {
 		}
 	});
 
+	test('collects beforeSubmitPrompt matcher from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-submit-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-submit-matcher-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeSubmitPrompt: [{ command: '.cursor/hooks/guard.sh', matcher: 'UserPromptSubmit' }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorBeforeSubmitPromptCommands(workspace, home),
+			[{ command: '.cursor/hooks/guard.sh', cwd: workspace, matcher: 'UserPromptSubmit' }],
+		);
+	});
+
+	test('runClaudeCursorBeforeSubmitPromptHooks skips a matcher that is not UserPromptSubmit', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-submit-matcher-skip-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({continue:false,user_message:'should not run'}));\n`);
+		try {
+			assert.strictEqual(await runClaudeCursorBeforeSubmitPromptHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'SomethingElse' }],
+				{
+					prompt: 'hello',
+					attachments: [],
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeSubmitPrompt',
+				},
+			), undefined);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorBeforeSubmitPromptHooks runs a UserPromptSubmit matcher', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-submit-matcher-run-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({continue:false,user_message:'blocked by matcher'}));\n`);
+		try {
+			assert.deepStrictEqual(await runClaudeCursorBeforeSubmitPromptHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'UserPromptSubmit' }],
+				{
+					prompt: 'hello',
+					attachments: [],
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeSubmitPrompt',
+				},
+			), {
+				decision: 'block',
+				reason: 'blocked by matcher',
+			});
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorBeforeSubmitPromptHooks merges sessionStart env into the hook process', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-submit-session-env-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.SESSION_FLAG || '');\n`);
+		try {
+			await runClaudeCursorBeforeSubmitPromptHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{
+					prompt: 'hello',
+					attachments: [],
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeSubmitPrompt',
+				},
+				undefined,
+				undefined,
+				{ SESSION_FLAG: '1' },
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), '1');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+
 	test('runClaudeCursorBeforeSubmitPromptHooks sends the prompt on stdin', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-submit-stdin-'));
 		const scriptPath = join(dir, 'stdin.cjs');
