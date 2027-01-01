@@ -3834,10 +3834,9 @@ export class CopilotAgentSession extends Disposable {
 	 */
 	private async _fireCursorPreCompactHooks(e: SessionEventPayload<'session.compaction_start'>): Promise<void> {
 		const workspaceRoots = this._cursorHookWorkspaceRoots();
-		const workspaceFolder = workspaceRoots[0];
 		let commands: Awaited<ReturnType<typeof collectPreCompactCommands>>;
 		try {
-			commands = await collectPreCompactCommands(workspaceFolder);
+			commands = await collectPreCompactCommands(workspaceRoots);
 		} catch (err) {
 			this._logService.trace(`[Copilot:${this.sessionId}] preCompact collect failed: ${getErrorMessage(err)}`);
 			return;
