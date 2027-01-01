@@ -1769,14 +1769,14 @@ suite('ChatTipService', () => {
 		contextKeyService.createKey(ChatContextKeys.chatModelId.key, 'auto');
 
 		const seen: string[] = [];
-		for (let i = 0; i < 3; i++) {
+		for (let i = 0; i < 4; i++) {
 			const tip = service.getWelcomeTip(contextKeyService);
 			assert.ok(tip);
 			seen.push(tip.id);
 			service.dismissTip();
 		}
 
-		assert.deepStrictEqual(seen, ['tip.planMode', 'tip.createAgent', 'tip.createSkill']);
+		assert.deepStrictEqual(seen, ['tip.planMode', 'tip.createAgent', 'tip.createCommand', 'tip.createSkill']);
 	});
 
 	test('randomizes QoL tips when no foundational tips are eligible', () => {
@@ -1968,7 +1968,7 @@ suite('ChatTipService', () => {
 		const service = createService();
 		contextKeyService.createKey(ChatContextKeys.chatSessionType.key, localChatSessionType);
 
-		const expectedCreateTips = new Set(['tip.init', 'tip.createPrompt', 'tip.createAgent', 'tip.createSkill']);
+		const expectedCreateTips = new Set(['tip.init', 'tip.createPrompt', 'tip.createCommand', 'tip.createAgent', 'tip.createSkill']);
 		const seenCreateTips = new Set<string>();
 		for (let i = 0; i < 100; i++) {
 			const tip = service.getWelcomeTip(contextKeyService);
@@ -1990,7 +1990,7 @@ suite('ChatTipService', () => {
 	test('does not show create slash command tips in non-local chat sessions', () => {
 		const service = createService();
 		contextKeyService.createKey(ChatContextKeys.chatSessionType.key, 'cloud');
-		const createTipIds = new Set(['tip.init', 'tip.createPrompt', 'tip.createAgent', 'tip.createSkill']);
+		const createTipIds = new Set(['tip.init', 'tip.createPrompt', 'tip.createCommand', 'tip.createAgent', 'tip.createSkill']);
 
 		for (let i = 0; i < 100; i++) {
 			const tip = service.getWelcomeTip(contextKeyService);
@@ -2473,6 +2473,29 @@ suite('CreateSlashCommandsUsageTracker', () => {
 			storageService.getBoolean('chat.tips.usedCreateSlashCommands', StorageScope.APPLICATION, false),
 			true,
 			'Storage should persist the create-prompt usage',
+		);
+	});
+
+	test('detects create-command slash command via text fallback', () => {
+		const sessionResource = URI.parse('chat:session-create-command');
+		const tracker = createTracker();
+		tracker.syncContextKey(contextKeyService);
+
+		sessions.set(sessionResource.toString(), {
+			lastRequest: {
+				message: {
+					text: '/create-command summarize selection',
+					parts: [],
+				},
+			},
+		});
+
+		submitRequestEmitter.fire({ chatSessionResource: sessionResource });
+
+		assert.strictEqual(
+			storageService.getBoolean('chat.tips.usedCreateSlashCommands', StorageScope.APPLICATION, false),
+			true,
+			'Storage should persist the create-command usage',
 		);
 	});
 

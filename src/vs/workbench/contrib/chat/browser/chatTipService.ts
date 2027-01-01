@@ -53,6 +53,8 @@ export const ATTACH_FILES_REFERENCE_TRACKING_COMMAND = TipTrackingCommands.Attac
 export const CREATE_AGENT_INSTRUCTIONS_TRACKING_COMMAND = TipTrackingCommands.CreateAgentInstructionsUsed;
 /** @deprecated Use TipTrackingCommands.CreatePromptUsed */
 export const CREATE_PROMPT_TRACKING_COMMAND = TipTrackingCommands.CreatePromptUsed;
+/** @deprecated Use TipTrackingCommands.CreateCommandUsed */
+export const CREATE_COMMAND_TRACKING_COMMAND = TipTrackingCommands.CreateCommandUsed;
 /** @deprecated Use TipTrackingCommands.CreateAgentUsed */
 export const CREATE_AGENT_TRACKING_COMMAND = TipTrackingCommands.CreateAgentUsed;
 /** @deprecated Use TipTrackingCommands.CreateSkillUsed */
@@ -330,7 +332,7 @@ export class ChatTipService extends Disposable implements IChatTipService {
 		}
 
 		const trimmed = message.text.trimStart();
-		const match = /^(?:@\S+\s+)?\/(init|create-(?:instructions|prompt|agent|skill)|fork|btw)(?:\s|$)/.exec(trimmed);
+		const match = /^(?:@\S+\s+)?\/(init|create-(?:instructions|prompt|command|agent|skill)|fork|btw)(?:\s|$)/.exec(trimmed);
 		return match ? this._toSlashCommandTrackingId(match[1]) : undefined;
 	}
 
@@ -341,6 +343,8 @@ export class ChatTipService extends Disposable implements IChatTipService {
 				return CREATE_AGENT_INSTRUCTIONS_TRACKING_COMMAND;
 			case 'create-prompt':
 				return CREATE_PROMPT_TRACKING_COMMAND;
+			case 'create-command':
+				return CREATE_COMMAND_TRACKING_COMMAND;
 			case 'create-agent':
 				return CREATE_AGENT_TRACKING_COMMAND;
 			case 'create-skill':
