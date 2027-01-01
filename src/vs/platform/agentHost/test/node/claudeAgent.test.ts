@@ -7537,7 +7537,7 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-model-id')),
 		});
 		const deadline = Date.now() + 10000;
-		let stdin: { model?: string } | undefined;
+		let stdin: { model?: string; model_id?: string } | undefined;
 		while (!stdin && Date.now() < deadline) {
 			try {
 				stdin = JSON.parse(await fs.readFile(stdinPath, 'utf8'));
@@ -7545,7 +7545,7 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 				await timeout(10);
 			}
 		}
-		assert.strictEqual(stdin?.model, 'claude-opus-4-6');
+		assert.deepStrictEqual({ model: stdin?.model, model_id: stdin?.model_id }, { model: 'claude-opus-4-6', model_id: 'claude-opus-4-6' });
 	});
 });
 
