@@ -125,4 +125,29 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 			model: 'gpt-5',
 		});
 	});
+
+	test('runAfterAgentThoughtHooks forwards Cursor common stdin generation_id', async () => {
+		const seen: string[] = [];
+		await runAfterAgentThoughtHooks(
+			['thought'],
+			{
+				text: 'think',
+				duration_ms: 7,
+				conversation_id: 'conv-9',
+				hook_event_name: 'afterAgentThought',
+				generation_id: 'turn-9',
+			},
+			async (_cmd, stdin) => {
+				seen.push(stdin);
+				return '';
+			},
+		);
+		assert.deepStrictEqual(JSON.parse(seen[0]), {
+			text: 'think',
+			duration_ms: 7,
+			conversation_id: 'conv-9',
+			hook_event_name: 'afterAgentThought',
+			generation_id: 'turn-9',
+		});
+	});
 });

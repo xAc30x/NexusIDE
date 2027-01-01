@@ -3789,6 +3789,7 @@ export class CopilotAgentSession extends Disposable {
 			return;
 		}
 		const model = this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id;
+		const generationId = this.currentTurnId;
 		await runAfterAgentThoughtHooks(commands, {
 			text: thought.text,
 			duration_ms: thought.duration_ms,
@@ -3797,6 +3798,7 @@ export class CopilotAgentSession extends Disposable {
 			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
 			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
 			...(model ? { model } : {}),
+			...(generationId ? { generation_id: generationId } : {}),
 		});
 	}
 
