@@ -7,6 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import {
 	buildTabAcceptedEdit,
+	cursorTabWorkspaceRoots,
 	buildTabCompletionSystemPrompt,
 	buildTabCompletionUserPrompt,
 	clipTabContext,
@@ -32,6 +33,11 @@ suite('NexusTabCompletions', () => {
 			untrusted: 'untrusted',
 			readonly: 'readonly',
 		});
+	});
+
+	test('orders Tab workspace roots with the current folder first', () => {
+		assert.deepStrictEqual(cursorTabWorkspaceRoots('/ws/b', ['/ws/a', '/ws/b', '/ws/c']), ['/ws/b', '/ws/a', '/ws/c']);
+		assert.deepStrictEqual(cursorTabWorkspaceRoots(undefined, ['/ws/a', '']), ['/ws/a']);
 	});
 
 	test('clips prefix from the end and suffix from the start', () => {

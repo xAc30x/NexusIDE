@@ -28,7 +28,7 @@ import { AGENT_HOST_FILE_SCHEME } from '../../common/agentPluginManager.js';
 import type { IAgentProviderSendStageRecorder } from '../../common/agentHostTelemetry.js';
 import { getByokLmSelectionModelId, resolveByokLmEnablement, type IByokLmModelInfo } from '../../common/agentHostByokLm.js';
 import { LOCAL_MODEL_SENTINEL_PROVIDER_NAME } from '../../common/localModel.js';
-import { AgentHostAutoApprovePolicyRestrictedConfigKey, AgentHostByokModelsEnabledConfigKey, AgentHostCanvasesEnabledConfigKey, AgentHostHooksEnabledConfigKey, AgentHostMcpConnectorsEnabledConfigKey, AgentHostMcpSkillsEnabledConfigKey, AgentHostTelemetryLevelConfigKey, AgentHostWorkspaceTrustConfigKey, agentHostConfigValueToTelemetryLevel, platformRootSchema, type AgentHostMcpServers, type IAgentHostWorkspaceTrust } from '../../common/agentHostSchema.js';
+import { AgentHostAutoApprovePolicyRestrictedConfigKey, AgentHostByokModelsEnabledConfigKey, AgentHostCanvasesEnabledConfigKey, AgentHostHooksEnabledConfigKey, AgentHostMcpConnectorsEnabledConfigKey, AgentHostMcpSkillsEnabledConfigKey, AgentHostTelemetryLevelConfigKey, AgentHostWorkspaceTrustConfigKey, agentHostConfigValueToTelemetryLevel, platformRootSchema, platformSessionSchema, type AgentHostMcpServers, type IAgentHostWorkspaceTrust } from '../../common/agentHostSchema.js';
 import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrust.js';
 import { Promises } from '../../../../base/node/pfs.js';
 import { isWorktreeUnderRepository } from '../../common/worktreePaths.js';
@@ -55,7 +55,7 @@ import { CopilotGitHubSessionCredentials } from './copilotGitHubCredentials.js';
 import { ICopilotAccountService } from './copilotAccountService.js';
 import type { CopilotAccountContext } from '../../common/copilotAccountContext.js';
 import { reconcileCopilotConnectors, type ICopilotConnectorServers } from './copilotConnectors.js';
-import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toSdkClientToolName, toSdkCustomAgents, toSdkHooks, toSdkInstructionDirectories, toSdkMcpServers, toSdkMcpServersFromConfigMap, toSdkSkillDirectories, type ISdkCustomAgentResource } from './copilotPluginConverters.js';
+import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toCursorComposerMode, toCursorModelParams, toSdkClientToolName, toSdkCustomAgents, toSdkHooks, toSdkInstructionDirectories, toSdkMcpServers, toSdkMcpServersFromConfigMap, toSdkSkillDirectories, type ISdkCustomAgentResource } from './copilotPluginConverters.js';
 import { scanCursorCompatHooks } from './customizations/scan/cursorCompatHookScan.js';
 import { buildCopilotBuiltinAgents, COPILOT_BUILTIN_AGENT_NAMES } from './copilotBuiltinAgents.js';
 import { createCopilotSkillProvider } from './copilotBuiltinSkills.js';
@@ -81,6 +81,7 @@ import { createCopilotVirtualSearchTools } from './copilotVirtualSearchTools.js'
 import { createCopilotInstantGrepTools } from './copilotInstantGrepTools.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { readAgentToolFullReferenceName, readAgentToolOrigin } from '../../common/meta/agentToolDefinitionMeta.js';
+import { SessionConfigKey } from '../../common/sessionConfigKeys.js';
 
 export const ThinkingLevelConfigKey = 'thinkingLevel';
 export const CopilotAutoTierConfigKey = 'autoTier';
@@ -387,6 +388,20 @@ export interface ICopilotSessionRuntime {
 	readonly chatUri: URI;
 	/** The owner session this launch is configured for; the chat's owner can change later, which relaunches at the next turn boundary. */
 	readonly launchOwner: URI;
+	/** Current model id for Cursor hook stdin; omitted when the session has not selected one. */
+	readonly getCursorHookModel?: () => string | undefined;
+	/** Current model picker selection for Cursor hook stdin {@code model_params}. */
+	readonly getCursorHookModelSelection?: () => ModelSelection | undefined;
+	/** Current turn id for Cursor hook stdin {@code generation_id}; omitted when idle. */
+	readonly getCursorHookGenerationId?: () => string | undefined;
+	/** Root assistant markdown for Cursor {@code afterAgentResponse} stdin {@code text}. */
+	readonly getCursorHookResponseText?: () => string | undefined;
+	/** GitHub account email for Cursor hook stdin {@code user_email}. */
+	readonly getCursorHookUserEmail?: () => string | undefined;
+	/** Whether the current client connection is a remote workspace for Cursor {@code CURSOR_CODE_REMOTE}. */
+	readonly getCursorHookCodeRemote?: () => boolean | undefined;
+	/** Workspace folders for Cursor hook stdin {@code workspace_roots}, primary first. */
+	readonly getCursorHookWorkspaceRoots?: () => readonly string[] | undefined;
 	/** The sandbox policy to pass when the SDK session opens; `undefined` when the launch applies it another way. */
 	getLaunchSandboxConfig(isResume: boolean, requestExtensions?: boolean): SandboxConfig | undefined;
 	/** Applies the launch-time sandbox policy and diagnostics before the SDK session is attached. */
@@ -577,6 +592,20 @@ export function getCopilotWorkingDirectoryTrust(plan: Pick<CopilotSessionLaunchP
 	const trusted = isAgentHostWorkspaceTrusted(workingDirectory, trust)
 		|| (plan.worktreeRepository !== undefined && isWorktreeUnderRepository(workingDirectory, plan.worktreeRepository) && isAgentHostWorkspaceTrusted(plan.worktreeRepository, trust));
 	return trusted ? 'session' : undefined;
+}
+
+/** Trusted file-scheme project roots whose Cursor hooks a session should run. */
+function cursorCompatTrustedProjectRoots(plan: Pick<CopilotSessionLaunchPlan, 'workingDirectory' | 'additionalDirectories'>, trust: IAgentHostWorkspaceTrust | undefined): readonly URI[] {
+	const roots: URI[] = [];
+	for (const directory of [plan.workingDirectory, ...(plan.additionalDirectories ?? [])]) {
+		if (!directory || directory.scheme !== Schemas.file || roots.some(root => root.toString() === directory.toString())) {
+			continue;
+		}
+		if (directory === plan.workingDirectory || isAgentHostWorkspaceTrusted(directory, trust)) {
+			roots.push(directory);
+		}
+	}
+	return roots;
 }
 
 /**
@@ -1665,7 +1694,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 		const cursorCompatHooksPromise = !hooksEnabled || plan.workspace?.kind === 'virtual'
 			? Promise.resolve([])
 			: scanCursorCompatHooks(
-				repositoryHooksEnabled ? plan.workingDirectory : undefined,
+				repositoryHooksEnabled ? cursorCompatTrustedProjectRoots(plan, workspaceTrust) : undefined,
 				URI.file(homedir()),
 				this._fileService,
 			);
@@ -1935,6 +1964,25 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 					onPostToolUse: input => runtime.handlePostToolUse(input),
 					onPostToolUseFailure: input => runtime.handlePostToolUseFailure(input),
 					onUserPromptSubmitted: () => runtime.handleUserPromptSubmitted(),
+				}, {
+					composerMode: toCursorComposerMode(
+						plan.resolvedAgentName,
+						runtime.launchOwner && runtime.chatUri
+							? this._configurationService.getChatEffectiveValue(
+								{ session: runtime.launchOwner.toString(), chat: runtime.chatUri.toString() },
+								platformSessionSchema,
+								SessionConfigKey.Mode,
+							)
+							: undefined,
+					),
+					model: () => runtime.getCursorHookModel?.() ?? model?.id,
+					modelParams: () => toCursorModelParams(runtime.getCursorHookModelSelection?.() ?? model),
+					generationId: () => runtime.getCursorHookGenerationId?.(),
+					responseText: () => runtime.getCursorHookResponseText?.() ?? '',
+					transcriptPath: joinPath(this._copilotHomeService.home, 'session-state', plan.sessionId, 'events.jsonl').fsPath,
+					userEmail: () => runtime.getCursorHookUserEmail?.(),
+					codeRemote: () => runtime.getCursorHookCodeRemote?.() === true,
+					workspaceRoots: () => runtime.getCursorHookWorkspaceRoots?.(),
 				}),
 			},
 			workingDirectory: await getCopilotRuntimeWorkingDirectory(plan),

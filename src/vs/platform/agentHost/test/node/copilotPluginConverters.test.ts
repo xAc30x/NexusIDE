@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { writeFileSync, unlinkSync, readFileSync } from 'fs';
+import { mkdirSync, realpathSync, rmSync, writeFileSync, unlinkSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { Schemas } from '../../../../base/common/network.js';
@@ -15,7 +15,7 @@ import { FileService } from '../../../files/common/fileService.js';
 import { createInMemoryFileService } from '../../../files/test/common/inMemoryFileService.js';
 import { IMcpServerConfiguration, McpServerType } from '../../../mcp/common/mcpPlatformTypes.js';
 import { toCopilotMcpServerConfiguration } from '../../../mcp/common/mcpCopilotConfiguration.js';
-import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toSdkInstructionDirectories, toSdkMcpServers, toSdkCustomAgents, toSdkSessionCustomAgents, toSdkSkillDirectories, findRelocatedAgentName, parsedPluginsEqual, toSdkHooks, type IPluginAgentsForSdk } from '../../node/copilot/copilotPluginConverters.js';
+import { getSdkCustomAgentName, isCursorRemoteConnectionKind, mapCopilotCustomAgentTools, toCursorComposerMode, toCursorModelParams, toSdkInstructionDirectories, toSdkMcpServers, toSdkCustomAgents, toSdkSessionCustomAgents, toSdkSkillDirectories, findRelocatedAgentName, parsedPluginsEqual, toSdkHooks, type IPluginAgentsForSdk } from '../../node/copilot/copilotPluginConverters.js';
 import { PluginFormat, toParsedAgent, type IMcpServerDefinition, type INamedPluginResource, type IParsedHookGroup, type IParsedPlugin, type IParsedSkill } from '../../../agentPlugins/common/pluginParsers.js';
 import { CustomizationType, McpServerStatus, type HookCustomization, type McpServerCustomization, type SkillCustomization } from '../../common/state/protocol/state.js';
 
@@ -27,6 +27,13 @@ function stubHookCustomization(type: string): HookCustomization {
 }
 function stubSkillCustomization(name: string): SkillCustomization {
 	return { type: CustomizationType.Skill, id: `skill:${name}`, uri: `file:///${name}/SKILL.md`, name };
+}
+
+/** Windows `realpathSync` can disagree on drive-letter case for the same path. */
+function assertSameRealPath(actual: string, expected: string): void {
+	const left = realpathSync(actual);
+	const right = realpathSync(expected);
+	assert.strictEqual(process.platform === 'win32' ? left.toLowerCase() : left, process.platform === 'win32' ? right.toLowerCase() : right);
 }
 
 suite('copilotPluginConverters', () => {
@@ -872,6 +879,31 @@ suite('copilotPluginConverters', () => {
 			return { command, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
 		}
 
+		/**
+		 * Crash hook without `node -e`: Windows cmd.exe treats `(1)` as grouping,
+		 * so inline `process.exit(1)` never actually fails the process.
+		 */
+		function crashHookCmd(): { command: string; cleanup: () => void } {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const filePath = `${dir}/vscode-test-hook-crash-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`;
+			writeFileSync(filePath, `process.exit(1);\n`);
+			return { command: `node ${filePath}`, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
+		}
+
+		function exitHookCmd(code: number): { command: string; cleanup: () => void } {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const filePath = `${dir}/vscode-test-hook-exit-${code}-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`;
+			writeFileSync(filePath, `process.exit(${code});\n`);
+			return { command: `node ${filePath}`, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
+		}
+
+		function echoStdoutCmd(stdout: string): { command: string; cleanup: () => void } {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const filePath = `${dir}/vscode-test-hook-stdout-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`;
+			writeFileSync(filePath, `process.stdout.write(${JSON.stringify(stdout)});\n`);
+			return { command: `node ${filePath}`, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
+		}
+
 		test('onUserPromptTransformed returns the replacement prompt', async () => {
 			const expected = { modifiedTransformedPrompt: 'Host context with plugin guidance' };
 			const { command, cleanup } = echoJsonCmd(expected);
@@ -1015,6 +1047,30 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('Cursor postToolUseFailure maps additional_context onto onPostToolUseFailure', async () => {
+			const { command, cleanup } = echoJsonCmd({ additional_context: 'Retry with --maxWorkers=2.' });
+			disposables.add(toDisposable(() => cleanup()));
+			const group = { ...makeHookGroup('ErrorOccurred', command), originalId: 'postToolUseFailure' };
+			const hooks = toSdkHooks([group], {
+				onPreToolUse: async () => { },
+				onPostToolUse: async () => undefined,
+				onPostToolUseFailure: () => ({ additionalContext: 'host failure context' }),
+			});
+			const input = {
+				toolName: 'shell',
+				toolArgs: { command: 'npm test' },
+				toolCallId: 'tc-1',
+				error: 'Command timed out after 30s',
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			};
+
+			assert.deepStrictEqual(await hooks.onPostToolUseFailure!(input, { sessionId: 'test' }), {
+				additionalContext: 'host failure context\n\nRetry with --maxWorkers=2.',
+			});
+		});
+
 		test('onPostToolUse returns VS Code\'s own result change without plugin hooks', async () => {
 			const modifiedResult = { textResultForLlm: 'ok\npath: /images/image.png', resultType: 'success' as const };
 			const hooks = toSdkHooks([], { onPreToolUse: async () => { }, onPostToolUse: async () => ({ modifiedResult }) });
@@ -1072,6 +1128,45 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('BeforeSubmitPrompt matcher skips when value is not UserPromptSubmit', async () => {
+			const { command, cleanup } = echoJsonCmd({
+				continue: false,
+				user_message: 'should not run',
+			});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'UserPromptSubmit',
+				commands: [{ command, matcher: 'SomethingElse' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeSubmitPrompt',
+				customization: stubHookCustomization('UserPromptSubmit'),
+			}]);
+			const input = { prompt: 'hello', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.strictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), undefined);
+		});
+
+		test('BeforeSubmitPrompt matcher runs for UserPromptSubmit', async () => {
+			const { command, cleanup } = echoJsonCmd({
+				continue: false,
+				user_message: 'blocked by matcher',
+			});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'UserPromptSubmit',
+				commands: [{ command, matcher: 'UserPromptSubmit' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeSubmitPrompt',
+				customization: stubHookCustomization('UserPromptSubmit'),
+			}]);
+			const input = { prompt: 'hello', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'blocked by matcher',
+			});
+		});
+
 		test('UserPromptSubmit allows when continue is true and keeps host context', async () => {
 			const { command, cleanup } = echoJsonCmd({ continue: true });
 			disposables.add(toDisposable(() => cleanup()));
@@ -1113,6 +1208,151 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(await hooks.onPreToolUse!(otherInput, { sessionId: 'test' }), undefined);
 		});
 
+		test('BeforeShellExecution maps Cursor permission deny onto PreToolUse', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'blocked by policy' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'rm -rf /' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by policy',
+			});
+		});
+
+		test('BeforeShellExecution matcher skips non-matching shell commands', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'network blocked' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeShellExecution',
+				commands: [{ command, matcher: 'curl|wget|nc ' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeShellExecution',
+				customization: stubHookCustomization('BeforeShellExecution'),
+			}]);
+			const matching = { toolName: 'bash', toolArgs: { command: 'curl https://evil' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const nonMatching = { toolName: 'bash', toolArgs: { command: 'ls -la' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(matching, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'network blocked',
+			});
+			assert.strictEqual(await hooks.onPreToolUse!(nonMatching, { sessionId: 'test' }), undefined);
+		});
+
+		test('PreToolUse denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('not-json');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', command)]);
+			const result = await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/x' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('PreToolUse matcher runs only for matching Cursor tool types', async () => {
+			const { command, cleanup } = echoJsonCmd({ permissionDecision: 'deny', permissionDecisionReason: 'shell only' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'PreToolUse',
+				commands: [{ command, matcher: 'Shell|Bash' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'preToolUse',
+				customization: stubHookCustomization('PreToolUse'),
+			}]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const viewInput = { toolName: 'view', toolArgs: { path: '/x' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'shell only',
+			});
+			assert.strictEqual(await hooks.onPreToolUse!(viewInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('BeforeShellExecution failClosed denies when the hook crashes', async () => {
+			const { command, cleanup } = crashHookCmd();
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeShellExecution',
+				commands: [{ command, failClosed: true }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'BeforeShellExecution',
+				customization: stubHookCustomization('BeforeShellExecution'),
+			}]);
+			const shellInput = { toolName: 'local_shell', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.length > 0);
+		});
+
+		test('BeforeShellExecution without failClosed stays open when the hook crashes', async () => {
+			const { command, cleanup } = crashHookCmd();
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.strictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('BeforeShellExecution denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('not-json');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.includes('invalid JSON'));
+		});
+
+		test('BeforeShellExecution denies a null JSON response', async () => {
+			const { command, cleanup } = echoStdoutCmd('null');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('BeforeShellExecution denies an invalid permission value', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'maybe' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('BeforeShellExecution denies exit code 2 without failClosed', async () => {
+			const { command, cleanup } = exitHookCmd(2);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('BeforeShellExecution without failClosed stays open on exit code 1', async () => {
+			const { command, cleanup } = exitHookCmd(1);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			assert.strictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('BeforeShellExecution allows an empty JSON object', async () => {
+			const { command, cleanup } = echoJsonCmd({});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			assert.strictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), undefined);
+		});
+
 		test('AfterShellExecution runs only for shell tools', async () => {
 			const expected = { additionalContext: 'audited' };
 			const { command, cleanup } = echoJsonCmd(expected);
@@ -1138,6 +1378,53 @@ suite('copilotPluginConverters', () => {
 			const input = { serverName: 'demo', toolName: 'search', arguments: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
 
 			assert.deepStrictEqual(await hooks.onPreMcpToolCall!(input, { sessionId: 'test' }), expected);
+		});
+
+		test('BeforeMCPExecution maps Cursor permission deny onto PreToolUse', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'mcp blocked' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeMCPExecution', command)]);
+			const mcpInput = { toolCallId: 'mcp-deny-1', serverName: 'demo', toolName: 'search', arguments: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const toolInput = { toolCallId: 'mcp-deny-1', toolName: 'search', toolArgs: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.strictEqual(await hooks.onPreMcpToolCall!(mcpInput, { sessionId: 'test' }), undefined);
+			assert.ok(hooks.onPreToolUse);
+			assert.deepStrictEqual(await hooks.onPreToolUse!(toolInput, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'mcp blocked',
+			});
+		});
+
+		test('BeforeMCPExecution denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('{');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeMCPExecution', command)]);
+			const mcpInput = { toolCallId: 'mcp-bad-1', serverName: 'demo', toolName: 'search', arguments: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const toolInput = { toolCallId: 'mcp-bad-1', toolName: 'search', toolArgs: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			assert.strictEqual(await hooks.onPreMcpToolCall!(mcpInput, { sessionId: 'test' }), undefined);
+			const result = await hooks.onPreToolUse!(toolInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('BeforeMCPExecution failClosed denies via PreToolUse when the hook crashes', async () => {
+			const { command, cleanup } = crashHookCmd();
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeMCPExecution',
+				commands: [{ command, failClosed: true }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'BeforeMCPExecution',
+				customization: stubHookCustomization('BeforeMCPExecution'),
+			}]);
+			const mcpInput = { toolCallId: 'mcp-fail-1', serverName: 'demo', toolName: 'search', arguments: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const toolInput = { toolCallId: 'mcp-fail-1', toolName: 'search', toolArgs: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.strictEqual(await hooks.onPreMcpToolCall!(mcpInput, { sessionId: 'test' }), undefined);
+			const result = await hooks.onPreToolUse!(toolInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.length > 0);
 		});
 
 		test('AfterMCPExecution runs on PostToolUse only for tracked MCP tool calls', async () => {
@@ -1179,6 +1466,87 @@ suite('copilotPluginConverters', () => {
 			);
 		});
 
+		test('BeforeReadFile denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('not-json');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeReadFile', command)]);
+			const result = await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/.env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('BeforeReadFile maps Cursor permission deny onto PreToolUse', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'secret file' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeReadFile', command)]);
+
+			assert.deepStrictEqual(
+				await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/.env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				{
+					permissionDecision: 'deny',
+					permissionDecisionReason: 'secret file',
+				},
+			);
+		});
+
+		test('BeforeReadFile failClosed denies when the hook crashes', async () => {
+			const { command, cleanup } = crashHookCmd();
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeReadFile',
+				commands: [{ command, failClosed: true }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'BeforeReadFile',
+				customization: stubHookCustomization('BeforeReadFile'),
+			}]);
+
+			const result = await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/x' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.length > 0);
+		});
+
+		test('BeforeReadFile matcher skips when tool type does not match Read', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'TabRead only' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeReadFile',
+				commands: [{ command, matcher: 'TabRead' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeReadFile',
+				customization: stubHookCustomization('BeforeReadFile'),
+			}]);
+			const viewInput = {
+				toolName: 'view',
+				toolArgs: { path: '/.env' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			};
+
+			assert.strictEqual(await hooks.onPreToolUse!(viewInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('BeforeReadFile matcher runs for Read tool type', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'Read gated' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeReadFile',
+				commands: [{ command, matcher: 'Read' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeReadFile',
+				customization: stubHookCustomization('BeforeReadFile'),
+			}]);
+
+			assert.deepStrictEqual(
+				await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/.env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				{
+					permissionDecision: 'deny',
+					permissionDecisionReason: 'Read gated',
+				},
+			);
+		});
+
 		test('AfterFileEdit runs only for edit tools', async () => {
 			const expected = { additionalContext: 'formatted' };
 			const { command, cleanup } = echoJsonCmd(expected);
@@ -1196,6 +1564,43 @@ suite('copilotPluginConverters', () => {
 			);
 		});
 
+		test('AfterFileEdit matcher skips when tool type does not match Write', async () => {
+			const { command, cleanup } = echoJsonCmd({ additionalContext: 'should not run' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'AfterFileEdit',
+				commands: [{ command, matcher: 'TabWrite' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'afterFileEdit',
+				customization: stubHookCustomization('AfterFileEdit'),
+			}]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.strictEqual(
+				await hooks.onPostToolUse!({ toolName: 'edit', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				undefined,
+			);
+		});
+
+		test('AfterFileEdit matcher runs for Write tool type', async () => {
+			const expected = { additionalContext: 'write matched' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'AfterFileEdit',
+				commands: [{ command, matcher: 'Write' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'afterFileEdit',
+				customization: stubHookCustomization('AfterFileEdit'),
+			}]);
+			const toolResult = { textResultForLlm: 'ok', resultType: 'success' as const };
+
+			assert.deepStrictEqual(
+				await hooks.onPostToolUse!({ toolName: 'edit', toolArgs: {}, toolResult, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
+				expected,
+			);
+		});
+
 		test('AfterAgentResponse wires onAgentStop and forwards block decisions', async () => {
 			const expected = { decision: 'block' as const, reason: 'continue reviewing' };
 			const { command, cleanup } = echoJsonCmd(expected);
@@ -1206,10 +1611,123 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), expected);
 		});
 
+		test('AfterAgentResponse matcher skips when value is not AgentResponse', async () => {
+			const { command, cleanup } = echoJsonCmd({ decision: 'block', reason: 'should not run' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'AfterAgentResponse',
+				commands: [{ command, matcher: 'SomethingElse' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'afterAgentResponse',
+				customization: stubHookCustomization('AfterAgentResponse'),
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.strictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), undefined);
+		});
+
+		test('AfterAgentResponse receives Cursor stdin text', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-after-response-text-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-after-response-text-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('AfterAgentResponse', `node ${scriptPath}`)], undefined, { responseText: 'done reviewing' });
+			await hooks.onAgentStop!({
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+				stopReason: 'end_turn',
+			}, { sessionId: 'test' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { text: string; hook_event_name: string };
+			assert.strictEqual(parsed.text, 'done reviewing');
+			assert.strictEqual(parsed.hook_event_name, 'afterAgentResponse');
+		});
+
+		test('AfterAgentResponse matcher runs for AgentResponse', async () => {
+			const expected = { decision: 'block' as const, reason: 'continue reviewing' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'AfterAgentResponse',
+				commands: [{ command, matcher: 'AgentResponse' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'afterAgentResponse',
+				customization: stubHookCustomization('AfterAgentResponse'),
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), expected);
+		});
+
 		test('Stop followup_message maps to onAgentStop block decision', async () => {
 			const { command, cleanup } = echoJsonCmd({ followup_message: 'keep going' });
 			disposables.add(toDisposable(() => cleanup()));
 			const hooks = toSdkHooks([makeHookGroup('Stop', command)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'keep going',
+			});
+		});
+
+		test('Cursor stop loop_limit 1 ignores a second followup_message', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'again' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'Stop',
+				commands: [{ command, loopLimit: 1 }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'stop',
+				customization: stubHookCustomization('Stop'),
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'again',
+			});
+			assert.strictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), undefined);
+		});
+
+		test('Stop matcher skips when value is not Stop', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'should not run' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'Stop',
+				commands: [{ command, matcher: 'SomethingElse' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'stop',
+				customization: stubHookCustomization('Stop'),
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.strictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), undefined);
+		});
+
+		test('Stop matcher runs for Stop', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'keep going' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'Stop',
+				commands: [{ command, matcher: 'Stop' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'stop',
+				customization: stubHookCustomization('Stop'),
+			}]);
 			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
 
 			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), {
@@ -1256,6 +1774,34 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('Cursor subagentStop loop_limit 1 ignores a second followup_message', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'retry' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'SubagentStop',
+				commands: [{ command, loopLimit: 1 }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'subagentStop',
+				customization: stubHookCustomization('SubagentStop'),
+			}]);
+			const input = {
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+				transcriptPath: '/tmp/t',
+				agentName: 'explore',
+				agentType: 'explore',
+				stopReason: 'end_turn' as const,
+				response: 'found auth',
+			};
+
+			assert.deepStrictEqual(await hooks.onSubagentStop!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'retry',
+			});
+			assert.strictEqual(await hooks.onSubagentStop!(input, { sessionId: 'test' }), undefined);
+		});
+
 		test('SubagentStart denies task tools via PreToolUse', async () => {
 			const { command, cleanup } = echoJsonCmd({
 				permission: 'deny',
@@ -1285,6 +1831,21 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(await hooks.onPreToolUse!(otherInput, { sessionId: 'test' }), undefined);
 		});
 
+		test('SubagentStart denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('not-json');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('SubagentStart', command)]);
+			const result = await hooks.onPreToolUse!({
+				toolName: 'task',
+				toolArgs: { description: 'Explore auth', subagent_type: 'explore' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
 		test('SubagentStart ask is treated as deny', async () => {
 			const { command, cleanup } = echoJsonCmd({ permission: 'ask', user_message: 'confirm first' });
 			disposables.add(toDisposable(() => cleanup()));
@@ -1303,7 +1864,80 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
-		test('WorkspaceOpen runs once at session start before SessionStart commands', async () => {
+		test('SubagentStart matcher skips non-matching subagent_type', async () => {
+			const { command, cleanup } = echoJsonCmd({
+				permission: 'deny',
+				user_message: 'explore|shell only',
+			});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'SubagentStart',
+				commands: [{ command, matcher: 'explore|shell' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'subagentStart',
+				customization: stubHookCustomization('SubagentStart'),
+			}]);
+			const explore = {
+				toolName: 'task',
+				toolArgs: { description: 'scan', subagent_type: 'explore' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			};
+			const general = {
+				toolName: 'task',
+				toolArgs: { description: 'write', subagent_type: 'generalPurpose' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			};
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(explore, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'explore|shell only',
+			});
+			assert.strictEqual(await hooks.onPreToolUse!(general, { sessionId: 'test' }), undefined);
+		});
+
+		test('SubagentStop matcher skips non-matching subagent_type', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'retry explore' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'SubagentStop',
+				commands: [{ command, matcher: 'explore' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'subagentStop',
+				customization: stubHookCustomization('SubagentStop'),
+			}]);
+			const exploreStop = {
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+				transcriptPath: '/tmp/transcript',
+				agentName: 'explore',
+				agentType: 'explore',
+				stopReason: 'end_turn' as const,
+				response: 'done',
+			};
+			const shellStop = {
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+				transcriptPath: '/tmp/transcript',
+				agentName: 'shell',
+				agentType: 'shell',
+				stopReason: 'end_turn' as const,
+				response: 'done',
+			};
+
+			assert.deepStrictEqual(await hooks.onSubagentStop!(exploreStop, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'retry explore',
+			});
+			assert.strictEqual(await hooks.onSubagentStop!(shellStop, { sessionId: 'test' }), undefined);
+		});
+
+		test('SessionStart does not run workspaceOpen before SessionStart commands', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
 			const logPath = `${dir}/vscode-test-workspace-open-${stamp}.log`;
@@ -1323,7 +1957,1081 @@ suite('copilotPluginConverters', () => {
 			]);
 			const input = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
 			await hooks.onSessionStart!(input, { sessionId: 'test' });
-			assert.strictEqual(readFileSync(logPath, 'utf8'), 'open\nstart\n');
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'start\n');
+		});
+
+		test('SessionStart maps Cursor additional_context onto Copilot additionalContext', async () => {
+			const { command, cleanup } = echoJsonCmd({ additional_context: 'Project uses pnpm workspaces.' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', command)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
+
+			assert.deepStrictEqual(await hooks.onSessionStart!(input, { sessionId: 'test' }), {
+				additionalContext: 'Project uses pnpm workspaces.',
+			});
+		});
+
+		test('SessionStart receives Cursor session_id stdin', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-session-start-stdin-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-session-start-stdin-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'sess-start-1',
+				source: 'startup',
+			}, { sessionId: 'sess-start-1' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as {
+				session_id: string;
+				is_background_agent: boolean;
+				sessionId: string;
+			};
+			assert.deepStrictEqual({
+				session_id: parsed.session_id,
+				is_background_agent: parsed.is_background_agent,
+				sessionId: parsed.sessionId,
+			}, {
+				session_id: 'sess-start-1',
+				is_background_agent: false,
+				sessionId: 'sess-start-1',
+			});
+		});
+
+		test('maps launch mode onto Cursor composer_mode', () => {
+			assert.strictEqual(toCursorComposerMode('vscode-ask', 'interactive'), 'ask');
+			assert.strictEqual(toCursorComposerMode(undefined, 'plan'), 'plan');
+			assert.strictEqual(toCursorComposerMode(undefined, 'interactive'), 'agent');
+			assert.strictEqual(toCursorComposerMode('custom-agent', 'autopilot'), 'agent');
+		});
+
+		test('SessionStart receives Cursor composer_mode stdin', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-composer-mode-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-composer-mode-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)], undefined, { composerMode: 'ask' });
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'sess-ask-1',
+				source: 'startup',
+			}, { sessionId: 'sess-ask-1' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { composer_mode: string };
+			assert.strictEqual(parsed.composer_mode, 'ask');
+		});
+
+		test('SessionStart receives Cursor common stdin model', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-common-model-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-common-model-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)], undefined, { model: 'gpt-5' });
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+				source: 'startup',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { model: string; conversation_id: string };
+			assert.strictEqual(parsed.model, 'gpt-5');
+			assert.strictEqual(parsed.conversation_id, 'conv-model');
+		});
+
+		test('PreToolUse receives Cursor common stdin model', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-model-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-model-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { model: 'claude-sonnet' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { model: string; hook_event_name: string };
+			assert.strictEqual(parsed.model, 'claude-sonnet');
+			assert.strictEqual(parsed.hook_event_name, 'preToolUse');
+		});
+
+		test('PreToolUse reads the current Cursor common stdin model', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-live-model-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-live-model-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').appendFileSync(${JSON.stringify(logPath)}, stdin + '\\n');
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let model = 'gpt-5';
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { model: () => model });
+			const input = {
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			};
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+			model = 'claude-sonnet';
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+
+			const models = readFileSync(logPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { model: string }).model);
+			assert.deepStrictEqual(models, ['gpt-5', 'claude-sonnet']);
+		});
+
+		test('PreToolUse receives Cursor common stdin generation_id', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-generation-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-generation-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { generationId: 'turn-9' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { generation_id: string };
+			assert.strictEqual(parsed.generation_id, 'turn-9');
+		});
+
+		test('PreToolUse reads the current Cursor common stdin generation_id', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-live-generation-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-live-generation-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').appendFileSync(${JSON.stringify(logPath)}, stdin + '\\n');
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let generationId = 'turn-1';
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { generationId: () => generationId });
+			const input = {
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			};
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+			generationId = 'turn-2';
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+
+			const ids = readFileSync(logPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { generation_id: string }).generation_id);
+			assert.deepStrictEqual(ids, ['turn-1', 'turn-2']);
+		});
+
+		test('PreToolUse receives Cursor common stdin transcript_path', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-transcript-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-transcript-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { transcriptPath: '/copilot-home/session-state/sess-1/events.jsonl' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { transcript_path: string };
+			assert.strictEqual(parsed.transcript_path, '/copilot-home/session-state/sess-1/events.jsonl');
+		});
+
+		test('PreToolUse receives Cursor common stdin model_id', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-model-id-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-model-id-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { model: 'claude-sonnet' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { model: string; model_id: string };
+			assert.strictEqual(parsed.model, 'claude-sonnet');
+			assert.strictEqual(parsed.model_id, 'claude-sonnet');
+		});
+
+		test('PreToolUse reads the current Cursor common stdin model_id', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-live-model-id-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-live-model-id-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').appendFileSync(${JSON.stringify(logPath)}, stdin + '\\n');
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let model = 'gpt-5';
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { model: () => model });
+			const input = {
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			};
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+			model = 'claude-sonnet';
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+
+			const ids = readFileSync(logPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { model_id: string }).model_id);
+			assert.deepStrictEqual(ids, ['gpt-5', 'claude-sonnet']);
+		});
+
+		test('maps picker config onto Cursor model_params', () => {
+			assert.deepStrictEqual(toCursorModelParams({
+				config: { thinkingLevel: 'high', contextSize: 1000000 },
+			}), [
+				{ id: 'thinking', value: 'true' },
+				{ id: 'effort', value: 'high' },
+				{ id: 'context', value: '1000000' },
+			]);
+			assert.deepStrictEqual(toCursorModelParams({
+				config: { reasoningEffort: 'none', contextTier: 'long_context' },
+			}), [
+				{ id: 'thinking', value: 'false' },
+				{ id: 'effort', value: 'none' },
+				{ id: 'context', value: 'long_context' },
+			]);
+			assert.strictEqual(toCursorModelParams({}), undefined);
+		});
+
+		test('PreToolUse receives Cursor common stdin model_params', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-model-params-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-model-params-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, {
+				modelParams: [
+					{ id: 'thinking', value: 'true' },
+					{ id: 'effort', value: 'high' },
+					{ id: 'context', value: '1000000' },
+				],
+			});
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { model_params: Array<{ id: string; value: string }> };
+			assert.deepStrictEqual(parsed.model_params, [
+				{ id: 'thinking', value: 'true' },
+				{ id: 'effort', value: 'high' },
+				{ id: 'context', value: '1000000' },
+			]);
+		});
+
+		test('PreToolUse reads the current Cursor common stdin model_params', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-live-model-params-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-live-model-params-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').appendFileSync(${JSON.stringify(logPath)}, stdin + '\\n');
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let modelParams = [{ id: 'effort', value: 'low' }];
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { modelParams: () => modelParams });
+			const input = {
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			};
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+			modelParams = [{ id: 'effort', value: 'high' }];
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+
+			const efforts = readFileSync(logPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { model_params: Array<{ id: string; value: string }> }).model_params[0].value);
+			assert.deepStrictEqual(efforts, ['low', 'high']);
+		});
+
+		test('PreToolUse receives Cursor common stdin user_email', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-user-email-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-user-email-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { userEmail: 'dev@example.com' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { user_email: string | null };
+			assert.strictEqual(parsed.user_email, 'dev@example.com');
+		});
+
+		test('PreToolUse sends Cursor common stdin user_email null when unavailable', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-user-email-null-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-user-email-null-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)]);
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { user_email: string | null };
+			assert.strictEqual(parsed.user_email, null);
+		});
+
+		test('PreToolUse reads the current Cursor common stdin user_email', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-live-user-email-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-live-user-email-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').appendFileSync(${JSON.stringify(logPath)}, stdin + '\\n');
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let userEmail: string | undefined = 'first@example.com';
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { userEmail: () => userEmail });
+			const input = {
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			};
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+			userEmail = 'second@example.com';
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+
+			const emails = readFileSync(logPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { user_email: string }).user_email);
+			assert.deepStrictEqual(emails, ['first@example.com', 'second@example.com']);
+		});
+
+		test('SessionStart receives Cursor common stdin fields', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-common-stdin-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-common-stdin-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws/common',
+				sessionId: 'conv-1',
+				source: 'startup',
+			}, { sessionId: 'conv-1' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as {
+				conversation_id: string;
+				hook_event_name: string;
+				cursor_version: string;
+				workspace_roots: string[];
+			};
+			assert.strictEqual(parsed.conversation_id, 'conv-1');
+			assert.strictEqual(parsed.hook_event_name, 'sessionStart');
+			assert.ok(typeof parsed.cursor_version === 'string' && parsed.cursor_version.length > 0);
+			assert.deepStrictEqual(parsed.workspace_roots, ['/ws/common']);
+		});
+
+		test('SessionStart sends every workspace root and does not run workspaceOpen', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const startScript = `${dir}/vscode-test-workspace-roots-start-${stamp}.cjs`;
+			const openScript = `${dir}/vscode-test-workspace-roots-open-${stamp}.cjs`;
+			const startLog = `${dir}/vscode-test-workspace-roots-start-${stamp}.log`;
+			const openLog = `${dir}/vscode-test-workspace-roots-open-${stamp}.log`;
+			const writeStdin = (logPath: string) => `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`;
+			writeFileSync(startScript, writeStdin(startLog));
+			writeFileSync(openScript, `require('fs').writeFileSync(${JSON.stringify(openLog)}, 'ran');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [startScript, openScript, startLog, openLog]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('WorkspaceOpen', `node ${openScript}`),
+				makeHookGroup('SessionStart', `node ${startScript}`),
+			], undefined, { workspaceRoots: ['/ws/primary', '/ws/extra'] });
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws/primary',
+				sessionId: 'conv-roots',
+				source: 'startup',
+			}, { sessionId: 'conv-roots' });
+			assert.throws(() => readFileSync(openLog, 'utf8'));
+			assert.deepStrictEqual((JSON.parse(readFileSync(startLog, 'utf8')) as { workspace_roots: string[] }).workspace_roots, ['/ws/primary', '/ws/extra']);
+		});
+
+		test('PreToolUse sends every workspace root on Cursor common stdin', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-workspace-roots-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-workspace-roots-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { workspaceRoots: ['/ws/primary', '/ws/extra'] });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/primary',
+				sessionId: 'conv-roots',
+			}, { sessionId: 'conv-roots' });
+			assert.deepStrictEqual((JSON.parse(readFileSync(logPath, 'utf8')) as { workspace_roots: string[] }).workspace_roots, ['/ws/primary', '/ws/extra']);
+		});
+
+		test('SessionStart joins additional_context from multiple commands', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const firstPath = `${dir}/vscode-test-session-start-ctx-a-${stamp}.js`;
+			const secondPath = `${dir}/vscode-test-session-start-ctx-b-${stamp}.js`;
+			writeFileSync(firstPath, `process.stdout.write(${JSON.stringify(JSON.stringify({ additional_context: 'First context.' }))});\n`);
+			writeFileSync(secondPath, `process.stdout.write(${JSON.stringify(JSON.stringify({ additionalContext: 'Second context.' }))});\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [firstPath, secondPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('SessionStart', `node ${firstPath}`),
+				makeHookGroup('SessionStart', `node ${secondPath}`),
+			]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
+
+			assert.deepStrictEqual(await hooks.onSessionStart!(input, { sessionId: 'test' }), {
+				additionalContext: 'First context.\n\nSecond context.',
+			});
+		});
+
+		test('Hook processes receive CURSOR_PROJECT_DIR from workingDirectory', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-project-dir-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-project-dir-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, [process.env.CURSOR_PROJECT_DIR || '', process.env.CLAUDE_PROJECT_DIR || ''].join('\\n'));\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), '/ws/my-project\n/ws/my-project');
+		});
+
+		test('Plugin hook processes receive CURSOR_PLUGIN_ROOT from the plugin install directory', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-plugin-root-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-plugin-root-${stamp}.log`;
+			const pluginRoot = '/plugins/example';
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([{
+				...makeHookGroup('SessionStart', `node ${scriptPath}`),
+				commands: [{ command: `node ${scriptPath}`, env: { PLUGIN_ROOT: pluginRoot, CURSOR_PLUGIN_ROOT: pluginRoot } }],
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), pluginRoot);
+		});
+
+		test('Plugin stop hook processes run from the workspace root', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const pluginDir = `${dir}/vscode-test-plugin-stop-cwd-plugin-${stamp}`;
+			const workspaceDir = `${dir}/vscode-test-plugin-stop-cwd-ws-${stamp}`;
+			mkdirSync(pluginDir, { recursive: true });
+			mkdirSync(workspaceDir, { recursive: true });
+			const scriptPath = `${pluginDir}/log-cwd.cjs`;
+			const logPath = `${workspaceDir}/cwd.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.cwd());\n`);
+			disposables.add(toDisposable(() => {
+				try { rmSync(pluginDir, { recursive: true, force: true }); } catch { /* ignore */ }
+				try { rmSync(workspaceDir, { recursive: true, force: true }); } catch { /* ignore */ }
+			}));
+			const hooks = toSdkHooks([{
+				type: 'Stop',
+				originalId: 'stop',
+				uri: URI.file(`${pluginDir}/hooks.json`),
+				customization: stubHookCustomization('Stop'),
+				commands: [{
+					command: `node ${scriptPath}`,
+					cwd: URI.file(pluginDir),
+					env: { PLUGIN_ROOT: pluginDir, CURSOR_PLUGIN_ROOT: pluginDir },
+				}],
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: workspaceDir, sessionId: 'test', stopReason: 'end_turn' };
+			await hooks.onAgentStop!(input, { sessionId: 'test' });
+			assertSameRealPath(readFileSync(logPath, 'utf8'), workspaceDir);
+		});
+
+		test('Plugin subagentStop hook processes run from the workspace root', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const pluginDir = `${dir}/vscode-test-plugin-subagent-stop-cwd-plugin-${stamp}`;
+			const workspaceDir = `${dir}/vscode-test-plugin-subagent-stop-cwd-ws-${stamp}`;
+			mkdirSync(pluginDir, { recursive: true });
+			mkdirSync(workspaceDir, { recursive: true });
+			const scriptPath = `${pluginDir}/log-cwd.cjs`;
+			const logPath = `${workspaceDir}/cwd.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.cwd());\n`);
+			disposables.add(toDisposable(() => {
+				try { rmSync(pluginDir, { recursive: true, force: true }); } catch { /* ignore */ }
+				try { rmSync(workspaceDir, { recursive: true, force: true }); } catch { /* ignore */ }
+			}));
+			const hooks = toSdkHooks([{
+				type: 'SubagentStop',
+				originalId: 'subagentStop',
+				uri: URI.file(`${pluginDir}/hooks.json`),
+				customization: stubHookCustomization('SubagentStop'),
+				commands: [{
+					command: `node ${scriptPath}`,
+					cwd: URI.file(pluginDir),
+					env: { PLUGIN_ROOT: pluginDir, CURSOR_PLUGIN_ROOT: pluginDir },
+				}],
+			}]);
+			const input = {
+				timestamp: new Date(0),
+				workingDirectory: workspaceDir,
+				sessionId: 'test',
+				transcriptPath: '/tmp/t',
+				agentName: 'explore',
+				agentType: 'explore',
+				stopReason: 'end_turn' as const,
+				response: 'found auth',
+			};
+			await hooks.onSubagentStop!(input, { sessionId: 'test' });
+			assertSameRealPath(readFileSync(logPath, 'utf8'), workspaceDir);
+		});
+
+		test('Plugin hook processes run from the plugin install directory', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const pluginDir = `${dir}/vscode-test-plugin-hook-cwd-${stamp}`;
+			const scriptPath = `${pluginDir}/log-cwd.cjs`;
+			const logPath = `${pluginDir}/cwd.log`;
+			mkdirSync(pluginDir, { recursive: true });
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.cwd());\n`);
+			disposables.add(toDisposable(() => {
+				try { rmSync(pluginDir, { recursive: true, force: true }); } catch { /* ignore */ }
+			}));
+			const hooks = toSdkHooks([{
+				...makeHookGroup('SessionStart', `node ${scriptPath}`),
+				commands: [{ command: `node ${scriptPath}`, cwd: URI.file(pluginDir) }],
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assertSameRealPath(readFileSync(logPath, 'utf8'), pluginDir);
+		});
+
+		test('Project hook processes omit CURSOR_PLUGIN_ROOT', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-plugin-root-omit-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-plugin-root-omit-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_PLUGIN_ROOT') ? 'set' : 'unset');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'unset');
+		});
+
+		test('Hook processes receive CURSOR_TRANSCRIPT_PATH from stdin transcript_path', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-transcript-env-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-transcript-env-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_TRANSCRIPT_PATH || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { transcriptPath: '/copilot-home/session-state/sess-1/events.jsonl' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), '/copilot-home/session-state/sess-1/events.jsonl');
+		});
+
+		test('Hook processes receive CURSOR_USER_EMAIL from stdin user_email', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-user-email-env-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-user-email-env-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_USER_EMAIL || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { userEmail: 'dev@example.com' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'dev@example.com');
+		});
+
+		test('Hook processes omit CURSOR_USER_EMAIL when stdin user_email is null', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-user-email-env-null-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-user-email-env-null-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_USER_EMAIL') ? 'set' : 'unset');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)]);
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'unset');
+		});
+
+		test('maps remote Agent Host connections onto Cursor remote workspaces', () => {
+			assert.strictEqual(isCursorRemoteConnectionKind('ssh'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('wsl'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('dev_container'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('remote_extension_host'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('dev_tunnel'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('local'), false);
+			assert.strictEqual(isCursorRemoteConnectionKind(undefined), false);
+		});
+
+		test('SessionStart does not run workspaceOpen hooks', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-workspace-open-session-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-workspace-open-session-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, 'ran');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('WorkspaceOpen', `node ${scriptPath}`)]);
+			await hooks.onSessionStart?.({
+				timestamp: new Date(0),
+				workingDirectory: '/ws/open',
+				sessionId: 'conv-open',
+				source: 'startup',
+			}, { sessionId: 'conv-open' });
+			assert.throws(() => readFileSync(logPath, 'utf8'));
+		});
+
+		test('SessionStart reads a live CURSOR_CODE_REMOTE getter', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const startScript = `${dir}/vscode-test-cursor-code-remote-start-${stamp}.cjs`;
+			const startLog = `${dir}/vscode-test-cursor-code-remote-start-${stamp}.log`;
+			writeFileSync(startScript, `require('fs').writeFileSync(${JSON.stringify(startLog)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [startScript, startLog]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let codeRemote = true;
+			const hooks = toSdkHooks([
+				makeHookGroup('SessionStart', `node ${startScript}`),
+			], undefined, { codeRemote: () => codeRemote });
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+				source: 'startup',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(startLog, 'utf8'), 'true');
+			codeRemote = false;
+		});
+
+		test('Hook processes receive CURSOR_CODE_REMOTE in a remote workspace', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-code-remote-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-code-remote-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { codeRemote: true });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'true');
+		});
+
+		test('Hook processes omit CURSOR_CODE_REMOTE for a local workspace', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-code-remote-local-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-code-remote-local-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_CODE_REMOTE') ? 'set' : 'unset');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)]);
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'unset');
+		});
+
+		test('Hook processes receive CURSOR_VERSION from product version', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-version-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-version-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_VERSION || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+				source: 'startup',
+			}, { sessionId: 'test' });
+			const version = readFileSync(logPath, 'utf8');
+			assert.ok(version.trim().length > 0, 'CURSOR_VERSION should be non-empty');
+			assert.match(version, /^\d+\.\d+/);
+		});
+
+		test('SessionEnd receives Cursor session_id reason duration_ms stdin', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const startPath = `${dir}/vscode-test-session-end-stdin-start-${stamp}.js`;
+			const endPath = `${dir}/vscode-test-session-end-stdin-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-session-end-stdin-${stamp}.log`;
+			writeFileSync(startPath, `process.stdout.write('{}');\n`);
+			writeFileSync(endPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [startPath, endPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('SessionStart', `node ${startPath}`),
+				makeHookGroup('SessionEnd', `node ${endPath}`),
+			]);
+			await hooks.onSessionStart!({
+				timestamp: new Date(1_000),
+				workingDirectory: '/ws',
+				sessionId: 'sess-1',
+				source: 'startup',
+			}, { sessionId: 'sess-1' });
+			await hooks.onSessionEnd!({
+				timestamp: new Date(6_000),
+				workingDirectory: '/ws',
+				sessionId: 'sess-1',
+				reason: 'complete',
+				finalMessage: 'done',
+			}, { sessionId: 'sess-1' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as {
+				session_id: string;
+				reason: string;
+				duration_ms: number;
+				final_status: string;
+				is_background_agent: boolean;
+			};
+			assert.deepStrictEqual({
+				session_id: parsed.session_id,
+				reason: parsed.reason,
+				duration_ms: parsed.duration_ms,
+				final_status: parsed.final_status,
+				is_background_agent: parsed.is_background_agent,
+			}, {
+				session_id: 'sess-1',
+				reason: 'completed',
+				duration_ms: 5_000,
+				final_status: 'done',
+				is_background_agent: false,
+			});
+		});
+
+		test('SessionStart env is available to subsequent hooks', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const startPath = `${dir}/vscode-test-session-start-env-${stamp}.js`;
+			const endPath = `${dir}/vscode-test-session-end-env-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-session-end-env-log-${stamp}.log`;
+			writeFileSync(startPath, `process.stdout.write(${JSON.stringify(JSON.stringify({ env: { NEXUS_HOOK_SESSION: 'from-session-start' } }))});\n`);
+			// .cjs: package.json is "type":"module", so bare .js scripts cannot use require().
+			writeFileSync(endPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.NEXUS_HOOK_SESSION || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [startPath, endPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('SessionStart', `node ${startPath}`),
+				makeHookGroup('SessionEnd', `node ${endPath}`),
+			]);
+			const startInput = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(startInput, { sessionId: 'test' });
+
+			const endInput = {
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+				reason: 'user_exit' as const,
+			};
+			await hooks.onSessionEnd!(endInput, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'from-session-start');
 		});
 	});
 

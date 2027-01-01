@@ -517,6 +517,12 @@ suite('pluginParsers', () => {
 
 			assert.strictEqual(IParsedHookCommand.isEquals(left, right), false);
 		});
+
+		test('returns false when failClosed differs', () => {
+			const left: IParsedHookCommand = { command: 'echo hi', failClosed: true };
+			const right: IParsedHookCommand = { command: 'echo hi' };
+			assert.strictEqual(IParsedHookCommand.isEquals(left, right), false);
+		});
 	});
 
 	suite('toParsedAgent / toParsedSkill', () => {
@@ -673,7 +679,7 @@ suite('pluginParsers', () => {
 						type: 'PostToolUse',
 						commands: [{
 							command: `echo ${pluginFsPath}`,
-							env: { PLUGIN_ROOT: pluginFsPath },
+							env: { PLUGIN_ROOT: pluginFsPath, CURSOR_PLUGIN_ROOT: pluginFsPath },
 						}],
 					}],
 				});
@@ -723,6 +729,29 @@ suite('pluginParsers', () => {
 					skills: ['core', 'extra'],
 					mcpServers: ['custom'],
 				});
+			});
+
+			test('defaults plugin hook cwd to the plugin install directory', async () => {
+				await write('/plugins/example/plugin.json', JSON.stringify({
+					$schema: AGENT_PLUGIN_SCHEMA,
+					name: 'example',
+					extensions: {
+						'com.github.copilot': {
+							hooks: {
+								SessionStart: [
+									{ type: 'command', command: 'echo start' },
+									{ type: 'command', command: 'echo nested', cwd: 'scripts' },
+								],
+							},
+						},
+					},
+				}));
+
+				const plugin = await parse();
+				assert.deepStrictEqual(
+					plugin.hooks.flatMap(group => group.commands).map(command => command.cwd?.path),
+					['/plugins/example', '/plugins/example/scripts'],
+				);
 			});
 
 			test('reads inline Copilot extension hooks and MCP servers', async () => {
@@ -988,7 +1017,48 @@ suite('pluginParsers', () => {
 				{ type: 'AfterFileEdit', originalId: 'afterFileEdit', commands: ['echo edit'] },
 				{ type: 'AfterAgentResponse', originalId: 'afterAgentResponse', commands: ['echo response'] },
 				{ type: 'WorkspaceOpen', originalId: 'workspaceOpen', commands: ['echo open'] },
+				{ type: 'AfterAgentThought', originalId: 'afterAgentThought', commands: ['echo thought'] },
 			]);
+		});
+
+		test('preserves Cursor failClosed on beforeShellExecution commands', () => {
+			const groups = parse({
+				hooks: {
+					beforeShellExecution: [{ command: 'echo gate', failClosed: true }],
+				},
+			});
+			assert.strictEqual(groups.length, 1);
+			assert.strictEqual(groups[0].type, 'BeforeShellExecution');
+			assert.strictEqual(groups[0].commands[0].command, 'echo gate');
+			assert.strictEqual(groups[0].commands[0].failClosed, true);
+		});
+
+		test('preserves Cursor loop_limit on stop commands', () => {
+			const groups = parse({
+				hooks: {
+					stop: [{ command: 'echo stop', loop_limit: 2 }, { command: 'echo uncapped', loop_limit: null }],
+				},
+			});
+			assert.strictEqual(groups[0].commands[0].loopLimit, 2);
+			assert.strictEqual(groups[0].commands[1].loopLimit, null);
+		});
+
+		test('preserves Cursor matcher on beforeShellExecution commands', () => {
+			const groups = parse({
+				hooks: {
+					beforeShellExecution: [{ command: 'echo gate', matcher: 'curl|wget|nc ' }],
+				},
+			});
+			assert.strictEqual(groups[0].commands[0].matcher, 'curl|wget|nc ');
+		});
+
+		test('propagates nested Claude matcher onto extracted commands', () => {
+			const groups = parse({
+				hooks: {
+					PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo run' }] }],
+				},
+			});
+			assert.strictEqual(groups[0].commands[0].matcher, 'Bash');
 		});
 
 		test('recognizes a userPromptTransformed-only hook file', () => {

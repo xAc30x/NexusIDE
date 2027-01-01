@@ -1027,6 +1027,8 @@ export const IAgentService = createDecorator<IAgentService>('agentService');
  */
 export interface IAgentServiceCreateSessionConfig extends IAgentCreateSessionConfig {
 	readonly legacyChatUris: boolean | undefined;
+	/** Creating client's telemetry, including connection kind for Cursor {@code CURSOR_CODE_REMOTE} before the first turn. */
+	readonly clientTelemetryContext?: IAgentHostClientTelemetryContext;
 }
 
 export interface IAgentService {
@@ -1065,11 +1067,12 @@ export interface IAgentService {
 	/** Removes a recorded artifact or reference, awaiting host metadata persistence, and resolves to the entry it removed, if any. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<ISessionArtifact | undefined>;
 	/** One-shot Tab ghost-text completion (prefix/suffix → insertText). */
-	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
+	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string; readonly workspaceRoots?: readonly string[] }, token?: CancellationToken, connectionKind?: string): Promise<{ readonly insertText?: string }>;
 	/** Notify the host that Tab accepted an insert (Cursor afterTabFileEdit). */
 	reportTabFileEdit?(request: {
 		readonly resource: string;
 		readonly workspaceFolder?: string;
+		readonly workspaceRoots?: readonly string[];
 		readonly edits: readonly {
 			readonly old_string: string;
 			readonly new_string: string;
@@ -1082,7 +1085,9 @@ export interface IAgentService {
 			readonly old_line: string;
 			readonly new_line: string;
 		}[];
-	}): Promise<void>;
+	}, connectionKind?: string): Promise<void>;
+	/** Notify the host that the IDE opened a workspace (Cursor workspaceOpen). */
+	notifyWorkspaceOpen?(request: { readonly workspaceRoots: readonly string[] }, connectionKind?: string): Promise<void>;
 	/** One-shot Ctrl+K inline edit (prompt → model reply text). */
 	requestInlineEdit?(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }>;
 	/** Stops a chat's background work entry. Resolves false when it had already finished or is not tracked. */
@@ -1538,11 +1543,12 @@ export interface IAgentConnection {
 	/** Requires the VS Code artifact removal capability advertised by initialize. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<void>;
 	/** Requires the VS Code Tab completion capability advertised by initialize. */
-	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
+	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string; readonly workspaceRoots?: readonly string[] }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
 	/** Requires the VS Code Tab completion capability; fires Cursor afterTabFileEdit on the host. */
 	reportTabFileEdit?(request: {
 		readonly resource: string;
 		readonly workspaceFolder?: string;
+		readonly workspaceRoots?: readonly string[];
 		readonly edits: readonly {
 			readonly old_string: string;
 			readonly new_string: string;
@@ -1556,6 +1562,8 @@ export interface IAgentConnection {
 			readonly new_line: string;
 		}[];
 	}): Promise<void>;
+	/** Requires the VS Code Cursor workspaceOpen capability advertised by initialize. */
+	notifyWorkspaceOpen?(request: { readonly workspaceRoots: readonly string[] }): Promise<void>;
 	/** Requires the VS Code inline edit capability advertised by initialize. */
 	requestInlineEdit?(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }>;
 	/** Only for background work whose `_meta` the host marked stoppable. Resolves false when it had already finished. */

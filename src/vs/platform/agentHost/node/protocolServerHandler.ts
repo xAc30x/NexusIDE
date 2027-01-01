@@ -55,7 +55,7 @@ import { isManagedSettingsPermissions } from '../common/agentHostManagedSettings
 import { isAnnotationsUri } from '../common/annotationsUri.js';
 import { hasChangesetPath } from '../common/changesetUri.js';
 import { type IAgentService } from '../common/agentService.js';
-import { AgentHostChatStateFileCapabilityMetaKey, AcknowledgeAutomationDeletionExtensionMethod, acknowledgeAutomationDeletionParamsValidator, CancelWorktreeDiskUsageExtensionMethod, cancelWorktreeDiskUsageParamsValidator, MeasureWorktreeDiskUsageExtensionMethod, measureWorktreeDiskUsageParamsValidator, MoveAgentHostSessionExtensionMethod, moveSessionParamsValidator, SetChatWorkspaceExtensionMethod, setChatWorkspaceParamsValidator, CompleteSavedChatContinuationExtensionMethod, completeSavedChatContinuationParamsValidator, CancelAgentHostDebugLogsExtensionMethod, ClaimAgentHostDetachedWorktreeExtensionMethod, collectAgentHostDebugLogsParamsValidator, CollectAgentHostDebugLogsExtensionMethod, CreateAgentHostDetachedWorktreeExtensionMethod, DeleteAgentHostDetachedWorktreeExtensionMethod, getAgentHostExtensionInitializeResultMeta, GetAgentHostSessionStateFileExtensionMethod, ImportSessionExtensionMethod, importSessionParamsValidator, ListAgentExtensionsExtensionMethod, listAgentExtensionsParamsValidator, ReadAgentHostDebugLogsChunkExtensionMethod, ReconcileAgentHostDetachedWorktreesExtensionMethod, RemoveSessionArtifactExtensionMethod, removeSessionArtifactParamsValidator, RequestInlineEditExtensionMethod, requestInlineEditParamsValidator, RequestTabCompletionExtensionMethod, requestTabCompletionParamsValidator, ReportTabFileEditExtensionMethod, reportTabFileEditParamsValidator, ReportAgentHostFirstResponseExtensionMethod, ReportChatUserInteractionExtensionMethod, RequestAgentHostMcpAuthenticationExtensionMethod, RequestAgentHostWorkspaceTrustExtensionMethod, SetAgentExtensionEnabledExtensionMethod, setAgentExtensionEnabledParamsValidator, SetAgentHostDetachedWorktreeArchivedExtensionMethod, StopBackgroundWorkExtensionMethod, stopBackgroundWorkParamsValidator, AnswerShellAuthenticationExtensionMethod, answerShellAuthenticationParamsValidator, type IAgentHostExtensionInitializeResult, type IAgentHostExtensionServerCommandMap, type IAgentHostMcpAuthenticationRequest, type IAgentHostWorkspaceTrustRequest, ReadSavedChatExtensionMethod, readSavedChatParamsValidator, ArtifactIntegrationExtensionMethod, ArtifactIntegrationUpdateNotification, ClientArtifactIntegrationExtensionMethod, DeleteAutomationExtensionMethod, deleteAutomationParamsValidator, RegisterGitHubEnvironmentExtensionMethod, registerGitHubEnvironmentParamsValidator, UnregisterGitHubEnvironmentExtensionMethod, unregisterGitHubEnvironmentParamsValidator, type IAgentHostGitHubEnvironmentRegistration, GitHubEnvironmentChangedNotification, type IAgentHostExtensionInitializeResultMeta } from '../common/agentHostExtensionProtocol.js';
+import { AgentHostChatStateFileCapabilityMetaKey, AcknowledgeAutomationDeletionExtensionMethod, acknowledgeAutomationDeletionParamsValidator, CancelWorktreeDiskUsageExtensionMethod, cancelWorktreeDiskUsageParamsValidator, MeasureWorktreeDiskUsageExtensionMethod, measureWorktreeDiskUsageParamsValidator, MoveAgentHostSessionExtensionMethod, moveSessionParamsValidator, SetChatWorkspaceExtensionMethod, setChatWorkspaceParamsValidator, CompleteSavedChatContinuationExtensionMethod, completeSavedChatContinuationParamsValidator, CancelAgentHostDebugLogsExtensionMethod, ClaimAgentHostDetachedWorktreeExtensionMethod, collectAgentHostDebugLogsParamsValidator, CollectAgentHostDebugLogsExtensionMethod, CreateAgentHostDetachedWorktreeExtensionMethod, DeleteAgentHostDetachedWorktreeExtensionMethod, getAgentHostExtensionInitializeResultMeta, GetAgentHostSessionStateFileExtensionMethod, ImportSessionExtensionMethod, importSessionParamsValidator, ListAgentExtensionsExtensionMethod, listAgentExtensionsParamsValidator, ReadAgentHostDebugLogsChunkExtensionMethod, ReconcileAgentHostDetachedWorktreesExtensionMethod, RemoveSessionArtifactExtensionMethod, removeSessionArtifactParamsValidator, RequestInlineEditExtensionMethod, requestInlineEditParamsValidator, RequestTabCompletionExtensionMethod, requestTabCompletionParamsValidator, ReportTabFileEditExtensionMethod, reportTabFileEditParamsValidator, NotifyWorkspaceOpenExtensionMethod, notifyWorkspaceOpenParamsValidator, ReportAgentHostFirstResponseExtensionMethod, ReportChatUserInteractionExtensionMethod, RequestAgentHostMcpAuthenticationExtensionMethod, RequestAgentHostWorkspaceTrustExtensionMethod, SetAgentExtensionEnabledExtensionMethod, setAgentExtensionEnabledParamsValidator, SetAgentHostDetachedWorktreeArchivedExtensionMethod, StopBackgroundWorkExtensionMethod, stopBackgroundWorkParamsValidator, AnswerShellAuthenticationExtensionMethod, answerShellAuthenticationParamsValidator, type IAgentHostExtensionInitializeResult, type IAgentHostExtensionServerCommandMap, type IAgentHostMcpAuthenticationRequest, type IAgentHostWorkspaceTrustRequest, ReadSavedChatExtensionMethod, readSavedChatParamsValidator, ArtifactIntegrationExtensionMethod, ArtifactIntegrationUpdateNotification, ClientArtifactIntegrationExtensionMethod, DeleteAutomationExtensionMethod, deleteAutomationParamsValidator, RegisterGitHubEnvironmentExtensionMethod, registerGitHubEnvironmentParamsValidator, UnregisterGitHubEnvironmentExtensionMethod, unregisterGitHubEnvironmentParamsValidator, type IAgentHostGitHubEnvironmentRegistration, GitHubEnvironmentChangedNotification, type IAgentHostExtensionInitializeResultMeta } from '../common/agentHostExtensionProtocol.js';
 import { CleanupManagedWorktreeExtensionMethod, cleanupManagedWorktreeParamsValidator, ListManagedWorktreesExtensionMethod, listManagedWorktreesParamsValidator, PrepareSessionWorktreeCleanupExtensionMethod, prepareSessionWorktreeCleanupParamsValidator, SessionWorktreeCleanupExtensionMethod, sessionWorktreeCleanupParamsValidator } from '../common/agentHostWorktreeCleanup.js';
 import { AgentHostWorktreeCleanupCapabilityMetaKey, ForceWorktreeCleanupCapabilityMetaKey, ManagedWorktreesCapabilityMetaKey, PrepareSessionWorktreeCleanupCapabilityMetaKey } from '../common/meta/agentHostWorktreeCleanupMeta.js';
 import { savedChatToDto } from '../common/agentHostSavedChat.js';
@@ -2529,6 +2529,7 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 					} : {}),
 					progressToken: params.progressToken,
 					...(this._config.scopedRelayCredentials ? { credentials: this._getScopedAuthentication(_client) } : {}),
+					clientTelemetryContext: _client.telemetryContext,
 				});
 			} catch (err) {
 				if (err instanceof ProtocolError || getErrorCode(err) === 'policyResolutionFailed') {
@@ -2629,12 +2630,10 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 				URI.parse(params.chat),
 				options,
 				this._config.scopedRelayCredentials ? this._getScopedAuthentication(_client) : undefined,
-				params.initialMessage === undefined
-					? undefined
-					: {
-						clientId: _client.clientId,
-						telemetryContext: _client.telemetryContext,
-					},
+				{
+					clientId: _client.clientId,
+					telemetryContext: _client.telemetryContext,
+				},
 			);
 			await (workspace !== undefined ? withChatWorkspaceErrors(create) : create());
 			return null;
@@ -3813,7 +3812,7 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 		}
 	}
 
-	private _handleRequestTabCompletionRequest(params: unknown): Promise<unknown> | undefined {
+	private _handleRequestTabCompletionRequest(params: unknown, connectionKind?: string): Promise<unknown> | undefined {
 		if (!this._agentService.requestTabCompletion) {
 			return undefined;
 		}
@@ -3821,10 +3820,10 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 		if (validated.error) {
 			return Promise.reject(new ProtocolError(JsonRpcErrorCodes.InvalidParams, validated.error.message));
 		}
-		return this._agentService.requestTabCompletion(validated.content);
+		return this._agentService.requestTabCompletion(validated.content, undefined, connectionKind);
 	}
 
-	private _handleReportTabFileEditRequest(params: unknown): Promise<unknown> | undefined {
+	private _handleReportTabFileEditRequest(params: unknown, connectionKind?: string): Promise<unknown> | undefined {
 		if (!this._agentService.reportTabFileEdit) {
 			return undefined;
 		}
@@ -3832,7 +3831,18 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 		if (validated.error) {
 			return Promise.reject(new ProtocolError(JsonRpcErrorCodes.InvalidParams, validated.error.message));
 		}
-		return this._agentService.reportTabFileEdit(validated.content);
+		return this._agentService.reportTabFileEdit(validated.content, connectionKind);
+	}
+
+	private _handleNotifyWorkspaceOpenRequest(params: unknown, connectionKind?: string): Promise<unknown> | undefined {
+		if (!this._agentService.notifyWorkspaceOpen) {
+			return undefined;
+		}
+		const validated = notifyWorkspaceOpenParamsValidator.validate(params);
+		if (validated.error) {
+			return Promise.reject(new ProtocolError(JsonRpcErrorCodes.InvalidParams, validated.error.message));
+		}
+		return this._agentService.notifyWorkspaceOpen(validated.content, connectionKind);
 	}
 
 	private _handleRequestInlineEditRequest(params: unknown): Promise<unknown> | undefined {
@@ -4366,10 +4376,13 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 			return this._handleRemoveSessionArtifactRequest(params);
 		}
 		if (method === RequestTabCompletionExtensionMethod) {
-			return this._handleRequestTabCompletionRequest(params);
+			return this._handleRequestTabCompletionRequest(params, client.telemetryContext.connectionKind);
 		}
 		if (method === ReportTabFileEditExtensionMethod) {
-			return this._handleReportTabFileEditRequest(params);
+			return this._handleReportTabFileEditRequest(params, client.telemetryContext.connectionKind);
+		}
+		if (method === NotifyWorkspaceOpenExtensionMethod) {
+			return this._handleNotifyWorkspaceOpenRequest(params, client.telemetryContext.connectionKind);
 		}
 		if (method === RequestInlineEditExtensionMethod) {
 			return this._handleRequestInlineEditRequest(params);

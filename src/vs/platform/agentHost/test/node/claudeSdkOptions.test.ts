@@ -316,6 +316,26 @@ suite('claudeSdkOptions / buildOptions plugins projection', () => {
 		});
 	});
 
+	test('UserPromptSubmit can block a Cursor beforeSubmitPrompt deny', async () => {
+		const opts = await buildOptions({
+			...input(undefined),
+			onUserPromptSubmit: prompt => prompt === 'sk-live-secret'
+				? { decision: 'block', reason: 'Prompt looks like a secret' }
+				: { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'ok' } },
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.UserPromptSubmit?.[0].hooks[0];
+		assert.deepStrictEqual(await hook?.({
+			hook_event_name: 'UserPromptSubmit',
+			prompt: 'sk-live-secret',
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+		}, undefined, { signal: new AbortController().signal }), {
+			decision: 'block',
+			reason: 'Prompt looks like a secret',
+		});
+	});
+
 	test('PreToolUse projects a host runtime restriction', async () => {
 		const opts = await buildOptions({
 			...input(undefined),
@@ -339,6 +359,94 @@ suite('claudeSdkOptions / buildOptions plugins projection', () => {
 			continue: false,
 			stopReason: 'Bash:{"command":"gh pr merge"}',
 		});
+	});
+
+	test('PreCompact projects an observational Cursor preCompact hook', async () => {
+		let seenTrigger: string | undefined;
+		const opts = await buildOptions({
+			...input(undefined),
+			onPreCompact: trigger => {
+				seenTrigger = trigger;
+			},
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.PreCompact?.[0].hooks[0];
+		assert.ok(hook);
+		assert.deepStrictEqual(await hook({
+			hook_event_name: 'PreCompact',
+			trigger: 'auto',
+			custom_instructions: null,
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+		}, undefined, { signal: new AbortController().signal }), {});
+		assert.strictEqual(seenTrigger, 'auto');
+	});
+
+	test('Stop projects an observational Cursor stop hook', async () => {
+		let seen: { stopHookActive: boolean; lastAssistantMessage?: string } | undefined;
+		const opts = await buildOptions({
+			...input(undefined),
+			onStop: (stopHookActive, lastAssistantMessage) => {
+				seen = { stopHookActive, lastAssistantMessage };
+			},
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.Stop?.[0].hooks[0];
+		assert.ok(hook);
+		assert.deepStrictEqual(await hook({
+			hook_event_name: 'Stop',
+			stop_hook_active: false,
+			last_assistant_message: 'done',
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+		}, undefined, { signal: new AbortController().signal }), {});
+		assert.deepStrictEqual(seen, { stopHookActive: false, lastAssistantMessage: 'done' });
+	});
+
+	test('PostToolUse projects an observational afterShellExecution hook', async () => {
+		let seen: { toolName: string; response: unknown; durationMs?: number } | undefined;
+		const opts = await buildOptions({
+			...input(undefined),
+			onPostToolUse: (toolName, _toolInput, response, durationMs) => {
+				seen = { toolName, response, durationMs };
+			},
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.PostToolUse?.[0].hooks[0];
+		assert.ok(hook);
+		assert.deepStrictEqual(await hook({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'echo hello' },
+			tool_response: 'hello\n',
+			tool_use_id: 'tool-1',
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+			duration_ms: 12,
+		}, undefined, { signal: new AbortController().signal }), {});
+		assert.deepStrictEqual(seen, { toolName: 'Bash', response: 'hello\n', durationMs: 12 });
+	});
+
+	test('PreToolUse forwards tool_use_id to the host restriction', async () => {
+		let seenToolUseId: string | undefined;
+		const opts = await buildOptions({
+			...input(undefined),
+			onPreToolUse: (_toolName, _toolInput, toolUseId) => {
+				seenToolUseId = toolUseId;
+				return {};
+			},
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.PreToolUse?.[0].hooks[0];
+		await hook?.({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Task',
+			tool_input: { description: 'Count files', subagent_type: 'Explore' },
+			tool_use_id: 'tool-task',
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+		}, undefined, { signal: new AbortController().signal });
+		assert.strictEqual(seenToolUseId, 'tool-task');
 	});
 
 	test('PreToolUse awaits an async host restriction', async () => {

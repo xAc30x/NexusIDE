@@ -48,6 +48,7 @@ import { IProductService } from '../../../product/common/productService.js';
 import { FileService } from '../../../files/common/fileService.js';
 import { IFileService } from '../../../files/common/files.js';
 import { createInMemoryFileService } from '../../../files/test/common/inMemoryFileService.js';
+import { claudeSessionTranscriptPath } from '../../node/claude/claudeCursorSessionStartHooks.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { INativeEnvironmentService } from '../../../environment/common/environment.js';
 import { AgentPermissionKind, AgentChatMigrationDeferred, IActiveClient, IAgent, IAgentChatContext, IAgentChatDataChange, IAgentChatMetadata, IAgentCreateChatOptions, IAgentCreateChatResult, IAgentCreateSessionConfig, IAgentCreateSessionResult, IAgentMaterializeChatEvent, IAgentSpawnChatEvent, AgentSession, AgentSignal, GITHUB_COPILOT_PROTECTED_RESOURCE, fixedChatOwnerRef } from '../../common/agent.js';
@@ -439,6 +440,7 @@ class FakeCopilotApiService implements ICopilotApiService {
 	utilityChatCompletion(): Promise<never> { throw new Error('not used in ClaudeAgent tests'); }
 	resolveRestrictedTelemetryContext() { return Promise.resolve({ restrictedTelemetryEnabled: false, trackingId: undefined, telemetryEndpoint: undefined }); }
 	resolveApiEndpoint() { return Promise.resolve('https://api.githubcopilot.com'); }
+	resolveUserEmail?: (githubToken: string) => Promise<string | undefined>;
 }
 
 const FakeProductService: IProductService = {
@@ -4149,6 +4151,142 @@ suite('ClaudeAgent', () => {
 		});
 	});
 
+	test('thinking block stop fires Cursor afterAgentThought with aggregated text', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/thought-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('thought-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterAgentThought: [{ command: 'node thought-hook.cjs' }] },
+		}), 'utf8');
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		const sessionId = created.sdkSessionId;
+		sdk.nextQueryMessages = [
+			makeSystemInitMessage(sessionId),
+			makeStreamEvent(sessionId, makeMessageStart()),
+			makeStreamEvent(sessionId, makeContentBlockStartThinking(0)),
+			makeStreamEvent(sessionId, makeThinkingDelta(0, 'let me think')),
+			makeStreamEvent(sessionId, makeThinkingDelta(0, ' more')),
+			makeStreamEvent(sessionId, makeContentBlockStop(0)),
+			makeStreamEvent(sessionId, makeMessageStop()),
+			makeResultSuccess(sessionId),
+		];
+		await agent.chats.sendMessage(defaultChatUri(created.session), 'hi', undefined, undefined, 'turn-1', undefined, undefined, chatContext(defaultChatUri(created.session)));
+		let stdinRaw: string | undefined;
+		for (let i = 0; i < 50 && stdinRaw === undefined; i++) {
+			try {
+				stdinRaw = await fs.readFile(`${workspace}/thought-stdin.json`, 'utf8');
+			} catch {
+				await timeout(20);
+			}
+		}
+		assert.ok(stdinRaw, 'afterAgentThought hook wrote stdin');
+		const stdin = JSON.parse(stdinRaw);
+		assert.strictEqual(stdin.text, 'let me think more');
+		assert.strictEqual(stdin.hook_event_name, 'afterAgentThought');
+		assert.ok(typeof stdin.duration_ms === 'number');
+	});
+
+	test('thinking block stop fires plugin afterAgentThought after the project hook with CURSOR_PLUGIN_ROOT', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-plugin-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-thought-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/thought-hook.cjs`, `require('fs').appendFileSync('thought-order.log', 'project\\n');\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterAgentThought: [{ command: 'node thought-hook.cjs' }] },
+		}), 'utf8');
+		await fs.writeFile(`${pluginDir}/thought-plugin.cjs`, `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(`${workspace}/thought-order.log`)}, 'plugin\\n'); fs.writeFileSync(${JSON.stringify(`${workspace}/plugin-root.log`)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
+		const { agent, sdk, fileService } = createTestContext(disposables);
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'thought-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
+			hooks: { afterAgentThought: [{ command: 'node thought-plugin.cjs' }] },
+		})));
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		const sessionId = created.sdkSessionId;
+		sdk.nextQueryMessages = [
+			makeSystemInitMessage(sessionId),
+			makeResultSuccess(sessionId),
+			makeStreamEvent(sessionId, makeMessageStart()),
+			makeStreamEvent(sessionId, makeContentBlockStartThinking(0)),
+			makeStreamEvent(sessionId, makeThinkingDelta(0, 'let me think')),
+			makeStreamEvent(sessionId, makeContentBlockStop(0)),
+			makeStreamEvent(sessionId, makeMessageStop()),
+			makeResultSuccess(sessionId),
+		];
+		await agent.chats.sendMessage(defaultChatUri(created.session), 'warm', undefined, undefined, 'turn-0', undefined, undefined, chatContext(defaultChatUri(created.session)));
+		const session = agent.getSessionForTesting(created.session);
+		assert.ok(session, 'session materialized');
+		const pluginUri = 'https://thought-plugin';
+		session.adoptClientCustomizations('client-1', [{
+			customization: {
+				type: CustomizationType.Plugin,
+				id: customizationId(pluginUri),
+				uri: pluginUri,
+				name: 'thought-plugin',
+				load: { kind: CustomizationLoadStatus.Loaded },
+			},
+			pluginDir: pluginFolder,
+		}], [{
+			type: CustomizationType.Plugin,
+			id: customizationId(pluginUri),
+			uri: pluginUri,
+			name: 'thought-plugin',
+		}]);
+		// Adopting plugins rebinds the SDK query, so restage the thinking turn from init.
+		sdk.nextQueryMessages = [
+			makeSystemInitMessage(sessionId),
+			makeStreamEvent(sessionId, makeMessageStart()),
+			makeStreamEvent(sessionId, makeContentBlockStartThinking(0)),
+			makeStreamEvent(sessionId, makeThinkingDelta(0, 'let me think')),
+			makeStreamEvent(sessionId, makeContentBlockStop(0)),
+			makeStreamEvent(sessionId, makeMessageStop()),
+			makeResultSuccess(sessionId),
+		];
+		await agent.chats.sendMessage(defaultChatUri(created.session), 'hi', undefined, undefined, 'turn-1', undefined, undefined, chatContext(defaultChatUri(created.session)));
+		let order: string | undefined;
+		let pluginRoot: string | undefined;
+		for (let i = 0; i < 50 && (order === undefined || pluginRoot === undefined); i++) {
+			try {
+				order = await fs.readFile(`${workspace}/thought-order.log`, 'utf8');
+				pluginRoot = await fs.readFile(`${workspace}/plugin-root.log`, 'utf8');
+			} catch {
+				await timeout(20);
+			}
+		}
+		assert.deepStrictEqual({ order, pluginRoot }, { order: 'project\nplugin\n', pluginRoot: pluginDir });
+	});
+
+	test('thinking block stop skips Cursor afterAgentThought when matcher is not AgentThought', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/thought-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('thought-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterAgentThought: [{ command: 'node thought-hook.cjs', matcher: 'Stop' }] },
+		}), 'utf8');
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		const sessionId = created.sdkSessionId;
+		sdk.nextQueryMessages = [
+			makeSystemInitMessage(sessionId),
+			makeStreamEvent(sessionId, makeMessageStart()),
+			makeStreamEvent(sessionId, makeContentBlockStartThinking(0)),
+			makeStreamEvent(sessionId, makeThinkingDelta(0, 'let me think')),
+			makeStreamEvent(sessionId, makeContentBlockStop(0)),
+			makeStreamEvent(sessionId, makeMessageStop()),
+			makeResultSuccess(sessionId),
+		];
+		await agent.chats.sendMessage(defaultChatUri(created.session), 'hi', undefined, undefined, 'turn-1', undefined, undefined, chatContext(defaultChatUri(created.session)));
+		await timeout(80);
+		await assert.rejects(() => fs.readFile(`${workspace}/thought-stdin.json`, 'utf8'));
+	});
+
 	test('result emits ChatUsage immediately before ChatTurnComplete', async () => {
 		// Phase 6 §5.1 Test 8 + §4 mapping table. The protocol contract
 		// requires usage to be reported BEFORE the turn is marked
@@ -7312,6 +7450,3079 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 
 		assert.strictEqual(await permission, false);
 	});
+
+	test('materialize fires Cursor sessionStart and adds additional_context to the prompt', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		// Script file, not `node -e`: Windows cmd.exe treats parentheses as grouping.
+		await fs.writeFile(`${workspace}/session-start-hook.cjs`, `process.stdout.write(JSON.stringify({additional_context:'Claude start',env:{SESSION_FLAG:'1'}}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-id')),
+		});
+		const deadline = Date.now() + 10000;
+		while (!session.cursorSessionStartEnv && Date.now() < deadline) {
+			await timeout(10);
+		}
+
+		const submit = sdk.capturedStartupOptions[0]?.hooks?.UserPromptSubmit?.[0]?.hooks?.[0];
+		assert.ok(submit);
+		const output = await submit({
+			hook_event_name: 'UserPromptSubmit',
+			prompt: 'hello',
+			session_id: 'session-start-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.deepStrictEqual({
+			context: (output as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext,
+			env: session.cursorSessionStartEnv,
+		}, {
+			context: 'Claude start',
+			env: { SESSION_FLAG: '1' },
+		});
+	});
+
+	test('materialize sends GitHub user_email on Cursor sessionStart stdin', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-email-`);
+		const stdinPath = `${workspace}/session-start-stdin.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		// Script file, not `node -e`: Windows cmd.exe treats parentheses as grouping.
+		await fs.writeFile(`${workspace}/session-start-stdin-hook.cjs`, [
+			`let d = '';`,
+			`process.stdin.on('data', chunk => { d += chunk; });`,
+			`process.stdin.on('end', () => { require('fs').writeFileSync('session-start-stdin.json', d); });`,
+			``,
+		].join('\n'));
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-stdin-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const api = new FakeCopilotApiService();
+		api.resolveUserEmail = async token => token === 'tok' ? 'dev@example.com' : undefined;
+		const auth = disposables.add(new FakeAgentHostAuthenticationService());
+		const endpoints = createTestGitHubEndpointService();
+		auth.setToken(endpoints.getCopilotResource().resource, 'tok');
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, api],
+			[IAgentHostAuthenticationService, auth],
+			[IAgentHostGitHubEndpointService, endpoints],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-email-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-email-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-email-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-email-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-email-id')),
+		});
+		const deadline = Date.now() + 10000;
+		let stdin: { user_email?: string | null } | undefined;
+		while (!stdin && Date.now() < deadline) {
+			try {
+				stdin = JSON.parse(await fs.readFile(stdinPath, 'utf8'));
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.strictEqual(stdin?.user_email, 'dev@example.com');
+	});
+
+	test('materialize sends the current model on Cursor sessionStart stdin', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-model-`);
+		const stdinPath = `${workspace}/session-start-stdin.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-start-stdin-hook.cjs`, [
+			`let d = '';`,
+			`process.stdin.on('data', chunk => { d += chunk; });`,
+			`process.stdin.on('end', () => { require('fs').writeFileSync('session-start-stdin.json', d); });`,
+			``,
+		].join('\n'));
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-stdin-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-model-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-model-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-model-id')),
+			URI.file(workspace),
+			undefined,
+			{ id: 'claude-opus-4.6' },
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-model-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-model-id')),
+		});
+		const deadline = Date.now() + 10000;
+		let stdin: { model?: string; model_id?: string } | undefined;
+		while (!stdin && Date.now() < deadline) {
+			try {
+				stdin = JSON.parse(await fs.readFile(stdinPath, 'utf8'));
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.deepStrictEqual({ model: stdin?.model, model_id: stdin?.model_id }, { model: 'claude-opus-4-6', model_id: 'claude-opus-4-6' });
+	});
+
+	test('materialize sends model_params on Cursor sessionStart stdin', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-params-`);
+		const stdinPath = `${workspace}/session-start-stdin.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-start-stdin-hook.cjs`, [
+			`let d = '';`,
+			`process.stdin.on('data', chunk => { d += chunk; });`,
+			`process.stdin.on('end', () => { require('fs').writeFileSync('session-start-stdin.json', d); });`,
+			``,
+		].join('\n'));
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-stdin-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-params-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-params-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-params-id')),
+			URI.file(workspace),
+			undefined,
+			{ id: 'claude-opus-4.6', config: { thinkingLevel: 'high' } },
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-params-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-params-id')),
+		});
+		const deadline = Date.now() + 10000;
+		let stdin: { model_params?: readonly { id: string; value: string }[] } | undefined;
+		while (!stdin && Date.now() < deadline) {
+			try {
+				stdin = JSON.parse(await fs.readFile(stdinPath, 'utf8'));
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.deepStrictEqual(stdin?.model_params, [
+			{ id: 'thinking', value: 'true' },
+			{ id: 'effort', value: 'high' },
+		]);
+	});
+
+	test('materialize sends transcript_path on Cursor sessionStart stdin', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-transcript-`);
+		const stdinPath = `${workspace}/session-start-stdin.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-start-stdin-hook.cjs`, [
+			`let d = '';`,
+			`process.stdin.on('data', chunk => { d += chunk; });`,
+			`process.stdin.on('end', () => { require('fs').writeFileSync('session-start-stdin.json', d); });`,
+			``,
+		].join('\n'));
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-stdin-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-transcript-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-transcript-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-transcript-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-transcript-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-transcript-id')),
+		});
+		const deadline = Date.now() + 10000;
+		let stdin: { transcript_path?: string } | undefined;
+		while (!stdin && Date.now() < deadline) {
+			try {
+				stdin = JSON.parse(await fs.readFile(stdinPath, 'utf8'));
+			} catch {
+				await timeout(10);
+			}
+		}
+		const home = (process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME)?.trim() || '';
+		assert.strictEqual(stdin?.transcript_path, claudeSessionTranscriptPath({
+			sessionId: 'session-start-transcript-id',
+			workingDirectory: URI.file(workspace).fsPath,
+			home,
+		}));
+	});
+
+	test('materialize sets CURSOR_CODE_REMOTE for an SSH client connection', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-remote-`);
+		const logPath = `${workspace}/remote.log`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-start-remote-hook.cjs`, `require('fs').writeFileSync('remote.log', process.env.CURSOR_CODE_REMOTE || '');\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-remote-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-remote-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-remote-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-remote-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		session.recordCursorHookConnectionKind('ssh');
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-remote-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-remote-id')),
+		});
+		const deadline = Date.now() + 10000;
+		let remote: string | undefined;
+		while (remote === undefined && Date.now() < deadline) {
+			try {
+				remote = await fs.readFile(logPath, 'utf8');
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.strictEqual(remote, 'true');
+	});
+
+	test('first send records an SSH connection before Claude sessionStart', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-remote-send-`);
+		const logPath = `${workspace}/remote.log`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-start-remote-hook.cjs`, `require('fs').writeFileSync('remote.log', process.env.CURSOR_CODE_REMOTE || '');\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-remote-hook.cjs' }] },
+		}), 'utf8');
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		sdk.nextQueryMessages = [makeSystemInitMessage(created.sdkSessionId), makeResultSuccess(created.sdkSessionId)];
+		const chat = defaultChatUri(created.session);
+		await agent.chats.sendMessage(chat, 'hello', [URI.file(workspace)], undefined, 'turn-1', undefined, undefined, chatContext(chat, {
+			clientTelemetryContext: {
+				clientType: 'editor_window',
+				connectionKind: 'ssh',
+				transportKind: 'message_port',
+				hostLaunchKind: 'vscode_main_process',
+			} as IAgentChatContext['clientTelemetryContext'],
+		}));
+		const deadline = Date.now() + 10000;
+		let remote: string | undefined;
+		while (remote === undefined && Date.now() < deadline) {
+			try {
+				remote = await fs.readFile(logPath, 'utf8');
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.strictEqual(remote, 'true');
+	});
+
+	test('UserPromptSubmit blocks when Cursor beforeSubmitPrompt returns continue false', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-submit-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-submit-hook.cjs`, `process.stdout.write(JSON.stringify({continue:false,user_message:'Prompt looks like a secret'}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeSubmitPrompt: [{ command: 'node before-submit-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-submit-id',
+			URI.parse(buildDefaultChatUri('claude:/before-submit-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-submit-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-submit-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-submit-id')),
+		});
+		const submit = sdk.capturedStartupOptions[0]?.hooks?.UserPromptSubmit?.[0]?.hooks?.[0];
+		assert.ok(submit);
+		assert.deepStrictEqual(await submit({
+			hook_event_name: 'UserPromptSubmit',
+			prompt: 'sk-live-secret',
+			session_id: 'before-submit-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			decision: 'block',
+			reason: 'Prompt looks like a secret',
+		});
+	});
+
+	test('UserPromptSubmit skips Cursor beforeSubmitPrompt when matcher is not UserPromptSubmit', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-submit-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-submit-hook.cjs`, `process.stdout.write(JSON.stringify({continue:false,user_message:'should not run'}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeSubmitPrompt: [{ command: 'node before-submit-hook.cjs', matcher: 'SomethingElse' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-submit-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/before-submit-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-submit-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-submit-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-submit-matcher-id')),
+		});
+		const submit = sdk.capturedStartupOptions[0]?.hooks?.UserPromptSubmit?.[0]?.hooks?.[0];
+		assert.ok(submit);
+		const output = await submit({
+			hook_event_name: 'UserPromptSubmit',
+			prompt: 'hello',
+			session_id: 'before-submit-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.notStrictEqual((output as { decision?: string }).decision, 'block');
+	});
+
+	test('UserPromptSubmit merges Cursor sessionStart env into beforeSubmitPrompt', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-submit-session-env-`);
+		const logPath = `${workspace}/session-flag.log`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-start-hook.cjs`, `process.stdout.write(JSON.stringify({env:{SESSION_FLAG:'1'}}));\n`);
+		await fs.writeFile(`${workspace}/before-submit-hook.cjs`, `require('fs').writeFileSync('session-flag.log', process.env.SESSION_FLAG || '');\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: {
+				sessionStart: [{ command: 'node session-start-hook.cjs' }],
+				beforeSubmitPrompt: [{ command: 'node before-submit-hook.cjs' }],
+			},
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-submit-session-env-id',
+			URI.parse(buildDefaultChatUri('claude:/before-submit-session-env-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-submit-session-env-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-submit-session-env-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-submit-session-env-id')),
+		});
+		const deadline = Date.now() + 10000;
+		while (!session.cursorSessionStartEnv && Date.now() < deadline) {
+			await timeout(10);
+		}
+		const submit = sdk.capturedStartupOptions[0]?.hooks?.UserPromptSubmit?.[0]?.hooks?.[0];
+		assert.ok(submit);
+		await submit({
+			hook_event_name: 'UserPromptSubmit',
+			prompt: 'hello',
+			session_id: 'before-submit-session-env-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.strictEqual(await fs.readFile(logPath, 'utf8'), '1');
+	});
+
+	test('disposeChat fires Cursor sessionEnd with user_close', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-end-`);
+		const logPath = `${workspace}/session-end.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-end-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('session-end.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionEnd: [{ command: 'node session-end-hook.cjs' }] },
+		}), 'utf8');
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		sdk.nextQueryMessages = [makeSystemInitMessage(created.sdkSessionId), makeResultSuccess(created.sdkSessionId)];
+		const chat = defaultChatUri(created.session);
+		await agent.chats.sendMessage(chat, 'hello', [URI.file(workspace)], undefined, 'turn-1', undefined, undefined, chatContext(chat));
+		await disposeSession(agent, created.session);
+		const deadline = Date.now() + 10000;
+		let stdin: { reason?: string; session_id?: string; hook_event_name?: string } | undefined;
+		while (!stdin && Date.now() < deadline) {
+			try {
+				stdin = JSON.parse(await fs.readFile(logPath, 'utf8'));
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.deepStrictEqual({
+			reason: stdin?.reason,
+			session_id: stdin?.session_id,
+			hook_event_name: stdin?.hook_event_name,
+		}, {
+			reason: 'user_close',
+			session_id: created.sdkSessionId,
+			hook_event_name: 'sessionEnd',
+		});
+	});
+
+	test('releaseChat does not fire Cursor sessionEnd', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-end-release-`);
+		const logPath = `${workspace}/session-end.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-end-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('session-end.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionEnd: [{ command: 'node session-end-hook.cjs' }] },
+		}), 'utf8');
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		sdk.nextQueryMessages = [makeSystemInitMessage(created.sdkSessionId), makeResultSuccess(created.sdkSessionId)];
+		const chat = defaultChatUri(created.session);
+		await agent.chats.sendMessage(chat, 'hello', [URI.file(workspace)], undefined, 'turn-1', undefined, undefined, chatContext(chat));
+		await releaseDefaultChat(agent, created.session);
+		await timeout(50);
+		await assert.rejects(() => fs.readFile(logPath, 'utf8'));
+	});
+
+	test('PreToolUse denies Bash when Cursor beforeShellExecution returns permission deny', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-shell-hook.cjs`, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by policy'}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeShellExecution: [{ command: 'node before-shell-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-shell-id',
+			URI.parse(buildDefaultChatUri('claude:/before-shell-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-shell-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-shell-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-shell-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'rm -rf /' },
+			tool_use_id: 'tool-1',
+			session_id: 'before-shell-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'blocked by policy',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by policy',
+			},
+		});
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/readme.md` },
+			tool_use_id: 'tool-2',
+			session_id: 'before-shell-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
+
+	test('PreToolUse skips Cursor beforeShellExecution when matcher misses the shell command', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-shell-hook.cjs`, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'network blocked'}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeShellExecution: [{ command: 'node before-shell-hook.cjs', matcher: 'curl|wget' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-shell-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/before-shell-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-shell-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-shell-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-shell-matcher-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'ls -la' },
+			tool_use_id: 'tool-1',
+			session_id: 'before-shell-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
+
+	test('PreToolUse denies Bash when Cursor beforeShellExecution crashes with failClosed', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-fail-closed-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-shell-hook.cjs`, `process.stderr.write('hook crashed');process.exit(1);\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeShellExecution: [{ command: 'node before-shell-hook.cjs', failClosed: true }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-shell-fail-closed-id',
+			URI.parse(buildDefaultChatUri('claude:/before-shell-fail-closed-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-shell-fail-closed-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-shell-fail-closed-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-shell-fail-closed-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'ls' },
+			tool_use_id: 'tool-1',
+			session_id: 'before-shell-fail-closed-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'hook crashed',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'hook crashed',
+			},
+		});
+	});
+
+	test('PreToolUse denies Bash when a plugin beforeShellExecution hook returns permission deny', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-plugin-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-before-shell-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
+		await fs.writeFile(`${pluginDir}/before-shell-plugin.cjs`, `if (process.env.CURSOR_PLUGIN_ROOT) { process.stdout.write(JSON.stringify({permission:'deny',user_message:'plugin blocked'})); } else { process.stdout.write('{}'); }\n`);
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const fileService = createInMemoryFileService(disposables, Schemas.file);
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'before-shell-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
+			hooks: { beforeShellExecution: [{ command: 'node before-shell-plugin.cjs' }] },
+		})));
+		const services = new ServiceCollection(
+			[IFileService, fileService],
+			[INativeEnvironmentService, { userHome: URI.file('/mock-home') } as INativeEnvironmentService],
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-shell-plugin-id',
+			URI.parse(buildDefaultChatUri('claude:/before-shell-plugin-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-shell-plugin-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-shell-plugin-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-shell-plugin-id')),
+		});
+		const pluginUri = 'https://before-shell-plugin';
+		session.adoptClientCustomizations('client-1', [{
+			customization: {
+				type: CustomizationType.Plugin,
+				id: customizationId(pluginUri),
+				uri: pluginUri,
+				name: 'before-shell-plugin',
+				load: { kind: CustomizationLoadStatus.Loaded },
+			},
+			pluginDir: pluginFolder,
+		}], [{
+			type: CustomizationType.Plugin,
+			id: customizationId(pluginUri),
+			uri: pluginUri,
+			name: 'before-shell-plugin',
+		}]);
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'rm -rf /' },
+			tool_use_id: 'tool-1',
+			session_id: 'before-shell-plugin-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'plugin blocked',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'plugin blocked',
+			},
+		});
+	});
+
+	test('PostToolUse fires Cursor afterShellExecution after Bash', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-shell-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/after-shell-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('after-shell-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterShellExecution: [{ command: 'node after-shell-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'after-shell-id',
+			URI.parse(buildDefaultChatUri('claude:/after-shell-id')),
+			fixedChatOwnerRef(URI.parse('claude:/after-shell-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/after-shell-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/after-shell-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'echo hello' },
+			tool_response: 'hello\n',
+			tool_use_id: 'tool-1',
+			session_id: 'after-shell-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+			duration_ms: 12,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/after-shell-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.command, 'echo hello');
+		assert.strictEqual(stdin.output, 'hello\n');
+		assert.strictEqual(stdin.duration, 12);
+		assert.strictEqual(stdin.sandbox, false);
+		assert.strictEqual(stdin.hook_event_name, 'afterShellExecution');
+		await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/readme.md` },
+			tool_response: 'contents',
+			tool_use_id: 'tool-2',
+			session_id: 'after-shell-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.strictEqual(JSON.parse(await fs.readFile(`${workspace}/after-shell-stdin.json`, 'utf8')).command, 'echo hello');
+	});
+
+	test('PostToolUse skips Cursor afterShellExecution when matcher misses the shell command', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-shell-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/after-shell-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('after-shell-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterShellExecution: [{ command: 'node after-shell-hook.cjs', matcher: 'curl|wget' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'after-shell-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/after-shell-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/after-shell-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/after-shell-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/after-shell-matcher-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'ls -la' },
+			tool_response: 'readme.md\n',
+			tool_use_id: 'tool-1',
+			session_id: 'after-shell-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+			duration_ms: 4,
+		}, undefined, { signal: new AbortController().signal }), {});
+		await assert.rejects(() => fs.readFile(`${workspace}/after-shell-stdin.json`, 'utf8'));
+	});
+
+	test('PreToolUse denies Read when Cursor beforeReadFile returns permission deny', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-read-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/secret.env`, 'TOKEN=1\n');
+		await fs.writeFile(`${workspace}/before-read-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>{require('fs').writeFileSync('before-read-stdin.json', data);process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by policy'}));});\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeReadFile: [{ command: 'node before-read-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-read-id',
+			URI.parse(buildDefaultChatUri('claude:/before-read-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-read-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-read-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-read-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/secret.env` },
+			tool_use_id: 'tool-1',
+			session_id: 'before-read-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'blocked by policy',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by policy',
+			},
+		});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/before-read-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.file_path, `${workspace}/secret.env`);
+		assert.strictEqual(stdin.content, 'TOKEN=1\n');
+		assert.deepStrictEqual(stdin.attachments, []);
+		assert.strictEqual(stdin.hook_event_name, 'beforeReadFile');
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'ls -la' },
+			tool_use_id: 'tool-2',
+			session_id: 'before-read-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
+
+	test('PreToolUse skips Cursor beforeReadFile when matcher is not Read', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-read-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/secret.env`, 'TOKEN=1\n');
+		await fs.writeFile(`${workspace}/before-read-hook.cjs`, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeReadFile: [{ command: 'node before-read-hook.cjs', matcher: 'Write' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-read-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/before-read-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-read-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-read-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-read-matcher-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/secret.env` },
+			tool_use_id: 'tool-1',
+			session_id: 'before-read-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
+
+	test('PreToolUse denies Read when Cursor beforeReadFile crashes with failClosed', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-read-fail-closed-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/secret.env`, 'TOKEN=1\n');
+		await fs.writeFile(`${workspace}/before-read-hook.cjs`, `process.stderr.write('hook crashed');process.exit(1);\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeReadFile: [{ command: 'node before-read-hook.cjs', failClosed: true }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-read-fail-closed-id',
+			URI.parse(buildDefaultChatUri('claude:/before-read-fail-closed-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-read-fail-closed-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-read-fail-closed-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-read-fail-closed-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/secret.env` },
+			tool_use_id: 'tool-1',
+			session_id: 'before-read-fail-closed-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'hook crashed',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'hook crashed',
+			},
+		});
+	});
+
+	test('PreToolUse denies Read when a plugin beforeReadFile hook returns permission deny', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-read-plugin-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-before-read-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
+		await fs.writeFile(`${workspace}/secret.env`, 'TOKEN=1\n');
+		await fs.writeFile(`${pluginDir}/before-read-plugin.cjs`, `if (process.env.CURSOR_PLUGIN_ROOT) { process.stdout.write(JSON.stringify({permission:'deny',user_message:'plugin blocked'})); } else { process.stdout.write('{}'); }\n`);
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const fileService = createInMemoryFileService(disposables, Schemas.file);
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'before-read-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
+			hooks: { beforeReadFile: [{ command: 'node before-read-plugin.cjs' }] },
+		})));
+		const services = new ServiceCollection(
+			[IFileService, fileService],
+			[INativeEnvironmentService, { userHome: URI.file('/mock-home') } as INativeEnvironmentService],
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-read-plugin-id',
+			URI.parse(buildDefaultChatUri('claude:/before-read-plugin-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-read-plugin-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-read-plugin-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-read-plugin-id')),
+		});
+		const pluginUri = 'https://before-read-plugin';
+		session.adoptClientCustomizations('client-1', [{
+			customization: {
+				type: CustomizationType.Plugin,
+				id: customizationId(pluginUri),
+				uri: pluginUri,
+				name: 'before-read-plugin',
+				load: { kind: CustomizationLoadStatus.Loaded },
+			},
+			pluginDir: pluginFolder,
+		}], [{
+			type: CustomizationType.Plugin,
+			id: customizationId(pluginUri),
+			uri: pluginUri,
+			name: 'before-read-plugin',
+		}]);
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/secret.env` },
+			tool_use_id: 'tool-1',
+			session_id: 'before-read-plugin-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'plugin blocked',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'plugin blocked',
+			},
+		});
+	});
+
+	test('PreToolUse denies MCP when Cursor beforeMCPExecution returns permission deny', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-mcp-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-mcp-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>{require('fs').writeFileSync('before-mcp-stdin.json', data);process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by policy'}));});\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeMCPExecution: [{ command: 'node before-mcp-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-mcp-id',
+			URI.parse(buildDefaultChatUri('claude:/before-mcp-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-mcp-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-mcp-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-mcp-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'mcp__linear__list_issues',
+			tool_input: { id: 1 },
+			tool_use_id: 'tool-1',
+			session_id: 'before-mcp-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'blocked by policy',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by policy',
+			},
+		});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/before-mcp-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.tool_name, 'list_issues');
+		assert.strictEqual(stdin.tool_input, '{"id":1}');
+		assert.strictEqual(stdin.mcp_server_name, 'linear');
+		assert.strictEqual(stdin.hook_event_name, 'beforeMCPExecution');
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/readme.md` },
+			tool_use_id: 'tool-2',
+			session_id: 'before-mcp-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
+
+	test('PreToolUse skips Cursor beforeMCPExecution when matcher misses the MCP server', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-mcp-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-mcp-hook.cjs`, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeMCPExecution: [{ command: 'node before-mcp-hook.cjs', matcher: 'github' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-mcp-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/before-mcp-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-mcp-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-mcp-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-mcp-matcher-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'mcp__linear__list_issues',
+			tool_input: { id: 1 },
+			tool_use_id: 'tool-1',
+			session_id: 'before-mcp-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
+
+	test('PreToolUse denies MCP when Cursor beforeMCPExecution crashes with failClosed', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-mcp-fail-closed-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/before-mcp-hook.cjs`, `process.stderr.write('hook crashed');process.exit(1);\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { beforeMCPExecution: [{ command: 'node before-mcp-hook.cjs', failClosed: true }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'before-mcp-fail-closed-id',
+			URI.parse(buildDefaultChatUri('claude:/before-mcp-fail-closed-id')),
+			fixedChatOwnerRef(URI.parse('claude:/before-mcp-fail-closed-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/before-mcp-fail-closed-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/before-mcp-fail-closed-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'mcp__linear__list_issues',
+			tool_input: { id: 1 },
+			tool_use_id: 'tool-1',
+			session_id: 'before-mcp-fail-closed-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'hook crashed',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'hook crashed',
+			},
+		});
+	});
+
+	test('PostToolUse fires Cursor afterMCPExecution after a user MCP tool', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-mcp-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/after-mcp-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('after-mcp-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterMCPExecution: [{ command: 'node after-mcp-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'after-mcp-id',
+			URI.parse(buildDefaultChatUri('claude:/after-mcp-id')),
+			fixedChatOwnerRef(URI.parse('claude:/after-mcp-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/after-mcp-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/after-mcp-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'mcp__linear__list_issues',
+			tool_input: { id: 1 },
+			tool_response: { ok: true },
+			tool_use_id: 'tool-1',
+			session_id: 'after-mcp-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+			duration_ms: 12,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/after-mcp-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.tool_name, 'list_issues');
+		assert.strictEqual(stdin.tool_input, '{"id":1}');
+		assert.strictEqual(stdin.mcp_server_name, 'linear');
+		assert.strictEqual(stdin.result_json, '{"ok":true}');
+		assert.strictEqual(stdin.duration, 12);
+		assert.strictEqual(stdin.hook_event_name, 'afterMCPExecution');
+		await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/readme.md` },
+			tool_response: 'contents',
+			tool_use_id: 'tool-2',
+			session_id: 'after-mcp-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.strictEqual(JSON.parse(await fs.readFile(`${workspace}/after-mcp-stdin.json`, 'utf8')).tool_name, 'list_issues');
+	});
+
+	test('PostToolUse skips Cursor afterMCPExecution when matcher misses the MCP server', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-mcp-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/after-mcp-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('after-mcp-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterMCPExecution: [{ command: 'node after-mcp-hook.cjs', matcher: 'github' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'after-mcp-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/after-mcp-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/after-mcp-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/after-mcp-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/after-mcp-matcher-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'mcp__linear__list_issues',
+			tool_input: { id: 1 },
+			tool_response: { ok: true },
+			tool_use_id: 'tool-1',
+			session_id: 'after-mcp-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+			duration_ms: 12,
+		}, undefined, { signal: new AbortController().signal }), {});
+		await assert.rejects(() => fs.readFile(`${workspace}/after-mcp-stdin.json`, 'utf8'));
+	});
+
+	test('PostToolUse fires Cursor afterFileEdit after Write', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-edit-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/after-edit-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('after-edit-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterFileEdit: [{ command: 'node after-edit-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'after-edit-id',
+			URI.parse(buildDefaultChatUri('claude:/after-edit-id')),
+			fixedChatOwnerRef(URI.parse('claude:/after-edit-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/after-edit-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/after-edit-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Write',
+			tool_input: { file_path: `${workspace}/readme.md`, content: 'hello\n' },
+			tool_response: 'wrote',
+			tool_use_id: 'tool-1',
+			session_id: 'after-edit-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/after-edit-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.file_path, `${workspace}/readme.md`);
+		assert.deepStrictEqual(stdin.edits, [{ old_string: '', new_string: 'hello\n' }]);
+		assert.strictEqual(stdin.hook_event_name, 'afterFileEdit');
+		await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/readme.md` },
+			tool_response: 'hello\n',
+			tool_use_id: 'tool-2',
+			session_id: 'after-edit-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.strictEqual(JSON.parse(await fs.readFile(`${workspace}/after-edit-stdin.json`, 'utf8')).file_path, `${workspace}/readme.md`);
+	});
+
+	test('PostToolUse skips Cursor afterFileEdit when matcher is not Write', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-edit-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/after-edit-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('after-edit-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterFileEdit: [{ command: 'node after-edit-hook.cjs', matcher: 'Read' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'after-edit-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/after-edit-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/after-edit-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/after-edit-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/after-edit-matcher-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Write',
+			tool_input: { file_path: `${workspace}/readme.md`, content: 'hello\n' },
+			tool_response: 'wrote',
+			tool_use_id: 'tool-1',
+			session_id: 'after-edit-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		await assert.rejects(() => fs.readFile(`${workspace}/after-edit-stdin.json`, 'utf8'));
+	});
+
+	test('PreToolUse denies Cursor subagentStart on Task', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-subagent-start-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/subagent-start-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>{require('fs').writeFileSync('subagent-start-stdin.json', data);process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by policy'}));});\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { subagentStart: [{ command: 'node subagent-start-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'subagent-start-id',
+			URI.parse(buildDefaultChatUri('claude:/subagent-start-id')),
+			fixedChatOwnerRef(URI.parse('claude:/subagent-start-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/subagent-start-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/subagent-start-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Task',
+			tool_input: { description: 'Count files', subagent_type: 'Explore', prompt: 'go' },
+			tool_use_id: 'tool-1',
+			session_id: 'subagent-start-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'blocked by policy',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by policy',
+			},
+		});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/subagent-start-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.subagent_type, 'Explore');
+		assert.strictEqual(stdin.task, 'Count files');
+		assert.strictEqual(stdin.tool_call_id, 'tool-1');
+		assert.strictEqual(stdin.hook_event_name, 'subagentStart');
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'ls -la' },
+			tool_use_id: 'tool-2',
+			session_id: 'subagent-start-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
+
+	test('PreToolUse skips Cursor subagentStart when matcher misses subagent_type', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-subagent-start-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/subagent-start-hook.cjs`, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { subagentStart: [{ command: 'node subagent-start-hook.cjs', matcher: 'generalPurpose' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'subagent-start-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/subagent-start-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/subagent-start-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/subagent-start-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/subagent-start-matcher-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Task',
+			tool_input: { description: 'Count files', subagent_type: 'Explore', prompt: 'go' },
+			tool_use_id: 'tool-1',
+			session_id: 'subagent-start-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+	});
+
+	test('PreToolUse denies Task when Cursor subagentStart crashes with failClosed', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-subagent-start-fail-closed-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/subagent-start-hook.cjs`, `process.stderr.write('hook crashed');process.exit(1);\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { subagentStart: [{ command: 'node subagent-start-hook.cjs', failClosed: true }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'subagent-start-fail-closed-id',
+			URI.parse(buildDefaultChatUri('claude:/subagent-start-fail-closed-id')),
+			fixedChatOwnerRef(URI.parse('claude:/subagent-start-fail-closed-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/subagent-start-fail-closed-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/subagent-start-fail-closed-id')),
+		});
+		const preToolUse = sdk.capturedStartupOptions[0]?.hooks?.PreToolUse?.[0]?.hooks?.[0];
+		assert.ok(preToolUse);
+		assert.deepStrictEqual(await preToolUse({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Task',
+			tool_input: { description: 'Count files', subagent_type: 'Explore', prompt: 'go' },
+			tool_use_id: 'tool-1',
+			session_id: 'subagent-start-fail-closed-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {
+			continue: false,
+			stopReason: 'hook crashed',
+			hookSpecificOutput: {
+				hookEventName: 'PreToolUse',
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'hook crashed',
+			},
+		});
+	});
+
+	test('PostToolUse fires Cursor subagentStop after Task', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-subagent-stop-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/subagent-stop-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('subagent-stop-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { subagentStop: [{ command: 'node subagent-stop-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'subagent-stop-id',
+			URI.parse(buildDefaultChatUri('claude:/subagent-stop-id')),
+			fixedChatOwnerRef(URI.parse('claude:/subagent-stop-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/subagent-stop-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/subagent-stop-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Task',
+			tool_input: { description: 'Count files', subagent_type: 'Explore', prompt: 'go' },
+			tool_response: 'done',
+			tool_use_id: 'tool-1',
+			session_id: 'subagent-stop-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+			duration_ms: 12,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/subagent-stop-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.subagent_type, 'Explore');
+		assert.strictEqual(stdin.status, 'completed');
+		assert.strictEqual(stdin.task, 'go');
+		assert.strictEqual(stdin.description, 'Count files');
+		assert.strictEqual(stdin.summary, 'done');
+		assert.strictEqual(stdin.duration_ms, 12);
+		assert.strictEqual(stdin.hook_event_name, 'subagentStop');
+		await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/readme.md` },
+			tool_response: 'hello\n',
+			tool_use_id: 'tool-2',
+			session_id: 'subagent-stop-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.strictEqual(JSON.parse(await fs.readFile(`${workspace}/subagent-stop-stdin.json`, 'utf8')).subagent_type, 'Explore');
+	});
+
+	test('PostToolUse skips Cursor subagentStop when matcher misses subagent_type', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-subagent-stop-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/subagent-stop-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('subagent-stop-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { subagentStop: [{ command: 'node subagent-stop-hook.cjs', matcher: 'generalPurpose' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'subagent-stop-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/subagent-stop-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/subagent-stop-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/subagent-stop-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/subagent-stop-matcher-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Task',
+			tool_input: { description: 'Count files', subagent_type: 'Explore', prompt: 'go' },
+			tool_response: 'done',
+			tool_use_id: 'tool-1',
+			session_id: 'subagent-stop-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+			duration_ms: 12,
+		}, undefined, { signal: new AbortController().signal }), {});
+		await assert.rejects(() => fs.readFile(`${workspace}/subagent-stop-stdin.json`, 'utf8'));
+	});
+
+	test('Stop fires Cursor stop when the agent loop ends', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-stop-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/stop-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('stop-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { stop: [{ command: 'node stop-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'stop-id',
+			URI.parse(buildDefaultChatUri('claude:/stop-id')),
+			fixedChatOwnerRef(URI.parse('claude:/stop-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/stop-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/stop-id')),
+		});
+		const stop = sdk.capturedStartupOptions[0]?.hooks?.Stop?.[0]?.hooks?.[0];
+		assert.ok(stop);
+		assert.deepStrictEqual(await stop({
+			hook_event_name: 'Stop',
+			stop_hook_active: false,
+			session_id: 'stop-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/stop-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.status, 'completed');
+		assert.strictEqual(stdin.loop_count, 0);
+		assert.strictEqual(stdin.hook_event_name, 'stop');
+	});
+
+	test('Stop skips Cursor stop when matcher is not Stop', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-stop-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/stop-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('stop-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { stop: [{ command: 'node stop-hook.cjs', matcher: 'AgentResponse' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'stop-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/stop-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/stop-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/stop-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/stop-matcher-id')),
+		});
+		const stop = sdk.capturedStartupOptions[0]?.hooks?.Stop?.[0]?.hooks?.[0];
+		assert.ok(stop);
+		assert.deepStrictEqual(await stop({
+			hook_event_name: 'Stop',
+			stop_hook_active: false,
+			session_id: 'stop-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		await assert.rejects(() => fs.readFile(`${workspace}/stop-stdin.json`, 'utf8'));
+	});
+
+	test('Stop fires Cursor afterAgentResponse with the last assistant message', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-response-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/after-response-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('after-response-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterAgentResponse: [{ command: 'node after-response-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'after-response-id',
+			URI.parse(buildDefaultChatUri('claude:/after-response-id')),
+			fixedChatOwnerRef(URI.parse('claude:/after-response-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/after-response-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/after-response-id')),
+		});
+		const stop = sdk.capturedStartupOptions[0]?.hooks?.Stop?.[0]?.hooks?.[0];
+		assert.ok(stop);
+		assert.deepStrictEqual(await stop({
+			hook_event_name: 'Stop',
+			stop_hook_active: false,
+			last_assistant_message: 'Hello from Claude',
+			session_id: 'after-response-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/after-response-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.text, 'Hello from Claude');
+		assert.strictEqual(stdin.hook_event_name, 'afterAgentResponse');
+	});
+
+	test('Stop skips Cursor afterAgentResponse when matcher is not AgentResponse', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-response-matcher-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/after-response-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('after-response-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterAgentResponse: [{ command: 'node after-response-hook.cjs', matcher: 'Stop' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'after-response-matcher-id',
+			URI.parse(buildDefaultChatUri('claude:/after-response-matcher-id')),
+			fixedChatOwnerRef(URI.parse('claude:/after-response-matcher-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/after-response-matcher-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/after-response-matcher-id')),
+		});
+		const stop = sdk.capturedStartupOptions[0]?.hooks?.Stop?.[0]?.hooks?.[0];
+		assert.ok(stop);
+		assert.deepStrictEqual(await stop({
+			hook_event_name: 'Stop',
+			stop_hook_active: false,
+			last_assistant_message: 'Hello from Claude',
+			session_id: 'after-response-matcher-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		await assert.rejects(() => fs.readFile(`${workspace}/after-response-stdin.json`, 'utf8'));
+	});
+
+	test('PreCompact fires Cursor preCompact before compaction', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-precompact-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/precompact-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('precompact-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { preCompact: [{ command: 'node precompact-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'precompact-id',
+			URI.parse(buildDefaultChatUri('claude:/precompact-id')),
+			fixedChatOwnerRef(URI.parse('claude:/precompact-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/precompact-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/precompact-id')),
+		});
+		const preCompact = sdk.capturedStartupOptions[0]?.hooks?.PreCompact?.[0]?.hooks?.[0];
+		assert.ok(preCompact);
+		assert.deepStrictEqual(await preCompact({
+			hook_event_name: 'PreCompact',
+			trigger: 'manual',
+			custom_instructions: null,
+			session_id: 'precompact-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/precompact-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.trigger, 'manual');
+		assert.strictEqual(stdin.is_first_compaction, true);
+		assert.strictEqual(stdin.hook_event_name, 'preCompact');
+	});
+
+	test('PreCompact fires plugin preCompact after the project hook with CURSOR_PLUGIN_ROOT', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-precompact-plugin-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-precompact-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/precompact-hook.cjs`, `require('fs').appendFileSync('precompact-order.log', 'project\\n');\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { preCompact: [{ command: 'node precompact-hook.cjs' }] },
+		}), 'utf8');
+		await fs.writeFile(`${pluginDir}/precompact-plugin.cjs`, `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(`${workspace}/precompact-order.log`)}, 'plugin\\n'); fs.writeFileSync(${JSON.stringify(`${workspace}/plugin-root.log`)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const fileService = createInMemoryFileService(disposables, Schemas.file);
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'precompact-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
+			hooks: { preCompact: [{ command: 'node precompact-plugin.cjs' }] },
+		})));
+		const services = new ServiceCollection(
+			[IFileService, fileService],
+			[INativeEnvironmentService, { userHome: URI.file('/mock-home') } as INativeEnvironmentService],
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'precompact-plugin-id',
+			URI.parse(buildDefaultChatUri('claude:/precompact-plugin-id')),
+			fixedChatOwnerRef(URI.parse('claude:/precompact-plugin-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/precompact-plugin-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/precompact-plugin-id')),
+		});
+		const pluginUri = 'https://precompact-plugin';
+		session.adoptClientCustomizations('client-1', [{
+			customization: {
+				type: CustomizationType.Plugin,
+				id: customizationId(pluginUri),
+				uri: pluginUri,
+				name: 'precompact-plugin',
+				load: { kind: CustomizationLoadStatus.Loaded },
+			},
+			pluginDir: pluginFolder,
+		}], [{
+			type: CustomizationType.Plugin,
+			id: customizationId(pluginUri),
+			uri: pluginUri,
+			name: 'precompact-plugin',
+		}]);
+		const preCompact = sdk.capturedStartupOptions[0]?.hooks?.PreCompact?.[0]?.hooks?.[0];
+		assert.ok(preCompact);
+		assert.deepStrictEqual(await preCompact({
+			hook_event_name: 'PreCompact',
+			trigger: 'manual',
+			custom_instructions: null,
+			session_id: 'precompact-plugin-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		assert.deepStrictEqual({
+			order: await fs.readFile(`${workspace}/precompact-order.log`, 'utf8'),
+			pluginRoot: await fs.readFile(`${workspace}/plugin-root.log`, 'utf8'),
+		}, { order: 'project\nplugin\n', pluginRoot: pluginDir });
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
@@ -8400,7 +11611,7 @@ suite('ClaudeAgent (Phase 8 — file edit tracking via SDK message stream)', () 
 			userPromptSubmitHooks: opts.hooks?.UserPromptSubmit?.[0].hooks.length,
 		}, {
 			enableFileCheckpointing: true,
-			hookNames: ['PreToolUse', 'UserPromptSubmit'],
+			hookNames: ['PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'UserPromptSubmit'],
 			userPromptSubmitHooks: 1,
 		});
 	});

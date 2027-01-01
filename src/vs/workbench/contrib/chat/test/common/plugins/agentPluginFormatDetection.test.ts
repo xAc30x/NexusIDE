@@ -1058,7 +1058,7 @@ suite('AgentPlugin format detection', () => {
 			env: hook.env,
 		})), [{
 			command: `echo ${uri.fsPath}`,
-			env: { PLUGIN_ROOT: uri.fsPath },
+			env: { PLUGIN_ROOT: uri.fsPath, CURSOR_PLUGIN_ROOT: uri.fsPath },
 		}]);
 	}));
 

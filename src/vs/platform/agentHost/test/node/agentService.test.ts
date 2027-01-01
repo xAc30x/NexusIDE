@@ -42,7 +42,7 @@ import { TestAgentHostStartupTelemetryService } from './testAgentHostStartupTele
 import { TestExperimentTriggerTelemetryService } from '../../../telemetry/test/common/experimentTriggerTestUtils.js';
 import { CopilotCliVSCodeAssignmentContextKey } from '../../common/copilotCliConfig.js';
 import { AgentHostStartupPerformance, type IAgentHostStartupPerformance, type IAgentHostStartupMetrics } from '../../node/agentHostStartupPerformance.js';
-import { AgentHostLaunchKind, createUnknownAgentHostClientTelemetryContext } from '../../common/agentHostTelemetry.js';
+import { AgentHostClientConnectionKind, AgentHostLaunchKind, AgentHostTransportKind, createUnknownAgentHostClientTelemetryContext } from '../../common/agentHostTelemetry.js';
 import { chatCatalogV2ToCatalogChats } from '../../node/agentHostCatalogSourceResolver.js';
 import { getTelemetryMigrationSessionId } from '../../common/agentTelemetryCorrelation.js';
 import { FileService } from '../../../files/common/fileService.js';
@@ -1189,6 +1189,27 @@ suite('AgentService (node dispatcher)', () => {
 		};
 		assert.deepStrictEqual([format(opaque), format(unspecified), format(legacy)], ['opaque', 'opaque', 'shaped']);
 		assert.strictEqual(stateManager.getDefaultChat(legacy.toString()), buildDefaultChatUri(legacy.toString()));
+	});
+
+	test('createSession attaches the creating client connection kind', async () => {
+		registerTestAgentProvider(service, copilotAgent);
+		const seen: Array<string | undefined> = [];
+		const create = copilotAgent.chats.createChat;
+		copilotAgent.chats.createChat = async (chat, context, options) => {
+			seen.push(!URI.isUri(context) ? context.clientTelemetryContext?.connectionKind : undefined);
+			return create(chat, context, options);
+		};
+		await service.createSession({
+			legacyChatUris: false,
+			provider: 'copilot',
+			clientTelemetryContext: {
+				clientType: AgentHostClientType.EditorWindow,
+				connectionKind: AgentHostClientConnectionKind.SSH,
+				transportKind: AgentHostTransportKind.MessagePort,
+				hostLaunchKind: AgentHostLaunchKind.VSCodeMainProcess,
+			},
+		});
+		assert.deepStrictEqual(seen, [AgentHostClientConnectionKind.SSH]);
 	});
 
 	test('host sandbox certificate management routes without creating or restoring a chat', async () => {

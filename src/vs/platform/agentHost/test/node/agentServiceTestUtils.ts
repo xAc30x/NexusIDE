@@ -24,6 +24,7 @@ import { IAgentEditAttributionService, NullAgentEditAttributionService } from '.
 import { AgentHostLaunchKind } from '../../common/agentHostTelemetry.js';
 import { IAgentService } from '../../common/agentService.js';
 import { IAgentPluginManager } from '../../common/agentPluginManager.js';
+import { IAgentHostWorkspaceOpenService } from '../../node/workspaceOpen/workspaceOpenService.js';
 import { AgentPluginManager } from '../../node/agentPluginManager.js';
 import { IAgentHostOTelService, NullAgentHostOTelService } from '../../common/otel/agentHostOTelService.js';
 import { ISessionDataService } from '../../common/sessionDataService.js';
@@ -303,6 +304,13 @@ export function createTestAgentService(
 		foundationDisposables.add(fileService.registerProvider(pluginDataPath.scheme, foundationDisposables.add(new InMemoryFileSystemProvider())));
 	}
 	services.set(IAgentPluginManager, new AgentPluginManager(pluginDataPath, fileService, logService));
+	services.set(IAgentHostWorkspaceOpenService, {
+		_serviceBrand: undefined,
+		notifyWorkspaceOpen: async () => { },
+		getWorkspaceOpenPluginPaths: () => [],
+		whenWorkspaceOpenSettled: async () => { },
+		onDidChangePluginPaths: Event.None,
+	});
 	services.set(INativeEnvironmentService, upcastPartial<INativeEnvironmentService>({ userHome: URI.file('/home') }));
 	if (startupPerformance) {
 		services.set(IAgentHostStartupPerformance, startupPerformance);

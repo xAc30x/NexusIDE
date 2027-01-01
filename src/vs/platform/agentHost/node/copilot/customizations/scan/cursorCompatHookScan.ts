@@ -21,17 +21,18 @@ const CURSOR_COMPAT_USER_HOOK_FILE: readonly string[] = ['.cursor', 'hooks.json'
 
 /**
  * Hook files a Copilot session should execute for Cursor/NexusIDE compat:
- * project `.cursor/hooks.json` / `.nexuside/hooks.json` when {@link workingDirectory}
- * is set, plus `~/.cursor/hooks.json`.
+ * project `.cursor/hooks.json` / `.nexuside/hooks.json` for every workspace
+ * root, plus `~/.cursor/hooks.json`.
  */
-function cursorCompatHookFiles(workingDirectory: URI | undefined, userHome: URI): URI[] {
-	const files: URI[] = [];
-	if (workingDirectory) {
+function cursorCompatHookFiles(workingDirectory: URI | readonly URI[] | undefined, userHome: URI): { readonly uri: URI; readonly cwd: URI | undefined }[] {
+	const files: { readonly uri: URI; readonly cwd: URI | undefined }[] = [];
+	const roots = workingDirectory === undefined ? [] : Array.isArray(workingDirectory) ? workingDirectory : [workingDirectory];
+	for (const root of roots) {
 		for (const segments of CURSOR_COMPAT_PROJECT_HOOK_FILES) {
-			files.push(URI.joinPath(workingDirectory, ...segments));
+			files.push({ uri: URI.joinPath(root, ...segments), cwd: root });
 		}
 	}
-	files.push(URI.joinPath(userHome, ...CURSOR_COMPAT_USER_HOOK_FILE));
+	files.push({ uri: URI.joinPath(userHome, ...CURSOR_COMPAT_USER_HOOK_FILE), cwd: URI.joinPath(userHome, '.cursor') });
 	return files;
 }
 
@@ -39,29 +40,31 @@ function cursorCompatHookFiles(workingDirectory: URI | undefined, userHome: URI)
  * Loads Cursor/NexusIDE `hooks.json` files and parses Copilot-executable hooks
  * into {@link IParsedHookGroup}s for Copilot SDK {@code SessionHooks} handlers
  * (lifecycle aliases; shell/file before/after; before/after MCP; afterAgentResponse;
- * workspaceOpen once at session start).
+ * workspaceOpen is discovered here and executed on the IDE workspace-open host path;
+ * afterAgentThought is discovered here and executed on the reasoning-finish host path).
  *
- * Remaining Cursor-only events (Tab/afterAgentThought) are ignored by
- * {@link parseHooksJson}. Does not dump `.cursor/` as a Copilot
- * {@code hookDirectories} root.
+ * Tab events remain ignored by {@link parseHooksJson} here (Tab host path).
+ * Does not dump
+ * `.cursor/` as a Copilot {@code hookDirectories} root.
  */
 export async function scanCursorCompatHooks(
-	workingDirectory: URI | undefined,
+	workingDirectory: URI | readonly URI[] | undefined,
 	userHome: URI,
 	fileService: IFileService,
 ): Promise<readonly IParsedHookGroup[]> {
 	const result: IParsedHookGroup[] = [];
 	const seen = new ResourceSet();
-	for (const uri of cursorCompatHookFiles(workingDirectory, userHome)) {
-		if (seen.has(uri)) {
+	for (const file of cursorCompatHookFiles(workingDirectory, userHome)) {
+		if (seen.has(file.uri)) {
 			continue;
 		}
-		seen.add(uri);
-		const raw = await readJsonFile(uri, fileService);
+		seen.add(file.uri);
+		const raw = await readJsonFile(file.uri, fileService);
 		if (raw === undefined) {
 			continue;
 		}
-		result.push(...parseHooksJson(uri, raw, workingDirectory, userHome));
+		// Cursor runs user hooks from ~/.cursor/ and project hooks from that root.
+		result.push(...parseHooksJson(file.uri, raw, file.cwd, userHome));
 	}
 	return result;
 }

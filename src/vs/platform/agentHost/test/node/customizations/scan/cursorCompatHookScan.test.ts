@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
+import { URI } from '../../../../../../base/common/uri.js';
 import { IFileService } from '../../../../../files/common/files.js';
 import { createInMemoryFileService } from '../../../../../files/test/common/inMemoryFileService.js';
 import { scanCursorCompatHooks } from '../../../../node/copilot/customizations/scan/cursorCompatHookScan.js';
@@ -98,7 +99,6 @@ suite('cursorCompatHookScan', () => {
 	test('missing files and non-executable Cursor-only events yield no groups', async () => {
 		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
 			hooks: {
-				afterAgentThought: [{ command: 'echo thought' }],
 				beforeTabFileRead: [{ command: 'echo tab-read' }],
 			},
 		}));
@@ -106,6 +106,66 @@ suite('cursorCompatHookScan', () => {
 		const groups = await scanCursorCompatHooks(workspace, userHome, fileService);
 
 		assert.deepStrictEqual(groups, []);
+	});
+
+	test('parses afterAgentThought for the reasoning-finish host path', async () => {
+		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
+			hooks: {
+				afterAgentThought: [{ command: 'echo thought' }],
+			},
+		}));
+
+		const groups = await scanCursorCompatHooks(workspace, userHome, fileService);
+
+		assert.deepStrictEqual(groups.map(g => ({ type: g.type, originalId: g.originalId, command: g.commands[0]?.command })), [
+			{ type: 'AfterAgentThought', originalId: 'afterAgentThought', command: 'echo thought' },
+		]);
+	});
+
+	test('runs user hooks from ~/.cursor and project hooks from the workspace root', async () => {
+		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
+			hooks: { sessionStart: [{ command: '.cursor/hooks/init.sh' }] },
+		}));
+		await seed('/workspace/.nexuside/hooks.json', JSON.stringify({
+			hooks: { stop: [{ command: '.nexuside/hooks/stop.sh' }] },
+		}));
+		await seed('/home/.cursor/hooks.json', JSON.stringify({
+			hooks: { sessionStart: [{ command: './hooks/user-init.sh' }] },
+		}));
+
+		const groups = await scanCursorCompatHooks(workspace, userHome, fileService);
+
+		assert.deepStrictEqual(
+			groups.map(g => ({ command: g.commands[0]?.command, cwd: g.commands[0]?.cwd?.path })),
+			[
+				{ command: '.cursor/hooks/init.sh', cwd: '/workspace' },
+				{ command: '.nexuside/hooks/stop.sh', cwd: '/workspace' },
+				{ command: './hooks/user-init.sh', cwd: '/home/.cursor' },
+			],
+		);
+	});
+
+	test('collects project hooks from every workspace root', async () => {
+		await seed('/workspace/.cursor/hooks.json', JSON.stringify({
+			hooks: { sessionStart: [{ command: '.cursor/hooks/init-a.sh' }] },
+		}));
+		await seed('/extra/.nexuside/hooks.json', JSON.stringify({
+			hooks: { stop: [{ command: '.nexuside/hooks/stop-b.sh' }] },
+		}));
+		await seed('/home/.cursor/hooks.json', JSON.stringify({
+			hooks: { sessionStart: [{ command: './hooks/user-init.sh' }] },
+		}));
+
+		const groups = await scanCursorCompatHooks([workspace, URI.from({ scheme: workspace.scheme, path: '/extra' })], userHome, fileService);
+
+		assert.deepStrictEqual(
+			groups.map(g => ({ command: g.commands[0]?.command, cwd: g.commands[0]?.cwd?.path })),
+			[
+				{ command: '.cursor/hooks/init-a.sh', cwd: '/workspace' },
+				{ command: '.nexuside/hooks/stop-b.sh', cwd: '/extra' },
+				{ command: './hooks/user-init.sh', cwd: '/home/.cursor' },
+			],
+		);
 	});
 
 	test('parses afterMCPExecution for Copilot PostToolUse tracking', async () => {

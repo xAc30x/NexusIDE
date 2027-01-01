@@ -60,7 +60,7 @@ import { getCopilotBrowserSandboxNetworkRestrictions } from './copilotSandboxPol
 import { AgentHostAssistedApprovalInstructionsConfigKey, AgentHostAutoApprovePolicyRestrictedConfigKey, AgentHostGlobalAutoApproveEnabledConfigKey, AgentHostAutoReplyAnswer, AgentHostAutoReplyEnabledConfigKey, AgentHostComputerUseEnabledConfigKey, AgentHostDisableRepoInfoTelemetryConfigKey, AgentHostExtensionPermissionApprovalsConfigKey, AgentHostMcpConnectorsEnabledConfigKey, AgentHostMcpSkillsServerApprovalsConfigKey, AgentHostMcpSamplingAllowedServersConfigKey, AgentHostMcpToolRoutingEnabledConfigKey, platformRootSchema, platformSessionSchema, type IAgentHostWorkspaceTrust } from '../../common/agentHostSchema.js';
 import { copilotConnectorServers, reconcileCopilotConnectors, type ICopilotConnectorServer, type ICopilotConnectorServers } from './copilotConnectors.js';
 import { copilotConnectorsScope } from '../../../github/common/connectors/connectors.js';
-import { createUnknownAgentHostClientTelemetryContext, type IAgentHostClientTelemetryContext, type IAgentProviderSendStageRecorder } from '../../common/agentHostTelemetry.js';
+import { AgentHostClientConnectionKind, createUnknownAgentHostClientTelemetryContext, type IAgentHostClientTelemetryContext, type IAgentProviderSendStageRecorder } from '../../common/agentHostTelemetry.js';
 import { measureAgentProviderOperation } from '../../common/agentHostProviderTiming.js';
 import type { AgentMessageProvenance } from '../../common/agentMessageProvenance.js';
 import { type AgentCanvasDefinitionSnapshot, AgentSession, type IAgentChatOwnerRef, type IAgentExtensionInfo, type IAgentManagedPluginRetryEntry, COPILOT_CLI_AGENT_PROVIDER_ID, AgentSignal, AgentWorkingDirectoryChangedError, AuthenticateParams, IMcpNotification, subagentChatTitle, type AgentCanvasExtensionSource, type AgentCanvasOpenFailure, type AgentExtensionStatus, type AgentSubagentTaskModelSource, type AgentTurnProviderCallState, type IAgentCanvasCloseRequest, type IAgentCanvasOpenRequest, type AgentCanvasOpenAnswer, type AgentCanvasOpenResult, AgentExtensionConsentOption, type IAgentExtensionConsentRequest, type IAgentPendingMessageSender, type IAgentPermissionResponseContext, type IAgentTelemetryContext, type IAgentToolPendingConfirmationSignal, type IAgentTurnDiagnosticSnapshot, type IAgentTurnTokenUsage } from '../../common/agent.js';
@@ -70,7 +70,9 @@ import { agentModelConfigurationMetaKey, IAgentRuntimeModelConfiguration, readAg
 import { agentModelConfigurationReportKey, type IAgentModelConfigurationReport } from '../../common/agentModelConfiguration.js';
 import { createCopilotModelConfigurationReport } from './copilotManagedModelConfiguration.js';
 import { ObservedTokenUsage } from './observedTokenUsage.js';
-import { collectPreCompactCommands, contextUsagePercent, runPreCompactHooks, toCursorPreCompactTrigger } from './copilotPreCompactCursorHooks.js';
+import { collectAfterAgentThoughtCommands, collectAfterAgentThoughtPluginCommands, runAfterAgentThoughtHooks } from './copilotAfterAgentThoughtCursorHooks.js';
+import { isCursorRemoteConnectionKind, toCursorModelParams } from './copilotPluginConverters.js';
+import { collectPreCompactCommands, collectPreCompactPluginCommands, contextUsagePercent, runPreCompactHooks, toCursorPreCompactTrigger } from './copilotPreCompactCursorHooks.js';
 import { IAgentHostGitService, META_DIFF_BASE_BRANCH } from '../../common/agentHostGitService.js';
 import { stripRedundantCdPrefix } from '../../common/commandLineHelpers.js';
 import { getToolCallDurationMs, readToolCallMeta, toToolCallMeta, type IToolCallMeta, type IToolCallUiMeta, type IToolSearchCandidate } from '../../common/meta/agentToolCallMeta.js';
@@ -786,6 +788,8 @@ export interface ICopilotAgentSessionOptions {
 	readonly customizationDirectory?: URI;
 	/** Snapshot of the active client's tools and plugins at session creation time. */
 	readonly clientSnapshot?: IActiveClientSnapshot;
+	/** Creating or sending client's connection kind, recorded before the first turn so sessionStart hooks can set {@code CURSOR_CODE_REMOTE}. */
+	readonly initialConnectionKind?: AgentHostClientConnectionKind;
 	/** Called when the runtime rewrites this session's history in place: a compaction, a truncation or a rewind. */
 	readonly onHistoryRewritten?: () => void;
 	/** Called when the host instructions of a send reach the agent: the runtime has taken the prompt that carries them. */
@@ -1350,6 +1354,7 @@ export class CopilotAgentSession extends Disposable {
 			void this._withDatabase(db => db.setAssistantResponseParts(turnId, responseId, parts)).catch(error =>
 				this._logService.error(`[Copilot:${this.sessionId}] Failed to persist response parts`, error));
 		},
+		thought => void this._fireCursorAfterAgentThoughtHooks(thought),
 	));
 
 	get chatChannelUri(): URI {
@@ -2131,6 +2136,12 @@ export class CopilotAgentSession extends Disposable {
 	 * an LLM turn precedes that turn's `tool_use` events.
 	 */
 	private _lastSeenModelId: string | undefined;
+	/** Root assistant markdown for Cursor {@code afterAgentResponse} stdin {@code text}. */
+	private _cursorHookResponseText = '';
+	/** GitHub account email for Cursor hook stdin {@code user_email}. */
+	private _cursorHookUserEmail: string | undefined;
+	/** Last seen client connection kind for Cursor {@code CURSOR_CODE_REMOTE}. */
+	private _cursorHookConnectionKind: AgentHostClientConnectionKind | undefined;
 	/**
 	 * Latest session-wide nano-AIU total reported by the SDK's usage metrics
 	 * (`rpc.usage.getMetrics`), which is authoritative for what the session as a
@@ -2574,6 +2585,7 @@ export class CopilotAgentSession extends Disposable {
 		this._chatChannelUri = options.chatChannelUri;
 		this._storageUri = this.resourceUri;
 		this._mcpSkillCacheWriter = this._instantiationService.createInstance(McpSkillCacheWriter, this._storageUri);
+		this._cursorHookConnectionKind = options.initialConnectionKind;
 		const sandboxPolicyDisplay = this._instantiationService.createInstance(CopilotSandboxPolicyDisplay, this.sessionId, this._storageUri);
 		this._grepSearchNudge = this._register(this._instantiationService.createInstance(CopilotGrepSearchNudge, options.launchPlan.kind === 'create'));
 		this._slashCommandProvider = new CopilotSlashCommandProvider(
@@ -3770,15 +3782,67 @@ export class CopilotAgentSession extends Disposable {
 		this.compactionTurnCorrelation.record(attemptId, turn?.id);
 	}
 
+	/** File-scheme workspace folders for Cursor {@code workspace_roots}, primary first. */
+	private _cursorHookWorkspaceRoots(): readonly string[] {
+		const roots: string[] = [];
+		for (const directory of [this._workingDirectory, ...this._appliedAdditionalDirectories]) {
+			if (directory?.scheme === Schemas.file && directory.fsPath && !roots.includes(directory.fsPath)) {
+				roots.push(directory.fsPath);
+			}
+		}
+		return roots;
+	}
+
+	/**
+	 * Fires Cursor `afterAgentThought` when a reasoning block finishes.
+	 * Observational only — no supported output fields (Cursor contract).
+	 */
+	private async _fireCursorAfterAgentThoughtHooks(thought: { readonly text: string; readonly duration_ms: number }): Promise<void> {
+		const workspaceRoots = this._cursorHookWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectAfterAgentThoughtCommands>>;
+		try {
+			commands = [
+				...await collectAfterAgentThoughtCommands(workspaceRoots),
+				...collectAfterAgentThoughtPluginCommands(this._appliedSnapshot.plugins),
+			];
+		} catch (err) {
+			this._logService.trace(`[Copilot:${this.sessionId}] afterAgentThought collect failed: ${getErrorMessage(err)}`);
+			return;
+		}
+		if (!commands.length) {
+			return;
+		}
+		const model = this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id;
+		const modelParams = toCursorModelParams(this._appliedModelSelection ?? this._requestedModel);
+		const generationId = this.currentTurnId;
+		const transcriptPath = URI.joinPath(this._copilotHomeService.home, SESSION_STATE_DIRECTORY, this.sessionId, 'events.jsonl').fsPath;
+		await runAfterAgentThoughtHooks(commands, {
+			text: thought.text,
+			duration_ms: thought.duration_ms,
+			conversation_id: this.sessionId,
+			hook_event_name: 'afterAgentThought',
+			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+			...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+			...(model ? { model, model_id: model } : {}),
+			...(modelParams ? { model_params: modelParams } : {}),
+			...(generationId ? { generation_id: generationId } : {}),
+			transcript_path: transcriptPath,
+			user_email: this._cursorHookUserEmail ?? null,
+		}, undefined, isCursorRemoteConnectionKind(this.currentTurnClientContext?.connectionKind ?? this._cursorHookConnectionKind));
+	}
+
 	/**
 	 * Fires Cursor `preCompact` hooks on `session.compaction_start`. Observational
 	 * only — never blocks or modifies compaction (Cursor contract).
 	 */
 	private async _fireCursorPreCompactHooks(e: SessionEventPayload<'session.compaction_start'>): Promise<void> {
-		const workspaceFolder = this._workingDirectory?.scheme === Schemas.file ? this._workingDirectory.fsPath : undefined;
-		let commands: readonly string[];
+		const workspaceRoots = this._cursorHookWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectPreCompactCommands>>;
 		try {
-			commands = await collectPreCompactCommands(workspaceFolder);
+			commands = [
+				...await collectPreCompactCommands(workspaceRoots),
+				...collectPreCompactPluginCommands(this._appliedSnapshot.plugins),
+			];
 		} catch (err) {
 			this._logService.trace(`[Copilot:${this.sessionId}] preCompact collect failed: ${getErrorMessage(err)}`);
 			return;
@@ -3789,13 +3853,26 @@ export class CopilotAgentSession extends Disposable {
 		const isFirst = this._cursorPreCompactCount === 0;
 		this._cursorPreCompactCount++;
 		const data = e.data;
+		const model = this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id;
+		const modelParams = toCursorModelParams(this._appliedModelSelection ?? this._requestedModel);
+		const generationId = this.currentTurnId;
+		const transcriptPath = URI.joinPath(this._copilotHomeService.home, SESSION_STATE_DIRECTORY, this.sessionId, 'events.jsonl').fsPath;
 		const result = await runPreCompactHooks(commands, {
 			trigger: toCursorPreCompactTrigger(data.trigger),
 			context_usage_percent: contextUsagePercent(data.currentTokens, data.tokenLimit),
 			context_tokens: data.currentTokens,
 			context_window_size: data.tokenLimit,
 			is_first_compaction: isFirst,
-		});
+			conversation_id: this.sessionId,
+			hook_event_name: 'preCompact',
+			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+			...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+			...(model ? { model, model_id: model } : {}),
+			...(modelParams ? { model_params: modelParams } : {}),
+			...(generationId ? { generation_id: generationId } : {}),
+			transcript_path: transcriptPath,
+			user_email: this._cursorHookUserEmail ?? null,
+		}, undefined, isCursorRemoteConnectionKind(this.currentTurnClientContext?.connectionKind ?? this._cursorHookConnectionKind));
 		if (result.userMessage) {
 			this._logService.info(`[Copilot:${this.sessionId}] preCompact user_message: ${result.userMessage}`);
 		}
@@ -3957,6 +4034,7 @@ export class CopilotAgentSession extends Disposable {
 
 	private _startTurn(turnId: string, senderClientId: string | undefined, clientContext = createUnknownAgentHostClientTelemetryContext(AgentHostClientType.Unknown), providerInitiated = false): void {
 		this._reasoningTiming.clear(undefined);
+		this._cursorHookResponseText = '';
 		this._clearActivity();
 		this._setManagedPluginActivity(undefined);
 		this._detectInterruptedTurnOnRestore = false;
@@ -3967,6 +4045,7 @@ export class CopilotAgentSession extends Disposable {
 			toolSearchActive: this._isToolSearchActive(),
 			configuredServerCount: new Set([...this._getConfiguredMcpRoutingServers().keys(), ...this._copilotConnectorServers.keys()]).size,
 		}, this._telemetryService);
+		this._cursorHookConnectionKind = clientContext.connectionKind;
 		this._currentTurn.value = new CopilotTurn(turnId, this._nextTurnOrdinal++, senderClientId, clientContext, this._getTelemetryContext(), providerInitiated, mcpUsage);
 		this.turnInteractionCorrelation.startTurn(turnId);
 		this._beginLocalModelTurn(turnId);
@@ -5310,6 +5389,10 @@ export class CopilotAgentSession extends Disposable {
 				if (launchCancellation.token.isCancellationRequested) {
 					throw new CancellationError();
 				}
+				await this._refreshCursorHookUserEmail();
+				if (launchCancellation.token.isCancellationRequested) {
+					throw new CancellationError();
+				}
 				wrapper = await this._sessionLauncher.launch(this._launchPlan, this._createRuntimeAdapter(launchCancellation.token, reconcile => {
 					launchConnectorReconcile = reconcile;
 				}));
@@ -6487,8 +6570,27 @@ export class CopilotAgentSession extends Disposable {
 		});
 		if (result.success) {
 			this._launchPlan.githubCredentials.updateStaticToken(token);
+			void this._refreshCursorHookUserEmail();
 		}
 		return result;
+	}
+
+	private async _refreshCursorHookUserEmail(): Promise<void> {
+		const token = this._currentGitHubToken;
+		if (!token) {
+			this._cursorHookUserEmail = undefined;
+			return;
+		}
+		try {
+			const email = await this._copilotApiService.resolveUserEmail?.(token);
+			if (this._currentGitHubToken === token) {
+				this._cursorHookUserEmail = typeof email === 'string' && email.trim() ? email.trim() : undefined;
+			}
+		} catch {
+			if (this._currentGitHubToken === token) {
+				this._cursorHookUserEmail = undefined;
+			}
+		}
 	}
 
 	private _setPromptCacheState(promptCache: ISessionPromptCacheState | undefined): void {
@@ -6589,6 +6691,13 @@ export class CopilotAgentSession extends Disposable {
 			},
 			chatUri: this._chatChannelUri,
 			launchOwner: this.launchOwner,
+			getCursorHookModel: () => this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id,
+			getCursorHookModelSelection: () => this._appliedModelSelection ?? this._requestedModel,
+			getCursorHookGenerationId: () => this.currentTurnId,
+			getCursorHookResponseText: () => this._cursorHookResponseText,
+			getCursorHookUserEmail: () => this._cursorHookUserEmail,
+			getCursorHookCodeRemote: () => isCursorRemoteConnectionKind(this.currentTurnClientContext?.connectionKind ?? this._cursorHookConnectionKind),
+			getCursorHookWorkspaceRoots: () => this._cursorHookWorkspaceRoots(),
 			reportManagedSettingsActivity: activity => this._setManagedSettingsActivity(activity),
 			getLaunchSandboxConfig: (isResume, requestExtensions) => this._sandbox.getLaunchConfig(isResume, requestExtensions ? this._copilotHomeService.home : undefined),
 			applyLaunchSandbox: (session, isResume) => this._sandbox.applyLaunchConfig(session, isResume),
@@ -11654,7 +11763,11 @@ export class CopilotAgentSession extends Disposable {
 			if (this._shouldDropUnmappedSubagentEvent(e, 'assistant.message_delta')) {
 				return;
 			}
-			this._emitMarkdownDelta(e.data.deltaContent, this._parentToolCallIdForSubagentEvent(e));
+			const parentToolCallId = this._parentToolCallIdForSubagentEvent(e);
+			if (!parentToolCallId && e.data.deltaContent) {
+				this._cursorHookResponseText += e.data.deltaContent;
+			}
+			this._emitMarkdownDelta(e.data.deltaContent, parentToolCallId);
 		}));
 
 		// Fusion phases stream no reasoning deltas, so a phase's reasoning arrives only with its complete message.
@@ -11683,6 +11796,11 @@ export class CopilotAgentSession extends Disposable {
 			const isEmptyFinalAnswer = isLastMessageChunk && e.data.phase === 'final_answer' && !e.data.content && !e.data.toolRequests?.length;
 			// Fusion sends distinct complete chunks without preceding text deltas.
 			if (e.data.content && (isFusionMessage || (!state?.markdownPartIds.has(markdownScope) && !this._reasoningTiming.hasMarkdown(contentParentToolCallId)))) {
+				if (!contentParentToolCallId) {
+					this._cursorHookResponseText = isFusionMessage
+						? this._cursorHookResponseText + e.data.content
+						: (this._cursorHookResponseText || e.data.content);
+				}
 				const partId = generateUuid();
 				state?.markdownPartIds.set(markdownScope, partId);
 				this._emitAction({

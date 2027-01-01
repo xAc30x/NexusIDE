@@ -1644,6 +1644,7 @@ export class ClaudeAgent extends Disposable implements IAgent {
 			const target = this._findChatByUri(chatKey);
 			try {
 				if (target) {
+					await target.fireCursorSessionEndHooks('user_close');
 					await this._disposeLiveSession(target);
 				}
 			} finally {
@@ -2376,6 +2377,7 @@ export class ClaudeAgent extends Disposable implements IAgent {
 
 			await Promise.all(sessions.map(chat =>
 				this._disposeSequencer.queue(chat.sessionId, async () => {
+					await chat.fireCursorSessionEndHooks('user_close');
 					await this._disposeLiveSession(chat);
 				})
 			));
@@ -2401,6 +2403,7 @@ export class ClaudeAgent extends Disposable implements IAgent {
 
 		return this._sessionSequencer.queue(context.sequencerKey, async () => {
 			const current = this._resolveChatContext(chat, sendContext);
+			current.target?.recordCursorHookConnectionKind(clientTelemetryContext?.connectionKind);
 			const session = await this._ensureResolvedChatSession(current, workingDirectories);
 			// The send carries the host's latest customization snapshot. An
 			// absent snapshot means the host has published none yet, which must
@@ -2424,6 +2427,7 @@ export class ClaudeAgent extends Disposable implements IAgent {
 
 		return this._sessionSequencer.queue(context.sequencerKey, async () => {
 			const current = this._resolveChatContext(chat, sendContext);
+			current.target?.recordCursorHookConnectionKind(clientTelemetryContext?.connectionKind);
 			const session = await this._ensureResolvedChatSession(current);
 			if (current.customizations) {
 				session.setHostCustomizations(current.customizations);

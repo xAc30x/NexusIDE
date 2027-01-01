@@ -551,13 +551,14 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		return this._requireClient().removeSessionArtifact(session, artifactId);
 	}
 
-	requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }> {
+	requestTabCompletion(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string; readonly workspaceRoots?: readonly string[] }, token?: CancellationToken): Promise<{ readonly insertText?: string }> {
 		return this._requireClient().requestTabCompletion?.(request, token) ?? Promise.resolve({});
 	}
 
 	reportTabFileEdit(request: {
 		readonly resource: string;
 		readonly workspaceFolder?: string;
+		readonly workspaceRoots?: readonly string[];
 		readonly edits: readonly {
 			readonly old_string: string;
 			readonly new_string: string;
@@ -572,6 +573,10 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		}[];
 	}): Promise<void> {
 		return this._requireClient().reportTabFileEdit?.(request) ?? Promise.resolve();
+	}
+
+	notifyWorkspaceOpen(request: { readonly workspaceRoots: readonly string[] }): Promise<void> {
+		return this._requireClient().notifyWorkspaceOpen?.(request) ?? Promise.resolve();
 	}
 
 	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {

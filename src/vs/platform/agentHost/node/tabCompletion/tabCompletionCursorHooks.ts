@@ -8,8 +8,17 @@ import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { isWindows } from '../../../../base/common/platform.js';
+import product from '../../../product/common/product.js';
 
 type CursorTabHookName = 'beforeTabFileRead' | 'afterTabFileEdit';
+
+/** A collected Tab hook command and the Cursor working directory it runs from. */
+export interface ICursorTabHookCommand {
+	readonly command: string;
+	readonly cwd?: string;
+}
+
+type CursorTabHookCommandInput = string | ICursorTabHookCommand;
 
 /**
  * Cursor Tab hooks from project `.cursor`/`.nexuside` hooks.json plus
@@ -20,38 +29,42 @@ type CursorTabHookName = 'beforeTabFileRead' | 'afterTabFileEdit';
  */
 export async function collectCursorTabHookCommands(
 	hookName: CursorTabHookName,
-	workspaceFolder: string | undefined,
+	workspaceFolder: string | readonly string[] | undefined,
 	userHome: string = homedir(),
-): Promise<readonly string[]> {
-	const files: string[] = [];
-	if (workspaceFolder) {
-		files.push(join(workspaceFolder, '.cursor', 'hooks.json'));
-		files.push(join(workspaceFolder, '.nexuside', 'hooks.json'));
+): Promise<readonly ICursorTabHookCommand[]> {
+	const userHooksFile = join(userHome, '.cursor', 'hooks.json');
+	const files: { readonly path: string; readonly cwd?: string }[] = [];
+	const workspaceFolders = (Array.isArray(workspaceFolder) ? workspaceFolder : workspaceFolder ? [workspaceFolder] : [])
+		.map(folder => folder.trim())
+		.filter(Boolean);
+	for (const folder of workspaceFolders) {
+		files.push({ path: join(folder, '.cursor', 'hooks.json'), cwd: folder });
+		files.push({ path: join(folder, '.nexuside', 'hooks.json'), cwd: folder });
 	}
-	files.push(join(userHome, '.cursor', 'hooks.json'));
+	files.push({ path: userHooksFile, cwd: join(userHome, '.cursor') });
 
-	const commands: string[] = [];
+	const commands: ICursorTabHookCommand[] = [];
 	const seen = new Set<string>();
 	for (const file of files) {
-		if (seen.has(file)) {
+		if (seen.has(file.path)) {
 			continue;
 		}
-		seen.add(file);
-		commands.push(...await readHookCommands(file, hookName));
+		seen.add(file.path);
+		commands.push(...await readHookCommands(file.path, hookName, file.cwd));
 	}
 	return commands;
 }
 
 /** @deprecated Prefer {@link collectCursorTabHookCommands}. */
-export async function collectBeforeTabFileReadCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly string[]> {
+export async function collectBeforeTabFileReadCommands(workspaceFolder: string | readonly string[] | undefined, userHome: string = homedir()): Promise<readonly ICursorTabHookCommand[]> {
 	return collectCursorTabHookCommands('beforeTabFileRead', workspaceFolder, userHome);
 }
 
-export async function collectAfterTabFileEditCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly string[]> {
+export async function collectAfterTabFileEditCommands(workspaceFolder: string | readonly string[] | undefined, userHome: string = homedir()): Promise<readonly ICursorTabHookCommand[]> {
 	return collectCursorTabHookCommands('afterTabFileEdit', workspaceFolder, userHome);
 }
 
-async function readHookCommands(filePath: string, hookName: CursorTabHookName): Promise<readonly string[]> {
+async function readHookCommands(filePath: string, hookName: CursorTabHookName, cwd?: string): Promise<readonly ICursorTabHookCommand[]> {
 	let raw: unknown;
 	try {
 		raw = JSON.parse(await fs.readFile(filePath, 'utf8'));
@@ -69,22 +82,49 @@ async function readHookCommands(filePath: string, hookName: CursorTabHookName): 
 	if (!Array.isArray(entries)) {
 		return [];
 	}
-	const commands: string[] = [];
+	const commands: ICursorTabHookCommand[] = [];
 	for (const entry of entries) {
 		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
 			continue;
 		}
 		const command = (entry as { command?: unknown }).command;
-		if (typeof command === 'string' && command.trim()) {
-			commands.push(command);
+		if (typeof command === 'string' && command.trim() && tabHookMatcherMatches((entry as { matcher?: unknown }).matcher, hookName)) {
+			commands.push(cwd ? { command, cwd } : { command });
 		}
 	}
 	return commands;
 }
 
+/** Cursor Tab matcher values: `TabRead` for beforeTabFileRead, `TabWrite` for afterTabFileEdit. */
+function tabHookMatcherMatches(matcher: unknown, hookName: CursorTabHookName): boolean {
+	if (typeof matcher !== 'string' || !matcher.trim() || matcher.trim() === '*') {
+		return true;
+	}
+	const candidate = hookName === 'beforeTabFileRead' ? 'TabRead' : 'TabWrite';
+	try {
+		return new RegExp(matcher).test(candidate);
+	} catch {
+		// Invalid matcher regex fails open, matching SessionHooks.
+		return true;
+	}
+}
+
 export interface IBeforeTabFileReadInput {
 	readonly file_path: string;
 	readonly content: string;
+}
+
+/** Cursor common stdin fields available to Tab hooks outside an agent session. */
+export interface ICursorTabHookCommonInput {
+	readonly workspace_roots?: readonly string[];
+	readonly user_email?: string | null;
+	/** True when the Agent Host client connection is a remote workspace. */
+	readonly code_remote?: boolean;
+}
+
+/** Remote Agent Host client connections that mean the workspace is remote. */
+export function isCursorTabRemoteConnectionKind(kind: string | undefined): boolean {
+	return kind === 'ssh' || kind === 'wsl' || kind === 'dev_container' || kind === 'remote_extension_host' || kind === 'dev_tunnel';
 }
 
 export interface IAfterTabFileEditInput {
@@ -104,31 +144,63 @@ export interface IAfterTabFileEditInput {
 }
 
 /**
- * Runs Cursor beforeTabFileRead commands. Fail-open on crash/timeout/non-schema
- * output (Cursor default). Returns false only when a hook returns
- * `{ permission: "deny" }`.
+ * Runs Cursor beforeTabFileRead commands. Crash, timeout, and other non-zero
+ * exits fail open. Exit code 2, invalid JSON, and an invalid permission value
+ * deny the Tab read.
  */
 export async function allowBeforeTabFileRead(
-	commands: readonly string[],
+	commands: readonly CursorTabHookCommandInput[],
 	input: IBeforeTabFileReadInput,
-	runCommand: (command: string, stdin: string) => Promise<string> = runShellCommand,
+	runCommand: (command: string, stdin: string, cwd?: string) => Promise<string | { readonly code: number; readonly stdout: string }> = runShellCommandResult,
+	common?: ICursorTabHookCommonInput,
 ): Promise<boolean> {
 	if (!commands.length) {
 		return true;
 	}
-	const stdin = JSON.stringify(input);
-	for (const command of commands) {
+	const stdin = cursorTabHookStdin('beforeTabFileRead', input, common);
+	const run = runCommand === runShellCommandResult
+		? (command: string, stdinValue: string, cwd?: string) => runShellCommandResult(command, stdinValue, cwd, common?.code_remote)
+		: runCommand;
+	for (const entry of commands) {
+		const command = typeof entry === 'string' ? entry : entry.command;
+		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
+		let result: string | { readonly code: number; readonly stdout: string };
 		try {
-			const output = await runCommand(command, stdin);
-			if (!output.trim()) {
-				continue;
-			}
-			const parsed = JSON.parse(output) as { permission?: unknown };
-			if (parsed && typeof parsed === 'object' && parsed.permission === 'deny') {
-				return false;
-			}
+			result = await run(command, stdin, cwd);
 		} catch {
-			// Fail-open: hook failures do not block Tab.
+			// Fail-open: hook crashes do not block Tab.
+			continue;
+		}
+		const code = typeof result === 'string' ? 0 : result.code;
+		const output = typeof result === 'string' ? result : result.stdout;
+		// Cursor exit code 2 is equivalent to permission deny.
+		if (code === 2) {
+			return false;
+		}
+		if (code !== 0) {
+			continue;
+		}
+		if (!output.trim()) {
+			continue;
+		}
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(output);
+		} catch {
+			return false;
+		}
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			return false;
+		}
+		const permission = (parsed as { permission?: unknown }).permission;
+		if (permission === undefined) {
+			continue;
+		}
+		if (permission !== 'allow' && permission !== 'deny') {
+			return false;
+		}
+		if (permission === 'deny') {
+			return false;
 		}
 	}
 	return true;
@@ -138,28 +210,89 @@ export async function allowBeforeTabFileRead(
  * Runs Cursor afterTabFileEdit commands (audit/format). Fail-open; no output schema.
  */
 export async function runAfterTabFileEdit(
-	commands: readonly string[],
+	commands: readonly CursorTabHookCommandInput[],
 	input: IAfterTabFileEditInput,
-	runCommand: (command: string, stdin: string) => Promise<string> = runShellCommand,
+	runCommand: (command: string, stdin: string, cwd?: string) => Promise<string> = runShellCommand,
+	common?: ICursorTabHookCommonInput,
 ): Promise<void> {
 	if (!commands.length) {
 		return;
 	}
-	const stdin = JSON.stringify(input);
-	for (const command of commands) {
+	const stdin = cursorTabHookStdin('afterTabFileEdit', input, common);
+	const run = runCommand === runShellCommand
+		? (command: string, stdinValue: string, cwd?: string) => runShellCommand(command, stdinValue, cwd, common?.code_remote)
+		: runCommand;
+	for (const entry of commands) {
+		const command = typeof entry === 'string' ? entry : entry.command;
+		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
 		try {
-			await runCommand(command, stdin);
+			await run(command, stdin, cwd);
 		} catch {
 			// Fail-open: after hooks are non-blocking.
 		}
 	}
 }
 
-function runShellCommand(command: string, stdin: string): Promise<string> {
+/**
+ * Tab runs outside an agent session, so stdin omits conversation, generation,
+ * model, and transcript fields. It still carries Cursor common fields that do
+ * not depend on a session.
+ */
+function cursorTabHookStdin(hookEventName: CursorTabHookName, input: object, common?: ICursorTabHookCommonInput): string {
+	const workspaceRoots = (common?.workspace_roots ?? []).map(root => root.trim()).filter(Boolean);
+	return JSON.stringify({
+		...input,
+		hook_event_name: hookEventName,
+		...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+		...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+		user_email: typeof common?.user_email === 'string' && common.user_email.trim() ? common.user_email : null,
+	});
+}
+
+/**
+ * Cursor injects {@code CURSOR_PROJECT_DIR} and {@code CLAUDE_PROJECT_DIR}
+ * from the first workspace root on Tab hook stdin, always injects
+ * {@code CURSOR_VERSION} from the product version, and injects
+ * {@code CURSOR_USER_EMAIL} when stdin {@code user_email} is available, and
+ * {@code CURSOR_CODE_REMOTE} as {@code "true"} in a remote workspace.
+ */
+function cursorTabHookEnv(stdin: string, codeRemote?: boolean): NodeJS.ProcessEnv {
+	const env = { ...process.env };
+	if (typeof product.version === 'string' && product.version.trim()) {
+		env.CURSOR_VERSION = product.version;
+	}
+	if (codeRemote) {
+		env.CURSOR_CODE_REMOTE = 'true';
+	} else {
+		delete env.CURSOR_CODE_REMOTE;
+	}
+	try {
+		const parsed = JSON.parse(stdin) as { workspace_roots?: unknown; user_email?: unknown };
+		const root = Array.isArray(parsed.workspace_roots) && typeof parsed.workspace_roots[0] === 'string'
+			? parsed.workspace_roots[0].trim()
+			: '';
+		if (root) {
+			env.CURSOR_PROJECT_DIR = root;
+			env.CLAUDE_PROJECT_DIR = root;
+		}
+		if (typeof parsed.user_email === 'string' && parsed.user_email.trim()) {
+			env.CURSOR_USER_EMAIL = parsed.user_email;
+		} else {
+			delete env.CURSOR_USER_EMAIL;
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return env;
+}
+
+function runShellCommandResult(command: string, stdin: string, cwd?: string, codeRemote?: boolean): Promise<{ readonly code: number; readonly stdout: string }> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
+			cwd,
+			env: cursorTabHookEnv(stdin, codeRemote),
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});
@@ -172,11 +305,16 @@ function runShellCommand(command: string, stdin: string): Promise<string> {
 		child.stdin.end();
 		child.on('error', reject);
 		child.on('close', code => {
-			if (code === 0) {
-				resolve(stdout);
-			} else {
-				reject(new Error(stderr || stdout || `exit ${code}`));
-			}
+			resolve({ code: code ?? 1, stdout });
 		});
+	});
+}
+
+function runShellCommand(command: string, stdin: string, cwd?: string, codeRemote?: boolean): Promise<string> {
+	return runShellCommandResult(command, stdin, cwd, codeRemote).then(result => {
+		if (result.code === 0) {
+			return result.stdout;
+		}
+		throw new Error(result.stdout || `exit ${result.code}`);
 	});
 }

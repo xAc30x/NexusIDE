@@ -41,6 +41,23 @@ export interface IParsedHookCommand {
 	readonly env?: Record<string, string>;
 	/** Timeout in seconds. */
 	readonly timeout?: number;
+	/**
+	 * Cursor `failClosed`: when true, crash/timeout/non-schema failures on
+	 * gate hooks (e.g. beforeShellExecution) deny the action instead of
+	 * failing open. @see https://cursor.com/docs/hooks
+	 */
+	readonly failClosed?: boolean;
+	/**
+	 * Cursor/Claude `matcher`: regex (or tool/type filter) selecting when this
+	 * command runs. For before/afterShellExecution, matched against the shell
+	 * command string. @see https://cursor.com/docs/hooks
+	 */
+	readonly matcher?: string;
+	/**
+	 * Cursor `loop_limit` for stop/subagentStop follow-ups. `null` means no cap.
+	 * @see https://cursor.com/docs/hooks
+	 */
+	readonly loopLimit?: number | null;
 	/** URI of the file this hook was defined in. */
 	readonly sourceUri?: URI;
 }
@@ -60,6 +77,9 @@ export namespace IParsedHookCommand {
 			&& isURLEquals(a.cwd, b.cwd)
 			&& objectEquals(a.env, b.env)
 			&& a.timeout === b.timeout
+			&& a.failClosed === b.failClosed
+			&& a.matcher === b.matcher
+			&& a.loopLimit === b.loopLimit
 			&& isURLEquals(a.sourceUri, b.sourceUri);
 	}
 }
@@ -652,6 +672,8 @@ function interpolateHookCommandRoot(hook: Record<string, unknown>, pluginUri: UR
 	result.env = {
 		...(result.env && typeof result.env === 'object' && !Array.isArray(result.env) ? result.env : {}),
 		[root.envVar]: fsPath,
+		// Cursor plugin hooks receive the install directory as CURSOR_PLUGIN_ROOT.
+		CURSOR_PLUGIN_ROOT: fsPath,
 	};
 	return result;
 }
@@ -817,6 +839,8 @@ const HOOK_TYPE_MAP: Record<string, string> = {
 	'afterAgentResponse': 'AfterAgentResponse',
 	// Cursor workspaceOpen — Agent Host fires once at session start with a workspace.
 	'workspaceOpen': 'WorkspaceOpen',
+	// Cursor afterAgentThought — Agent Host fires when a reasoning block finishes.
+	'afterAgentThought': 'AfterAgentThought',
 };
 
 /**
@@ -855,6 +879,9 @@ function normalizeHookCommand(raw: Record<string, unknown>): IParsedHookCommand 
 		...(osx && { osx }),
 		...(typeof raw.env === 'object' && raw.env !== null && { env: raw.env as Record<string, string> }),
 		...(timeout !== undefined && { timeout }),
+		...(raw.failClosed === true && { failClosed: true }),
+		...(typeof raw.matcher === 'string' && raw.matcher.length > 0 && { matcher: raw.matcher }),
+		...(raw.loop_limit === null || typeof raw.loop_limit === 'number' ? { loopLimit: raw.loop_limit as number | null } : {}),
 	};
 }
 
@@ -896,6 +923,9 @@ function extractHookCommands(item: unknown, workspaceRoot: URI | undefined, user
 
 	const itemObj = item as Record<string, unknown>;
 	const commands: IParsedHookCommand[] = [];
+	const groupMatcher = typeof itemObj.matcher === 'string' && itemObj.matcher.length > 0
+		? itemObj.matcher
+		: undefined;
 
 	// Nested hooks with matcher (Claude style): { matcher: "...", hooks: [...] }
 	const nestedHooks = itemObj.hooks;
@@ -906,7 +936,9 @@ function extractHookCommands(item: unknown, workspaceRoot: URI | undefined, user
 			}
 			const resolved = resolveHookCommand(nested as Record<string, unknown>, workspaceRoot, userHome);
 			if (resolved) {
-				commands.push(resolved);
+				commands.push(groupMatcher && !resolved.matcher
+					? { ...resolved, matcher: groupMatcher }
+					: resolved);
 			}
 		}
 	} else {
@@ -1529,15 +1561,18 @@ export async function parsePlugin(
 
 	// Handle embedded hooks in manifest
 	let embeddedHooks: IParsedHookGroup[] = [];
+	// Cursor plugin hooks run from the plugin install directory unless a caller
+	// supplies a different hook cwd root.
+	const hookCwdRoot = workspaceRoot ?? pluginUri;
 	if (hooksSection && typeof hooksSection === 'object' && !Array.isArray(hooksSection) && !(hasKey(hooksSection, { paths: true }))) {
 		const manifestUri = joinPath(pluginUri, formatConfig.manifestPath);
-		embeddedHooks = formatConfig.parseHooks(manifestUri, hooksSection, pluginUri, workspaceRoot, userHome);
+		embeddedHooks = formatConfig.parseHooks(manifestUri, hooksSection, pluginUri, hookCwdRoot, userHome);
 	}
 
 	const [hooks, mcpServers, skills, agents, instructions] = await Promise.all([
 		embeddedHooks.length > 0
 			? Promise.resolve(embeddedHooks)
-			: readHooks(pluginUri, hookDirs, formatConfig, fileService, workspaceRoot, userHome),
+			: readHooks(pluginUri, hookDirs, formatConfig, fileService, hookCwdRoot, userHome),
 		embeddedMcp.length > 0
 			? Promise.resolve(embeddedMcp)
 			: readPluginMcpServers(pluginUri, mcpDirs, formatConfig, fileService),
