@@ -1335,7 +1335,7 @@ export class AICustomizationListWidget extends Disposable {
 				break;
 			case AICustomizationManagementSection.Hooks:
 				title = localize('hooks', "Hooks");
-				description = localize('hooksDescription', "Commands that run at specific points in an agent session.");
+				description = localize('hooksDescription', "Lifecycle hooks under `.cursor/hooks.json` (and `~/.cursor/hooks.json`) that run at agent session events.");
 				docsUrl = 'https://code.visualstudio.com/docs/agent-customization/hooks?referrer=in-product';
 				learnMoreLabel = localize('learnMoreHooks', "Learn more about hooks");
 				break;
@@ -2192,7 +2192,7 @@ export class AICustomizationListWidget extends Disposable {
 			case AICustomizationManagementSection.Hooks:
 				return {
 					title: localize('noHooks', "No hooks yet"),
-					description: localize('createFirstHook', "Create hooks to execute commands at agent lifecycle events"),
+					description: localize('createFirstHook', "Add a Cursor hooks file under `.cursor/hooks.json` to get started"),
 				};
 			case AICustomizationManagementSection.Prompts:
 			default:
