@@ -32,6 +32,43 @@ export interface IClaudeCursorSessionStartInput {
 	readonly user_email?: string | null;
 	readonly model?: string;
 	readonly model_id?: string;
+	readonly model_params?: readonly { readonly id: string; readonly value: string }[];
+}
+
+function cursorModelParamValue(value: unknown): string | undefined {
+	if (typeof value === 'string' && value.trim()) {
+		return value;
+	}
+	if (typeof value === 'number' && Number.isFinite(value)) {
+		return String(value);
+	}
+	if (typeof value === 'boolean') {
+		return value ? 'true' : 'false';
+	}
+	return undefined;
+}
+
+/**
+ * Maps the Claude model picker config onto Cursor {@code model_params}.
+ * Thinking/effort come from {@code thinkingLevel} or {@code reasoningEffort};
+ * context comes from {@code contextSize} or {@code contextTier}.
+ */
+export function toClaudeCursorModelParams(model?: { readonly config?: Record<string, unknown> }): readonly { readonly id: string; readonly value: string }[] | undefined {
+	const config = model?.config;
+	if (!config) {
+		return undefined;
+	}
+	const params: { id: string; value: string }[] = [];
+	const effort = cursorModelParamValue(config.thinkingLevel) ?? cursorModelParamValue(config.reasoningEffort);
+	if (effort) {
+		params.push({ id: 'thinking', value: effort === 'none' || effort === 'off' ? 'false' : 'true' });
+		params.push({ id: 'effort', value: effort });
+	}
+	const context = cursorModelParamValue(config.contextSize) ?? cursorModelParamValue(config.contextTier);
+	if (context) {
+		params.push({ id: 'context', value: context });
+	}
+	return params.length ? params : undefined;
 }
 
 export interface IClaudeCursorSessionStartResult {
