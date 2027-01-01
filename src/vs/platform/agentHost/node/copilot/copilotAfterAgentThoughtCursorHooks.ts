@@ -87,6 +87,10 @@ function afterAgentThoughtMatcherMatches(matcher: string | undefined): boolean {
 export interface IAfterAgentThoughtHookInput {
 	readonly text: string;
 	readonly duration_ms?: number;
+	readonly conversation_id?: string;
+	readonly hook_event_name?: string;
+	readonly cursor_version?: string;
+	readonly workspace_roots?: readonly string[];
 }
 
 /**
