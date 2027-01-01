@@ -1474,7 +1474,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				...(modelParams ? { model_params: modelParams } : {}),
 				transcript_path: this._cursorSessionStartTranscriptPath(),
 				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
-			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv, toolName);
 			return gated ? claudeCursorBeforeReadFileResult(gated.permissionDecision, gated.permissionDecisionReason) : undefined;
 		} catch (err) {
 			this._logService.trace(`[Claude:${this.sessionId}] beforeReadFile failed: ${err instanceof Error ? err.message : String(err)}`);
