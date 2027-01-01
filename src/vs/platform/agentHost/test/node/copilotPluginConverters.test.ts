@@ -1107,6 +1107,45 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('BeforeSubmitPrompt matcher skips when value is not UserPromptSubmit', async () => {
+			const { command, cleanup } = echoJsonCmd({
+				continue: false,
+				user_message: 'should not run',
+			});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'UserPromptSubmit',
+				commands: [{ command, matcher: 'SomethingElse' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeSubmitPrompt',
+				customization: stubHookCustomization('UserPromptSubmit'),
+			}]);
+			const input = { prompt: 'hello', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.strictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), undefined);
+		});
+
+		test('BeforeSubmitPrompt matcher runs for UserPromptSubmit', async () => {
+			const { command, cleanup } = echoJsonCmd({
+				continue: false,
+				user_message: 'blocked by matcher',
+			});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'UserPromptSubmit',
+				commands: [{ command, matcher: 'UserPromptSubmit' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'beforeSubmitPrompt',
+				customization: stubHookCustomization('UserPromptSubmit'),
+			}]);
+			const input = { prompt: 'hello', timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onUserPromptSubmitted!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'blocked by matcher',
+			});
+		});
+
 		test('UserPromptSubmit allows when continue is true and keeps host context', async () => {
 			const { command, cleanup } = echoJsonCmd({ continue: true });
 			disposables.add(toDisposable(() => cleanup()));
