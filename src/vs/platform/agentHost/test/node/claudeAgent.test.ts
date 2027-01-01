@@ -8040,6 +8040,60 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		}, undefined, { signal: new AbortController().signal });
 		assert.strictEqual(await fs.readFile(logPath, 'utf8'), '1');
 	});
+
+	test('disposeChat fires Cursor sessionEnd with user_close', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-end-`);
+		const logPath = `${workspace}/session-end.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-end-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('session-end.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionEnd: [{ command: 'node session-end-hook.cjs' }] },
+		}), 'utf8');
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		sdk.nextQueryMessages = [makeSystemInitMessage(created.sdkSessionId), makeResultSuccess(created.sdkSessionId)];
+		const chat = defaultChatUri(created.session);
+		await agent.chats.sendMessage(chat, 'hello', [URI.file(workspace)], undefined, 'turn-1', undefined, undefined, chatContext(chat));
+		await disposeSession(agent, created.session);
+		const deadline = Date.now() + 10000;
+		let stdin: { reason?: string; session_id?: string; hook_event_name?: string } | undefined;
+		while (!stdin && Date.now() < deadline) {
+			try {
+				stdin = JSON.parse(await fs.readFile(logPath, 'utf8'));
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.deepStrictEqual({
+			reason: stdin?.reason,
+			session_id: stdin?.session_id,
+			hook_event_name: stdin?.hook_event_name,
+		}, {
+			reason: 'user_close',
+			session_id: created.sdkSessionId,
+			hook_event_name: 'sessionEnd',
+		});
+	});
+
+	test('releaseChat does not fire Cursor sessionEnd', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-end-release-`);
+		const logPath = `${workspace}/session-end.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/session-end-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('session-end.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionEnd: [{ command: 'node session-end-hook.cjs' }] },
+		}), 'utf8');
+		const { agent, sdk } = createTestContext(disposables);
+		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
+		const created = await createSession(agent, { workingDirectories: [URI.file(workspace)] });
+		sdk.nextQueryMessages = [makeSystemInitMessage(created.sdkSessionId), makeResultSuccess(created.sdkSessionId)];
+		const chat = defaultChatUri(created.session);
+		await agent.chats.sendMessage(chat, 'hello', [URI.file(workspace)], undefined, 'turn-1', undefined, undefined, chatContext(chat));
+		await releaseDefaultChat(agent, created.session);
+		await timeout(50);
+		await assert.rejects(() => fs.readFile(logPath, 'utf8'));
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
