@@ -609,6 +609,9 @@ export interface ICopilotApiService {
 	/** Resolve the GitHub login cached from `/copilot_internal/user`. */
 	resolveUserLogin?(githubToken: string): Promise<string | undefined>;
 
+	/** Resolve the GitHub account email used for Cursor hook stdin {@code user_email}. */
+	resolveUserEmail?(githubToken: string): Promise<string | undefined>;
+
 	/** Resolve the raw Copilot entitlement SKU cached from `/copilot_internal/user`. */
 	resolveCopilotSku?(githubToken: string): Promise<string | undefined>;
 
@@ -634,6 +637,7 @@ export class CopilotApiService extends Disposable implements ICopilotApiService 
 
 	private _capiBasePromise: Promise<ICapiBase> | null = null;
 	private readonly _clientsByToken = new Map<string, IClientRequest>();
+	private readonly _userEmailByToken = new Map<string, Promise<string | undefined>>();
 	private readonly _entitlementRefreshes = new WeakMap<IClientRequest, Promise<void>>();
 	private readonly _fetch: FetchFunction;
 
@@ -1022,6 +1026,23 @@ export class CopilotApiService extends Disposable implements ICopilotApiService 
 		return (await this._getEntryForToken(githubToken)).login;
 	}
 
+	async resolveUserEmail(githubToken: string): Promise<string | undefined> {
+		if (!githubToken) {
+			return undefined;
+		}
+		const cached = this._userEmailByToken.get(githubToken);
+		if (cached) {
+			return cached;
+		}
+		const pending = this._fetchGitHubUserEmail(githubToken).catch(err => {
+			this._userEmailByToken.delete(githubToken);
+			this._logService.trace('[CopilotApiService] GitHub user email lookup failed', err);
+			return undefined;
+		});
+		this._userEmailByToken.set(githubToken, pending);
+		return pending;
+	}
+
 	async resolveCopilotSku(githubToken: string): Promise<string | undefined> {
 		return (await this._getEntryForToken(githubToken)).copilotSku;
 	}
@@ -1197,6 +1218,49 @@ export class CopilotApiService extends Disposable implements ICopilotApiService 
 			request.promise = undefined;
 		}
 		this._clientsByToken.clear();
+		this._userEmailByToken.clear();
+	}
+
+	private async _fetchGitHubUserEmail(githubToken: string): Promise<string | undefined> {
+		const headers = {
+			'Authorization': `Bearer ${githubToken}`,
+			'Accept': 'application/vnd.github+json',
+			'X-GitHub-Api-Version': '2022-11-28',
+		};
+		const apiBase = this._gitHubEndpointService.getApiBaseUri();
+		const userResponse = await this._fetch(`${apiBase}/user`, { method: 'GET', headers });
+		if (userResponse.ok) {
+			const body = await userResponse.json() as { email?: string | null };
+			if (typeof body.email === 'string' && body.email.trim()) {
+				return body.email.trim();
+			}
+		}
+		const emailsResponse = await this._fetch(`${apiBase}/user/emails`, { method: 'GET', headers });
+		if (!emailsResponse.ok) {
+			return undefined;
+		}
+		const emails = await emailsResponse.json() as readonly { email?: string; primary?: boolean; verified?: boolean }[] | undefined;
+		if (!Array.isArray(emails)) {
+			return undefined;
+		}
+		const parsed = emails.flatMap(item => {
+			if (!item || typeof item !== 'object') {
+				return [];
+			}
+			const email = typeof item.email === 'string' ? item.email.trim() : '';
+			if (!email) {
+				return [];
+			}
+			return [{
+				email,
+				primary: item.primary === true,
+				verified: item.verified !== false,
+			}];
+		});
+		return parsed.find(item => item.primary && item.verified)?.email
+			?? parsed.find(item => item.primary)?.email
+			?? parsed.find(item => item.verified)?.email
+			?? parsed[0]?.email;
 	}
 
 	private _createDiscoveryAttempt(trigger: CopilotAccountDiscoveryTrigger, previous: ICachedClient | undefined): ICopilotAccountDiscoveryAttempt {

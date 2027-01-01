@@ -396,6 +396,8 @@ export interface ICopilotSessionRuntime {
 	readonly getCursorHookGenerationId?: () => string | undefined;
 	/** Root assistant markdown for Cursor {@code afterAgentResponse} stdin {@code text}. */
 	readonly getCursorHookResponseText?: () => string | undefined;
+	/** GitHub account email for Cursor hook stdin {@code user_email}. */
+	readonly getCursorHookUserEmail?: () => string | undefined;
 	/** The sandbox policy to pass when the SDK session opens; `undefined` when the launch applies it another way. */
 	getLaunchSandboxConfig(isResume: boolean, requestExtensions?: boolean): SandboxConfig | undefined;
 	/** Applies the launch-time sandbox policy and diagnostics before the SDK session is attached. */
@@ -1960,6 +1962,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 					generationId: () => runtime.getCursorHookGenerationId?.(),
 					responseText: () => runtime.getCursorHookResponseText?.() ?? '',
 					transcriptPath: joinPath(this._copilotHomeService.home, 'session-state', plan.sessionId, 'events.jsonl').fsPath,
+					userEmail: () => runtime.getCursorHookUserEmail?.(),
 				}),
 			},
 			workingDirectory: await getCopilotRuntimeWorkingDirectory(plan),

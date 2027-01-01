@@ -2271,6 +2271,100 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(efforts, ['low', 'high']);
 		});
 
+		test('PreToolUse receives Cursor common stdin user_email', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-user-email-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-user-email-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { userEmail: 'dev@example.com' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { user_email: string | null };
+			assert.strictEqual(parsed.user_email, 'dev@example.com');
+		});
+
+		test('PreToolUse sends Cursor common stdin user_email null when unavailable', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-user-email-null-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-user-email-null-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)]);
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { user_email: string | null };
+			assert.strictEqual(parsed.user_email, null);
+		});
+
+		test('PreToolUse reads the current Cursor common stdin user_email', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-live-user-email-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-live-user-email-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').appendFileSync(${JSON.stringify(logPath)}, stdin + '\\n');
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let userEmail: string | undefined = 'first@example.com';
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { userEmail: () => userEmail });
+			const input = {
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			};
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+			userEmail = 'second@example.com';
+			await hooks.onPreToolUse!(input, { sessionId: 'conv-model' });
+
+			const emails = readFileSync(logPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { user_email: string }).user_email);
+			assert.deepStrictEqual(emails, ['first@example.com', 'second@example.com']);
+		});
+
 		test('SessionStart receives Cursor common stdin fields', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();

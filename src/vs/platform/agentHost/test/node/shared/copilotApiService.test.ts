@@ -2622,5 +2622,64 @@ suite('CopilotApiService', () => {
 		});
 	});
 
+	suite('resolveUserEmail', () => {
+		test('uses the public GitHub user email when present', async () => {
+			const urls: string[] = [];
+			const service = createService(async input => {
+				const url = getUrl(input);
+				urls.push(url);
+				if (url.endsWith('/user')) {
+					return new Response(JSON.stringify({ email: 'dev@example.com' }), { status: 200 });
+				}
+				throw new Error(`Unexpected URL: ${url}`);
+			});
+
+			assert.strictEqual(await service.resolveUserEmail('gh-tok'), 'dev@example.com');
+			assert.deepStrictEqual(urls, ['https://api.github.com/user']);
+		});
+
+		test('falls back to the primary verified GitHub email', async () => {
+			const urls: string[] = [];
+			const service = createService(async input => {
+				const url = getUrl(input);
+				urls.push(url);
+				if (url.endsWith('/user')) {
+					return new Response(JSON.stringify({ email: null }), { status: 200 });
+				}
+				if (url.endsWith('/user/emails')) {
+					return new Response(JSON.stringify([
+						{ email: 'other@example.com', primary: false, verified: true },
+						{ email: 'primary@example.com', primary: true, verified: true },
+					]), { status: 200 });
+				}
+				throw new Error(`Unexpected URL: ${url}`);
+			});
+
+			assert.strictEqual(await service.resolveUserEmail('gh-tok'), 'primary@example.com');
+			assert.deepStrictEqual(urls, ['https://api.github.com/user', 'https://api.github.com/user/emails']);
+		});
+
+		test('caches the resolved email per token', async () => {
+			let requests = 0;
+			const service = createService(async input => {
+				const url = getUrl(input);
+				requests++;
+				if (url.endsWith('/user')) {
+					return new Response(JSON.stringify({ email: 'cached@example.com' }), { status: 200 });
+				}
+				throw new Error(`Unexpected URL: ${url}`);
+			});
+
+			assert.strictEqual(await service.resolveUserEmail('gh-tok'), 'cached@example.com');
+			assert.strictEqual(await service.resolveUserEmail('gh-tok'), 'cached@example.com');
+			assert.strictEqual(requests, 1);
+		});
+
+		test('returns undefined when GitHub email lookup fails', async () => {
+			const service = createService(async () => new Response('nope', { status: 401 }));
+			assert.strictEqual(await service.resolveUserEmail('gh-tok'), undefined);
+		});
+	});
+
 	// #endregion
 });
