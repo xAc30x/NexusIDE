@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PostToolUseHookInput, PreToolUseHookInput, Settings, SyncHookJSONOutput, UserPromptSubmitHookInput } from '@anthropic-ai/claude-agent-sdk';
+import type { McpSdkServerConfigWithInstance, McpServerConfig, OnElicitation, Options, PostToolUseHookInput, PreToolUseHookInput, Settings, StopHookInput, SyncHookJSONOutput, UserPromptSubmitHookInput } from '@anthropic-ai/claude-agent-sdk';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { tmpdir } from 'os';
 import { delimiter, dirname, normalize } from '../../../../base/common/path.js';
@@ -60,6 +60,10 @@ export interface IBuildOptionsInput {
 	 * Cursor `afterShellExecution`. Observational; never rewrites the tool result.
 	 */
 	readonly onPostToolUse?: (toolName: string, input: unknown, response: unknown, durationMs?: number) => void | Promise<void>;
+	/**
+	 * Cursor `stop`. Observational in this slice; never continues the turn.
+	 */
+	readonly onStop?: (stopHookActive: boolean, lastAssistantMessage?: string) => void | Promise<void>;
 	readonly isResume: boolean;
 	/**
 	 * One-shot SDK assistant-message uuid to resume *up to and including*
@@ -172,6 +176,15 @@ export async function buildOptions(
 			hooks: [async hookInput => {
 				const postToolUse = hookInput as PostToolUseHookInput;
 				await input.onPostToolUse?.(postToolUse.tool_name, postToolUse.tool_input, postToolUse.tool_response, postToolUse.duration_ms);
+				return {};
+			}],
+		}];
+	}
+	if (input.onStop) {
+		hooks.Stop = [{
+			hooks: [async hookInput => {
+				const stop = hookInput as StopHookInput;
+				await input.onStop?.(stop.stop_hook_active, stop.last_assistant_message);
 				return {};
 			}],
 		}];

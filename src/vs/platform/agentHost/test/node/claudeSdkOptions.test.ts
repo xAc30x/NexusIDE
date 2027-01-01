@@ -361,6 +361,27 @@ suite('claudeSdkOptions / buildOptions plugins projection', () => {
 		});
 	});
 
+	test('Stop projects an observational Cursor stop hook', async () => {
+		let seen: { stopHookActive: boolean; lastAssistantMessage?: string } | undefined;
+		const opts = await buildOptions({
+			...input(undefined),
+			onStop: (stopHookActive, lastAssistantMessage) => {
+				seen = { stopHookActive, lastAssistantMessage };
+			},
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.Stop?.[0].hooks[0];
+		assert.ok(hook);
+		assert.deepStrictEqual(await hook({
+			hook_event_name: 'Stop',
+			stop_hook_active: false,
+			last_assistant_message: 'done',
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+		}, undefined, { signal: new AbortController().signal }), {});
+		assert.deepStrictEqual(seen, { stopHookActive: false, lastAssistantMessage: 'done' });
+	});
+
 	test('PostToolUse projects an observational afterShellExecution hook', async () => {
 		let seen: { toolName: string; response: unknown; durationMs?: number } | undefined;
 		const opts = await buildOptions({

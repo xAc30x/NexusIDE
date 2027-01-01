@@ -9402,6 +9402,79 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		}, undefined, { signal: new AbortController().signal }), {});
 		await assert.rejects(() => fs.readFile(`${workspace}/subagent-stop-stdin.json`, 'utf8'));
 	});
+
+	test('Stop fires Cursor stop when the agent loop ends', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-stop-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/stop-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('stop-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { stop: [{ command: 'node stop-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'stop-id',
+			URI.parse(buildDefaultChatUri('claude:/stop-id')),
+			fixedChatOwnerRef(URI.parse('claude:/stop-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/stop-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/stop-id')),
+		});
+		const stop = sdk.capturedStartupOptions[0]?.hooks?.Stop?.[0]?.hooks?.[0];
+		assert.ok(stop);
+		assert.deepStrictEqual(await stop({
+			hook_event_name: 'Stop',
+			stop_hook_active: false,
+			session_id: 'stop-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/stop-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.status, 'completed');
+		assert.strictEqual(stdin.loop_count, 0);
+		assert.strictEqual(stdin.hook_event_name, 'stop');
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
@@ -10490,7 +10563,7 @@ suite('ClaudeAgent (Phase 8 — file edit tracking via SDK message stream)', () 
 			userPromptSubmitHooks: opts.hooks?.UserPromptSubmit?.[0].hooks.length,
 		}, {
 			enableFileCheckpointing: true,
-			hookNames: ['PreToolUse', 'PostToolUse', 'UserPromptSubmit'],
+			hookNames: ['PreToolUse', 'PostToolUse', 'Stop', 'UserPromptSubmit'],
 			userPromptSubmitHooks: 1,
 		});
 	});
