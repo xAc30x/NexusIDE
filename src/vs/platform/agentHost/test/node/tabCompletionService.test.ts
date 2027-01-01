@@ -130,10 +130,14 @@ suite('AgentHostTabCompletionService', () => {
 		const file = URI.file(join(root, 'main.ts'));
 		await fs.writeFile(file.fsPath, 'const x = ', 'utf8');
 		let seenCommon: unknown;
+		let seenFolders: unknown;
 		const service = createService({
 			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
 			env: { ANTHROPIC_API_KEY: 'test-key' },
-			collectBeforeTabFileReadCommands: async () => [{ command: 'guard-tab' }],
+			collectBeforeTabFileReadCommands: async (folders) => {
+				seenFolders = folders;
+				return [{ command: 'guard-tab' }];
+			},
 			allowBeforeTabFileRead: async (_commands, _input, _runCommand, common) => {
 				seenCommon = common;
 				return true;
@@ -150,6 +154,7 @@ suite('AgentHostTabCompletionService', () => {
 			workspaceFolder: root,
 			workspaceRoots: [root, extra],
 		}), { insertText: '1;' });
+		assert.deepStrictEqual(seenFolders, [root, extra]);
 		assert.deepStrictEqual(seenCommon, { workspace_roots: [root, extra], user_email: null, code_remote: false });
 	});
 
@@ -219,7 +224,7 @@ function createService(opts: {
 	fetch?: typeof globalThis.fetch;
 	githubToken?: string;
 	resolveUserEmail?: (githubToken: string) => Promise<string | undefined>;
-	collectBeforeTabFileReadCommands?: () => Promise<readonly { readonly command: string }[]>;
+	collectBeforeTabFileReadCommands?: (workspaceFolder?: string | readonly string[]) => Promise<readonly { readonly command: string }[]>;
 	allowBeforeTabFileRead?: (commands: unknown, input: unknown, runCommand: unknown, common: unknown) => Promise<boolean>;
 	collectAfterTabFileEditCommands?: () => Promise<readonly { readonly command: string }[]>;
 	runAfterTabFileEdit?: (commands: readonly (string | { readonly command: string })[], input: unknown, runCommand: unknown, common: unknown) => Promise<void>;

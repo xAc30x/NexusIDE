@@ -29,14 +29,17 @@ type CursorTabHookCommandInput = string | ICursorTabHookCommand;
  */
 export async function collectCursorTabHookCommands(
 	hookName: CursorTabHookName,
-	workspaceFolder: string | undefined,
+	workspaceFolder: string | readonly string[] | undefined,
 	userHome: string = homedir(),
 ): Promise<readonly ICursorTabHookCommand[]> {
 	const userHooksFile = join(userHome, '.cursor', 'hooks.json');
 	const files: { readonly path: string; readonly cwd?: string }[] = [];
-	if (workspaceFolder) {
-		files.push({ path: join(workspaceFolder, '.cursor', 'hooks.json'), cwd: workspaceFolder });
-		files.push({ path: join(workspaceFolder, '.nexuside', 'hooks.json'), cwd: workspaceFolder });
+	const workspaceFolders = (Array.isArray(workspaceFolder) ? workspaceFolder : workspaceFolder ? [workspaceFolder] : [])
+		.map(folder => folder.trim())
+		.filter(Boolean);
+	for (const folder of workspaceFolders) {
+		files.push({ path: join(folder, '.cursor', 'hooks.json'), cwd: folder });
+		files.push({ path: join(folder, '.nexuside', 'hooks.json'), cwd: folder });
 	}
 	files.push({ path: userHooksFile, cwd: join(userHome, '.cursor') });
 
@@ -53,11 +56,11 @@ export async function collectCursorTabHookCommands(
 }
 
 /** @deprecated Prefer {@link collectCursorTabHookCommands}. */
-export async function collectBeforeTabFileReadCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly ICursorTabHookCommand[]> {
+export async function collectBeforeTabFileReadCommands(workspaceFolder: string | readonly string[] | undefined, userHome: string = homedir()): Promise<readonly ICursorTabHookCommand[]> {
 	return collectCursorTabHookCommands('beforeTabFileRead', workspaceFolder, userHome);
 }
 
-export async function collectAfterTabFileEditCommands(workspaceFolder: string | undefined, userHome: string = homedir()): Promise<readonly ICursorTabHookCommand[]> {
+export async function collectAfterTabFileEditCommands(workspaceFolder: string | readonly string[] | undefined, userHome: string = homedir()): Promise<readonly ICursorTabHookCommand[]> {
 	return collectCursorTabHookCommands('afterTabFileEdit', workspaceFolder, userHome);
 }
 
