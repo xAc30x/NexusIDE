@@ -10,6 +10,7 @@ import { registerRunPromptActions } from './runPromptAction.js';
 import { registerNewPromptFileActions } from './newPromptFileActions.js';
 import { registerSkillActions } from './skillActions.js';
 import { registerHookActions } from './hookActions.js';
+import { registerCursorRuleTypeActions } from './cursorRuleTypeActions.js';
 import { registerAction2 } from '../../../../../platform/actions/common/actions.js';
 import { SaveAsAgentFileAction, SaveAsInstructionsFileAction, SaveAsPromptFileAction } from './saveAsPromptFileActions.js';
 
@@ -23,6 +24,7 @@ export function registerPromptActions(): DisposableStore {
 	store.add(registerAttachPromptActions());
 	store.add(registerSkillActions());
 	store.add(registerHookActions());
+	store.add(registerCursorRuleTypeActions());
 	store.add(registerAction2(SaveAsPromptFileAction));
 	store.add(registerAction2(SaveAsInstructionsFileAction));
 	store.add(registerAction2(SaveAsAgentFileAction));
