@@ -679,7 +679,7 @@ suite('pluginParsers', () => {
 						type: 'PostToolUse',
 						commands: [{
 							command: `echo ${pluginFsPath}`,
-							env: { PLUGIN_ROOT: pluginFsPath },
+							env: { PLUGIN_ROOT: pluginFsPath, CURSOR_PLUGIN_ROOT: pluginFsPath },
 						}],
 					}],
 				});
