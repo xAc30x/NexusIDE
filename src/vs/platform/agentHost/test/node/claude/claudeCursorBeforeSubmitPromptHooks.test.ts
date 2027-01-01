@@ -196,6 +196,7 @@ suite('claudeCursorBeforeSubmitPromptHooks', () => {
 		}
 	});
 
+
 	test('runClaudeCursorBeforeSubmitPromptHooks sends the prompt on stdin', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-submit-stdin-'));
 		const scriptPath = join(dir, 'stdin.cjs');
