@@ -616,6 +616,27 @@ function executeHookCommandResult(
 }
 
 /**
+ * Cursor `stop` and `subagentStop` plugin hooks run from the workspace root.
+ * Other plugin hooks keep the plugin install directory.
+ */
+function sameHookFsPath(left: string, right: string): boolean {
+	const a = URI.file(left).fsPath;
+	const b = URI.file(right).fsPath;
+	return OS === OperatingSystem.Windows ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function cursorPluginStopHookFromWorkspaceRoot(hook: IParsedHookCommand, workingDirectory: string | undefined): IParsedHookCommand {
+	const pluginRoot = hook.env?.CURSOR_PLUGIN_ROOT;
+	if (!pluginRoot || typeof workingDirectory !== 'string' || !workingDirectory.trim()) {
+		return hook;
+	}
+	if (hook.cwd && !sameHookFsPath(hook.cwd.fsPath, pluginRoot)) {
+		return hook;
+	}
+	return { ...hook, cwd: URI.file(workingDirectory) };
+}
+
+/**
  * Executes a hook command as a shell process. Returns the stdout on success,
  * or throws on non-zero exit code or timeout.
  */
@@ -1728,7 +1749,7 @@ export function toSdkHooks(
 					loop_count: stopFollowupCount,
 				};
 				for (const cmd of matchedCursorStop) {
-					const output = await runSessionHookCommands([cmd], cursorStopInput, 'stop') as {
+					const output = await runSessionHookCommands([cursorPluginStopHookFromWorkspaceRoot(cmd, input.workingDirectory)], cursorStopInput, 'stop') as {
 						followup_message?: unknown;
 						decision?: unknown;
 						reason?: unknown;
@@ -1782,7 +1803,7 @@ export function toSdkHooks(
 					loop_count: subagentStopFollowupCount,
 				};
 				for (const cmd of matchedCursor) {
-					const output = await runSessionHookCommands([cmd], cursorInput, 'subagentStop') as {
+					const output = await runSessionHookCommands([cursorPluginStopHookFromWorkspaceRoot(cmd, input.workingDirectory)], cursorInput, 'subagentStop') as {
 						followup_message?: unknown;
 						decision?: unknown;
 						reason?: unknown;
