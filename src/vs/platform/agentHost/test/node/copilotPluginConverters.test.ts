@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { writeFileSync, unlinkSync, readFileSync } from 'fs';
+import { mkdirSync, realpathSync, rmSync, writeFileSync, unlinkSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { Schemas } from '../../../../base/common/network.js';
@@ -27,6 +27,13 @@ function stubHookCustomization(type: string): HookCustomization {
 }
 function stubSkillCustomization(name: string): SkillCustomization {
 	return { type: CustomizationType.Skill, id: `skill:${name}`, uri: `file:///${name}/SKILL.md`, name };
+}
+
+/** Windows `realpathSync` can disagree on drive-letter case for the same path. */
+function assertSameRealPath(actual: string, expected: string): void {
+	const left = realpathSync(actual);
+	const right = realpathSync(expected);
+	assert.strictEqual(process.platform === 'win32' ? left.toLowerCase() : left, process.platform === 'win32' ? right.toLowerCase() : right);
 }
 
 suite('copilotPluginConverters', () => {
@@ -2640,6 +2647,26 @@ suite('copilotPluginConverters', () => {
 			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
 			await hooks.onSessionStart!(input, { sessionId: 'test' });
 			assert.strictEqual(readFileSync(logPath, 'utf8'), pluginRoot);
+		});
+
+		test('Plugin hook processes run from the plugin install directory', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const pluginDir = `${dir}/vscode-test-plugin-hook-cwd-${stamp}`;
+			const scriptPath = `${pluginDir}/log-cwd.cjs`;
+			const logPath = `${pluginDir}/cwd.log`;
+			mkdirSync(pluginDir, { recursive: true });
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.cwd());\n`);
+			disposables.add(toDisposable(() => {
+				try { rmSync(pluginDir, { recursive: true, force: true }); } catch { /* ignore */ }
+			}));
+			const hooks = toSdkHooks([{
+				...makeHookGroup('SessionStart', `node ${scriptPath}`),
+				commands: [{ command: `node ${scriptPath}`, cwd: URI.file(pluginDir) }],
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/ws/my-project', sessionId: 'test', source: 'startup' as const };
+			await hooks.onSessionStart!(input, { sessionId: 'test' });
+			assertSameRealPath(readFileSync(logPath, 'utf8'), pluginDir);
 		});
 
 		test('Project hook processes omit CURSOR_PLUGIN_ROOT', async () => {
