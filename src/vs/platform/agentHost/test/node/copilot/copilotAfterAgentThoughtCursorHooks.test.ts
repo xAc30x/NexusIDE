@@ -35,6 +35,26 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 		);
 	});
 
+	test('collects only afterAgentThought hooks whose matcher matches AgentThought', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-matcher-home-'));
+		await fs.mkdir(join(root, '.cursor'), { recursive: true });
+		await fs.writeFile(join(root, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: {
+				afterAgentThought: [
+					{ command: 'keep-agent-thought.sh', matcher: 'AgentThought' },
+					{ command: 'skip-other.sh', matcher: 'SomethingElse' },
+					{ command: 'keep-unmatched-empty.sh' },
+				],
+			},
+		}), 'utf8');
+
+		assert.deepStrictEqual(
+			await collectAfterAgentThoughtCommands(root, home),
+			['keep-agent-thought.sh', 'keep-unmatched-empty.sh'],
+		);
+	});
+
 	test('runAfterAgentThoughtHooks fails open and passes Cursor stdin', async () => {
 		const seen: string[] = [];
 		await runAfterAgentThoughtHooks(
