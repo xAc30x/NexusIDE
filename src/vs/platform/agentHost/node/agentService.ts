@@ -7939,7 +7939,7 @@ export class AgentService extends Disposable implements IAgentService {
 				persistForkedLocalTurnsAfterDuplicateCheck?.();
 				// Create the backing chat before publishing `session/chatAdded` so
 				// subscribers only see a chat that can already receive messages.
-				const createResult = await this._createChat(provider, chat, session, createOptions, credentials, ownConfigSchema !== undefined ? configSeed.values : undefined);
+				const createResult = await this._createChat(provider, chat, session, createOptions, credentials, ownConfigSchema !== undefined ? configSeed.values : undefined, initialMessageContext?.telemetryContext);
 				const providerData = createResult?.providerData;
 				const title = explicitTitle ?? forkedTitle;
 				const selectedTitleSource = explicitTitle !== undefined
@@ -10589,8 +10589,12 @@ export class AgentService extends Disposable implements IAgentService {
 			// No catalog records the minted default chat yet; the session state store imports it as the default chat.
 			this._sessionStateStore.noteCreatedSession(session, defaultChatUri);
 			const boundConfig: IAgentCreateSessionConfig = { ...(providerConfig ?? {}), session };
-			const context = this._chatContext(session, defaultChatUri, this._newDefaultChatStorageResource(session, defaultChatUri));
-			const result = await provider.chats.createChat(defaultChatUri, config?.credentials ? { ...context, credentials: config.credentials } : context, this._toCreateChatOptions(boundConfig));
+			const context = {
+				...this._chatContext(session, defaultChatUri, this._newDefaultChatStorageResource(session, defaultChatUri)),
+				...(config?.credentials ? { credentials: config.credentials } : {}),
+				...(config?.clientTelemetryContext ? { clientTelemetryContext: config.clientTelemetryContext } : {}),
+			};
+			const result = await provider.chats.createChat(defaultChatUri, context, this._toCreateChatOptions(boundConfig));
 			created = {
 				session,
 				defaultChat: defaultChatUri,
@@ -11011,7 +11015,7 @@ export class AgentService extends Disposable implements IAgentService {
 	 * always a peer URI here (the default chat is created implicitly with
 	 * the session), so no default-chat resolution is needed.
 	 */
-	private async _createChat(provider: IAgent, chat: URI, session: URI, options: IAgentCreateChatOptions | undefined, credentials?: IAgentHostCredentialSource, ownConfig?: Readonly<Record<string, unknown>>): Promise<IAgentCreateChatResult | void> {
+	private async _createChat(provider: IAgent, chat: URI, session: URI, options: IAgentCreateChatOptions | undefined, credentials?: IAgentHostCredentialSource, ownConfig?: Readonly<Record<string, unknown>>, clientTelemetryContext?: IAgentHostClientTelemetryContext): Promise<IAgentCreateChatResult | void> {
 		const sessionPlacement = this._buildChatPlacement(session);
 		// A chat with its own agent is created with its own config, never the session's.
 		const placement = sessionPlacement && ownConfig !== undefined ? { ...sessionPlacement, config: Object.keys(ownConfig).length > 0 ? { ...ownConfig } : undefined } : sessionPlacement;
@@ -11032,7 +11036,11 @@ export class AgentService extends Disposable implements IAgentService {
 		const chatContext = options?.workingDirectories
 			? createAgentChatCreationContext(this._stateManager, this._authService, session, chat, this._chatStorageResource(session, chat), this._sessionStateStore.peek(session), options.workingDirectories)
 			: this._chatContext(session, chat, this._chatStorageResource(session, chat));
-		const context = credentials ? { ...chatContext, credentials } : chatContext;
+		const context = {
+			...chatContext,
+			...(credentials ? { credentials } : {}),
+			...(clientTelemetryContext ? { clientTelemetryContext } : {}),
+		};
 		const result = await provider.chats.createChat(chat, context, options?.fork ? { ...convOptions, fork: options.fork } : convOptions);
 		return result;
 	}

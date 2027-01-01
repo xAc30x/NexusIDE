@@ -2518,6 +2518,36 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(isCursorRemoteConnectionKind(undefined), false);
 		});
 
+		test('SessionStart and workspaceOpen read a live CURSOR_CODE_REMOTE getter', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const startScript = `${dir}/vscode-test-cursor-code-remote-start-${stamp}.cjs`;
+			const openScript = `${dir}/vscode-test-cursor-code-remote-open-${stamp}.cjs`;
+			const startLog = `${dir}/vscode-test-cursor-code-remote-start-${stamp}.log`;
+			const openLog = `${dir}/vscode-test-cursor-code-remote-open-${stamp}.log`;
+			writeFileSync(startScript, `require('fs').writeFileSync(${JSON.stringify(startLog)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
+			writeFileSync(openScript, `require('fs').writeFileSync(${JSON.stringify(openLog)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [startScript, openScript, startLog, openLog]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			let codeRemote = true;
+			const hooks = toSdkHooks([
+				makeHookGroup('WorkspaceOpen', `node ${openScript}`),
+				makeHookGroup('SessionStart', `node ${startScript}`),
+			], undefined, { codeRemote: () => codeRemote });
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+				source: 'startup',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(openLog, 'utf8'), 'true');
+			assert.strictEqual(readFileSync(startLog, 'utf8'), 'true');
+			codeRemote = false;
+		});
+
 		test('Hook processes receive CURSOR_CODE_REMOTE in a remote workspace', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();

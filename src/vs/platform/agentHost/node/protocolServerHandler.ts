@@ -2529,6 +2529,7 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 					} : {}),
 					progressToken: params.progressToken,
 					...(this._config.scopedRelayCredentials ? { credentials: this._getScopedAuthentication(_client) } : {}),
+					clientTelemetryContext: _client.telemetryContext,
 				});
 			} catch (err) {
 				if (err instanceof ProtocolError || getErrorCode(err) === 'policyResolutionFailed') {
@@ -2629,12 +2630,10 @@ export class ProtocolServerHandler extends Disposable implements IAgentHostClien
 				URI.parse(params.chat),
 				options,
 				this._config.scopedRelayCredentials ? this._getScopedAuthentication(_client) : undefined,
-				params.initialMessage === undefined
-					? undefined
-					: {
-						clientId: _client.clientId,
-						telemetryContext: _client.telemetryContext,
-					},
+				{
+					clientId: _client.clientId,
+					telemetryContext: _client.telemetryContext,
+				},
 			);
 			await (workspace !== undefined ? withChatWorkspaceErrors(create) : create());
 			return null;

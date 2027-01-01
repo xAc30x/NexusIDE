@@ -10097,6 +10097,42 @@ suite('CopilotAgent', () => {
 			]);
 		});
 
+		test('records the creating client connection kind before a warm launch so sessionStart can set CURSOR_CODE_REMOTE', async () => {
+			const client = new TestCopilotClient([], [{ id: 'gpt-4o', name: 'GPT-4o' }]);
+			client.createSession = async config => new MockCopilotSession(config.sessionId) as unknown as CopilotSession;
+			client.resumeSession = async () => { throw new Error('An unclaimed warm session must never be resumed'); };
+			const agent = createTestAgent(disposables, { copilotClient: client, sessionDataService: disposables.add(new TestSessionDataService()) });
+			afterTest(() => disposeAgent(agent));
+			await agent.authenticate('https://api.github.com', 'token');
+			const session = AgentSession.uri('copilotcli', 'cursor-code-remote-warm');
+			const chat = defaultChatUri(session);
+			const directory = URI.file(process.cwd());
+			const remoteContext = {
+				...exactChatContext(session, chat, session),
+				clientTelemetryContext: {
+					clientType: AgentHostClientType.EditorWindow,
+					connectionKind: AgentHostClientConnectionKind.SSH,
+					transportKind: AgentHostTransportKind.MessagePort,
+					hostLaunchKind: AgentHostLaunchKind.VSCodeMainProcess,
+				},
+			};
+			await agent.chats.createChat(chat, remoteContext, {
+				workingDirectories: [directory],
+				deferBacking: true,
+				model: { id: 'gpt-4o' },
+				activeClient: { clientId: 'client-1', tools: [] },
+			});
+			const warmed = await agent.chats.warmChat!(chat, exactChatContext(session, chat, session));
+			const live = getPeerChatStub(agent, chat) as unknown as { _cursorHookConnectionKind?: string } | undefined;
+			assert.deepStrictEqual({
+				warmed,
+				connectionKind: live?._cursorHookConnectionKind,
+			}, {
+				warmed: true,
+				connectionKind: AgentHostClientConnectionKind.SSH,
+			});
+		});
+
 		test('restores released scoped canvases on observation once a client contributes, across repeated releases', async () => {
 			const directory = URI.file(process.cwd());
 			const initialCanvas = {
