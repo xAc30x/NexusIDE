@@ -3811,7 +3811,7 @@ export class CopilotAgentSession extends Disposable {
 			...(generationId ? { generation_id: generationId } : {}),
 			transcript_path: transcriptPath,
 			user_email: this._cursorHookUserEmail ?? null,
-		});
+		}, undefined, isCursorRemoteConnectionKind(this.currentTurnClientContext?.connectionKind ?? this._cursorHookConnectionKind));
 	}
 
 	/**
