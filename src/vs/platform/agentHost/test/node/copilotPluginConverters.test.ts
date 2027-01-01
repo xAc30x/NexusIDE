@@ -1503,6 +1503,37 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), expected);
 		});
 
+		test('AfterAgentResponse matcher skips when value is not AgentResponse', async () => {
+			const { command, cleanup } = echoJsonCmd({ decision: 'block', reason: 'should not run' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'AfterAgentResponse',
+				commands: [{ command, matcher: 'SomethingElse' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'afterAgentResponse',
+				customization: stubHookCustomization('AfterAgentResponse'),
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.strictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), undefined);
+		});
+
+		test('AfterAgentResponse matcher runs for AgentResponse', async () => {
+			const expected = { decision: 'block' as const, reason: 'continue reviewing' };
+			const { command, cleanup } = echoJsonCmd(expected);
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'AfterAgentResponse',
+				commands: [{ command, matcher: 'AgentResponse' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'afterAgentResponse',
+				customization: stubHookCustomization('AfterAgentResponse'),
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), expected);
+		});
+
 		test('Stop followup_message maps to onAgentStop block decision', async () => {
 			const { command, cleanup } = echoJsonCmd({ followup_message: 'keep going' });
 			disposables.add(toDisposable(() => cleanup()));
