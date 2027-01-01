@@ -4190,7 +4190,10 @@ suite('ClaudeAgent', () => {
 
 	test('thinking block stop fires plugin afterAgentThought after the project hook with CURSOR_PLUGIN_ROOT', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-plugin-`);
-		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-thought-plugin-dir-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-thought-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
 		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
 		await fs.writeFile(`${workspace}/thought-hook.cjs`, `require('fs').appendFileSync('thought-order.log', 'project\\n');\n`);
 		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
@@ -4198,9 +4201,9 @@ suite('ClaudeAgent', () => {
 		}), 'utf8');
 		await fs.writeFile(`${pluginDir}/thought-plugin.cjs`, `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(`${workspace}/thought-order.log`)}, 'plugin\\n'); fs.writeFileSync(${JSON.stringify(`${workspace}/plugin-root.log`)}, process.env.CURSOR_PLUGIN_ROOT || '');\n`);
 		const { agent, sdk, fileService } = createTestContext(disposables);
-		await fileService.createFolder(URI.file(pluginDir));
-		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'thought-plugin' })));
-		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'thought-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
 			hooks: { afterAgentThought: [{ command: 'node thought-plugin.cjs' }] },
 		})));
 		await agent.authenticate(GITHUB_COPILOT_PROTECTED_RESOURCE.resource, 'tok');
@@ -4228,7 +4231,7 @@ suite('ClaudeAgent', () => {
 				name: 'thought-plugin',
 				load: { kind: CustomizationLoadStatus.Loaded },
 			},
-			pluginDir: URI.file(pluginDir),
+			pluginDir: pluginFolder,
 		}], [{
 			type: CustomizationType.Plugin,
 			id: customizationId(pluginUri),
@@ -8468,7 +8471,10 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 
 	test('PreToolUse denies Bash when a plugin beforeShellExecution hook returns permission deny', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-plugin-`);
-		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-shell-plugin-dir-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-before-shell-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
 		await fs.writeFile(`${pluginDir}/before-shell-plugin.cjs`, `if (process.env.CURSOR_PLUGIN_ROOT) { process.stdout.write(JSON.stringify({permission:'deny',user_message:'plugin blocked'})); } else { process.stdout.write('{}'); }\n`);
 		const sdk = new FakeClaudeAgentSdkService();
 		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
@@ -8484,9 +8490,9 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
 		const sessionData = new RecordingSessionDataService(createSessionDataService());
 		const fileService = createInMemoryFileService(disposables, Schemas.file);
-		await fileService.createFolder(URI.file(pluginDir));
-		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'before-shell-plugin' })));
-		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'before-shell-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
 			hooks: { beforeShellExecution: [{ command: 'node before-shell-plugin.cjs' }] },
 		})));
 		const services = new ServiceCollection(
@@ -8537,7 +8543,7 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 				name: 'before-shell-plugin',
 				load: { kind: CustomizationLoadStatus.Loaded },
 			},
-			pluginDir: URI.file(pluginDir),
+			pluginDir: pluginFolder,
 		}], [{
 			type: CustomizationType.Plugin,
 			id: customizationId(pluginUri),
@@ -8977,7 +8983,10 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 
 	test('PreToolUse denies Read when a plugin beforeReadFile hook returns permission deny', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-read-plugin-`);
-		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-before-read-plugin-dir-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-before-read-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
 		await fs.writeFile(`${workspace}/secret.env`, 'TOKEN=1\n');
 		await fs.writeFile(`${pluginDir}/before-read-plugin.cjs`, `if (process.env.CURSOR_PLUGIN_ROOT) { process.stdout.write(JSON.stringify({permission:'deny',user_message:'plugin blocked'})); } else { process.stdout.write('{}'); }\n`);
 		const sdk = new FakeClaudeAgentSdkService();
@@ -8994,9 +9003,9 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
 		const sessionData = new RecordingSessionDataService(createSessionDataService());
 		const fileService = createInMemoryFileService(disposables, Schemas.file);
-		await fileService.createFolder(URI.file(pluginDir));
-		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'before-read-plugin' })));
-		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'before-read-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
 			hooks: { beforeReadFile: [{ command: 'node before-read-plugin.cjs' }] },
 		})));
 		const services = new ServiceCollection(
@@ -9047,7 +9056,7 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 				name: 'before-read-plugin',
 				load: { kind: CustomizationLoadStatus.Loaded },
 			},
-			pluginDir: URI.file(pluginDir),
+			pluginDir: pluginFolder,
 		}], [{
 			type: CustomizationType.Plugin,
 			id: customizationId(pluginUri),
@@ -10415,7 +10424,10 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 
 	test('PreCompact fires plugin preCompact after the project hook with CURSOR_PLUGIN_ROOT', async () => {
 		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-precompact-plugin-`);
-		const pluginDir = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-precompact-plugin-dir-`);
+		// POSIX plugin paths keep the in-memory file service creatable on Windows, where drive-letter roots are not.
+		const pluginFolder = URI.file(`/tmp/nexus-claude-precompact-plugin-dir-${generateUuid()}`);
+		const pluginDir = pluginFolder.fsPath;
+		await fs.mkdir(pluginDir, { recursive: true });
 		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
 		await fs.writeFile(`${workspace}/precompact-hook.cjs`, `require('fs').appendFileSync('precompact-order.log', 'project\\n');\n`);
 		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
@@ -10436,9 +10448,9 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
 		const sessionData = new RecordingSessionDataService(createSessionDataService());
 		const fileService = createInMemoryFileService(disposables, Schemas.file);
-		await fileService.createFolder(URI.file(pluginDir));
-		await fileService.writeFile(URI.file(`${pluginDir}/plugin.json`), VSBuffer.fromString(JSON.stringify({ name: 'precompact-plugin' })));
-		await fileService.writeFile(URI.file(`${pluginDir}/hooks.json`), VSBuffer.fromString(JSON.stringify({
+		await fileService.createFolder(pluginFolder);
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'plugin.json'), VSBuffer.fromString(JSON.stringify({ name: 'precompact-plugin' })));
+		await fileService.writeFile(URI.joinPath(pluginFolder, 'hooks.json'), VSBuffer.fromString(JSON.stringify({
 			hooks: { preCompact: [{ command: 'node precompact-plugin.cjs' }] },
 		})));
 		const services = new ServiceCollection(
@@ -10489,7 +10501,7 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 				name: 'precompact-plugin',
 				load: { kind: CustomizationLoadStatus.Loaded },
 			},
-			pluginDir: URI.file(pluginDir),
+			pluginDir: pluginFolder,
 		}], [{
 			type: CustomizationType.Plugin,
 			id: customizationId(pluginUri),
