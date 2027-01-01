@@ -575,6 +575,10 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		return this._requireClient().reportTabFileEdit?.(request) ?? Promise.resolve();
 	}
 
+	notifyWorkspaceOpen(request: { readonly workspaceRoots: readonly string[] }): Promise<void> {
+		return this._requireClient().notifyWorkspaceOpen?.(request) ?? Promise.resolve();
+	}
+
 	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {
 		return this._requireClient().requestInlineEdit?.(request, token) ?? Promise.resolve({ error: 'This agent host does not support inline edit.' });
 	}

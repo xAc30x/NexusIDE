@@ -40,7 +40,7 @@ function cursorCompatHookFiles(workingDirectory: URI | undefined, userHome: URI)
  * Loads Cursor/NexusIDE `hooks.json` files and parses Copilot-executable hooks
  * into {@link IParsedHookGroup}s for Copilot SDK {@code SessionHooks} handlers
  * (lifecycle aliases; shell/file before/after; before/after MCP; afterAgentResponse;
- * workspaceOpen once at session start).
+ * workspaceOpen is discovered here and executed on the IDE workspace-open host path).
  *
  * Tab events remain ignored by {@link parseHooksJson} here (Tab host path).
  * afterAgentThought fires on the reasoning-finish host path. Does not dump

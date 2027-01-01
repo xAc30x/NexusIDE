@@ -887,20 +887,6 @@ function cursorSessionStartInput(input: SessionStartHookInput, composerMode?: st
 }
 
 /**
- * Cursor {@code workspaceOpen} is an app-lifecycle hook. Stdin carries only
- * {@code hook_event_name}, {@code cursor_version}, {@code workspace_roots},
- * and {@code user_email}.
- */
-function cursorWorkspaceOpenInput(workspaceRoots: readonly string[], userEmail?: string): object {
-	return {
-		hook_event_name: 'workspaceOpen',
-		...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
-		workspace_roots: workspaceRoots,
-		user_email: typeof userEmail === 'string' && userEmail.trim() ? userEmail : null,
-	};
-}
-
-/**
  * Copilot {@link SessionEndHookInput} → Cursor {@code sessionEnd} stdin fields.
  */
 function cursorSessionEndInput(input: SessionEndHookInput, sessionStartMs: number | undefined): object {
@@ -1245,7 +1231,7 @@ function combinePostToolUseOutputs(host: PostToolUseHookResult | undefined, plug
  * {@code SubagentStop} maps to {@link SessionHooks.onSubagentStop} the same way;
  * {@code SubagentStart} deny maps onto PreToolUse for {@code task}/{@code execution_subagent}
  * (SDK {@code onSubagentStart} cannot deny);
- * {@code WorkspaceOpen} runs once at the start of {@link SessionHooks.onSessionStart};
+ * {@code WorkspaceOpen} is discovered here and executed on the IDE workspace-open host path;
  * Cursor {@code postToolUseFailure} (ErrorOccurred + originalId) fires on
  * {@link SessionHooks.onPostToolUseFailure} with Cursor stdin + {@code additional_context}.
  * Other hook types that don't map to SDK handler keys are silently ignored.
@@ -1313,7 +1299,6 @@ export function toSdkHooks(
 	const cursorSubagentStopCommands: IParsedHookCommand[] = [];
 	const subagentStopCommands: IParsedHookCommand[] = [];
 	const subagentStartCommands: IParsedHookCommand[] = [];
-	const workspaceOpenCommands: IParsedHookCommand[] = [];
 	const postToolFailureCommands: IParsedHookCommand[] = [];
 	for (const group of hookGroups) {
 		// Cursor postToolUseFailure is scanned as ErrorOccurred; fire on
@@ -1371,7 +1356,7 @@ export function toSdkHooks(
 			continue;
 		}
 		if (group.type === 'WorkspaceOpen') {
-			workspaceOpenCommands.push(...group.commands);
+			// Executed by the IDE workspace-open host path, not SessionHooks.
 			continue;
 		}
 		const sdkKey = HOOK_TYPE_TO_SDK_KEY[group.type];
@@ -1661,25 +1646,13 @@ export function toSdkHooks(
 		};
 	}
 
-	// Session-start handler (Cursor workspaceOpen runs once first when present).
+	// Session-start handler.
 	// Cursor sessionStart may return additional_context / env; map context onto
 	// Copilot SessionStartHookOutput.additionalContext and merge env for later hooks.
 	const startCommands = commandsByKey.get('onSessionStart');
-	if (startCommands?.length || workspaceOpenCommands.length) {
+	if (startCommands?.length) {
 		hooks.onSessionStart = async (input: SessionStartHookInput): Promise<SessionStartHookOutput> => {
 			sessionStartMs = input.timestamp instanceof Date ? input.timestamp.getTime() : Date.now();
-			const workspaceRoot = typeof input.workingDirectory === 'string' ? input.workingDirectory.trim() : '';
-			const workspaceRoots = currentWorkspaceRoots() ?? (workspaceRoot ? [workspaceRoot] : undefined);
-			if (workspaceOpenCommands.length && workspaceRoots?.length) {
-				const workspaceOpenStdin = JSON.stringify(cursorWorkspaceOpenInput(workspaceRoots, currentUserEmail()));
-				for (const cmd of workspaceOpenCommands) {
-					try {
-						await executeSessionHookCommand(cmd, workspaceOpenStdin);
-					} catch {
-						// Hook failures are non-fatal
-					}
-				}
-			}
 			const contexts: string[] = [];
 			const sessionStartStdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionStartInput(input, options?.composerMode), 'sessionStart', currentModel(), currentGenerationId(), transcriptPath, currentModelId(), currentModelParams(), currentUserEmail(), currentWorkspaceRoots()));
 			for (const cmd of startCommands ?? []) {

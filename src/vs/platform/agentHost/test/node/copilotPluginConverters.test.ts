@@ -1930,7 +1930,7 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(await hooks.onSubagentStop!(shellStop, { sessionId: 'test' }), undefined);
 		});
 
-		test('WorkspaceOpen runs once at session start before SessionStart commands', async () => {
+		test('SessionStart does not run workspaceOpen before SessionStart commands', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
 			const logPath = `${dir}/vscode-test-workspace-open-${stamp}.log`;
@@ -1950,7 +1950,7 @@ suite('copilotPluginConverters', () => {
 			]);
 			const input = { timestamp: new Date(0), workingDirectory: '/ws', sessionId: 'test', source: 'startup' as const };
 			await hooks.onSessionStart!(input, { sessionId: 'test' });
-			assert.strictEqual(readFileSync(logPath, 'utf8'), 'open\nstart\n');
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'start\n');
 		});
 
 		test('SessionStart maps Cursor additional_context onto Copilot additionalContext', async () => {
@@ -2518,7 +2518,7 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(parsed.workspace_roots, ['/ws/common']);
 		});
 
-		test('SessionStart and workspaceOpen send every workspace root', async () => {
+		test('SessionStart sends every workspace root and does not run workspaceOpen', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
 			const startScript = `${dir}/vscode-test-workspace-roots-start-${stamp}.cjs`;
@@ -2533,7 +2533,7 @@ suite('copilotPluginConverters', () => {
 				});
 			`;
 			writeFileSync(startScript, writeStdin(startLog));
-			writeFileSync(openScript, writeStdin(openLog));
+			writeFileSync(openScript, `require('fs').writeFileSync(${JSON.stringify(openLog)}, 'ran');\n`);
 			disposables.add(toDisposable(() => {
 				for (const path of [startScript, openScript, startLog, openLog]) {
 					try { unlinkSync(path); } catch { /* ignore */ }
@@ -2549,7 +2549,7 @@ suite('copilotPluginConverters', () => {
 				sessionId: 'conv-roots',
 				source: 'startup',
 			}, { sessionId: 'conv-roots' });
-			assert.deepStrictEqual((JSON.parse(readFileSync(openLog, 'utf8')) as { workspace_roots: string[] }).workspace_roots, ['/ws/primary', '/ws/extra']);
+			assert.throws(() => readFileSync(openLog, 'utf8'));
 			assert.deepStrictEqual((JSON.parse(readFileSync(startLog, 'utf8')) as { workspace_roots: string[] }).workspace_roots, ['/ws/primary', '/ws/extra']);
 		});
 
@@ -2697,44 +2697,11 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(isCursorRemoteConnectionKind(undefined), false);
 		});
 
-		test('workspaceOpen receives Cursor app-lifecycle stdin', async () => {
+		test('SessionStart does not run workspaceOpen hooks', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
-			const scriptPath = `${dir}/vscode-test-workspace-open-stdin-${stamp}.cjs`;
-			const logPath = `${dir}/vscode-test-workspace-open-stdin-${stamp}.log`;
-			writeFileSync(scriptPath, `
-				let stdin = '';
-				process.stdin.on('data', c => stdin += c);
-				process.stdin.on('end', () => {
-					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
-				});
-			`);
-			disposables.add(toDisposable(() => {
-				for (const path of [scriptPath, logPath]) {
-					try { unlinkSync(path); } catch { /* ignore */ }
-				}
-			}));
-			const hooks = toSdkHooks([makeHookGroup('WorkspaceOpen', `node ${scriptPath}`)], undefined, { userEmail: 'dev@example.com' });
-			await hooks.onSessionStart!({
-				timestamp: new Date(0),
-				workingDirectory: '/ws/open',
-				sessionId: 'conv-open',
-				source: 'startup',
-			}, { sessionId: 'conv-open' });
-
-			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as Record<string, unknown>;
-			assert.deepStrictEqual(Object.keys(parsed).sort(), ['cursor_version', 'hook_event_name', 'user_email', 'workspace_roots']);
-			assert.strictEqual(parsed.hook_event_name, 'workspaceOpen');
-			assert.ok(typeof parsed.cursor_version === 'string' && parsed.cursor_version.length > 0);
-			assert.deepStrictEqual(parsed.workspace_roots, ['/ws/open']);
-			assert.strictEqual(parsed.user_email, 'dev@example.com');
-		});
-
-		test('workspaceOpen is skipped when the session has no workspace folder', async () => {
-			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
-			const stamp = Date.now();
-			const scriptPath = `${dir}/vscode-test-workspace-open-skip-${stamp}.cjs`;
-			const logPath = `${dir}/vscode-test-workspace-open-skip-${stamp}.log`;
+			const scriptPath = `${dir}/vscode-test-workspace-open-session-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-workspace-open-session-${stamp}.log`;
 			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, 'ran');\n`);
 			disposables.add(toDisposable(() => {
 				for (const path of [scriptPath, logPath]) {
@@ -2742,53 +2709,28 @@ suite('copilotPluginConverters', () => {
 				}
 			}));
 			const hooks = toSdkHooks([makeHookGroup('WorkspaceOpen', `node ${scriptPath}`)]);
-			await hooks.onSessionStart!({
+			await hooks.onSessionStart?.({
 				timestamp: new Date(0),
-				workingDirectory: '',
-				sessionId: 'conv-empty',
-				source: 'startup',
-			}, { sessionId: 'conv-empty' });
-			assert.throws(() => readFileSync(logPath, 'utf8'));
-		});
-
-		test('workspaceOpen sets CURSOR_PROJECT_DIR from workspace_roots', async () => {
-			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
-			const stamp = Date.now();
-			const scriptPath = `${dir}/vscode-test-workspace-open-project-dir-${stamp}.cjs`;
-			const logPath = `${dir}/vscode-test-workspace-open-project-dir-${stamp}.log`;
-			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, [process.env.CURSOR_PROJECT_DIR || '', process.env.CLAUDE_PROJECT_DIR || ''].join('\\n'));\n`);
-			disposables.add(toDisposable(() => {
-				for (const path of [scriptPath, logPath]) {
-					try { unlinkSync(path); } catch { /* ignore */ }
-				}
-			}));
-			const hooks = toSdkHooks([makeHookGroup('WorkspaceOpen', `node ${scriptPath}`)]);
-			await hooks.onSessionStart!({
-				timestamp: new Date(0),
-				workingDirectory: '/ws/open-project',
+				workingDirectory: '/ws/open',
 				sessionId: 'conv-open',
 				source: 'startup',
 			}, { sessionId: 'conv-open' });
-			assert.strictEqual(readFileSync(logPath, 'utf8'), '/ws/open-project\n/ws/open-project');
+			assert.throws(() => readFileSync(logPath, 'utf8'));
 		});
 
-		test('SessionStart and workspaceOpen read a live CURSOR_CODE_REMOTE getter', async () => {
+		test('SessionStart reads a live CURSOR_CODE_REMOTE getter', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
 			const startScript = `${dir}/vscode-test-cursor-code-remote-start-${stamp}.cjs`;
-			const openScript = `${dir}/vscode-test-cursor-code-remote-open-${stamp}.cjs`;
 			const startLog = `${dir}/vscode-test-cursor-code-remote-start-${stamp}.log`;
-			const openLog = `${dir}/vscode-test-cursor-code-remote-open-${stamp}.log`;
 			writeFileSync(startScript, `require('fs').writeFileSync(${JSON.stringify(startLog)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
-			writeFileSync(openScript, `require('fs').writeFileSync(${JSON.stringify(openLog)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
 			disposables.add(toDisposable(() => {
-				for (const path of [startScript, openScript, startLog, openLog]) {
+				for (const path of [startScript, startLog]) {
 					try { unlinkSync(path); } catch { /* ignore */ }
 				}
 			}));
 			let codeRemote = true;
 			const hooks = toSdkHooks([
-				makeHookGroup('WorkspaceOpen', `node ${openScript}`),
 				makeHookGroup('SessionStart', `node ${startScript}`),
 			], undefined, { codeRemote: () => codeRemote });
 			await hooks.onSessionStart!({
@@ -2797,7 +2739,6 @@ suite('copilotPluginConverters', () => {
 				sessionId: 'test',
 				source: 'startup',
 			}, { sessionId: 'test' });
-			assert.strictEqual(readFileSync(openLog, 'utf8'), 'true');
 			assert.strictEqual(readFileSync(startLog, 'utf8'), 'true');
 			codeRemote = false;
 		});

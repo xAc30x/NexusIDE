@@ -1,0 +1,83 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import { join } from '../../../../base/common/path.js';
+import { URI } from '../../../../base/common/uri.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
+import { NullLogService } from '../../../log/common/log.js';
+import { AgentHostWorkspaceTrustConfigKey } from '../../common/agentHostSchema.js';
+import { AgentHostWorkspaceOpenService } from '../../node/workspaceOpen/workspaceOpenService.js';
+
+suite('AgentHostWorkspaceOpenService', () => {
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('runs workspaceOpen once for a trusted multi-root workspace', async () => {
+		const first = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-a-'));
+		const second = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-b-'));
+		const runs: unknown[] = [];
+		const service = createService({
+			trust: { enabled: true, trustedUris: [URI.file(first).toString(), URI.file(second).toString()] },
+			collect: async roots => {
+				runs.push({ collect: roots });
+				return [{ command: 'open-hook', cwd: first }];
+			},
+			run: async (commands, common) => {
+				runs.push({ commands, common });
+			},
+		});
+
+		await service.notifyWorkspaceOpen({ workspaceRoots: [first, second] }, 'ssh');
+		await service.notifyWorkspaceOpen({ workspaceRoots: [first, second] }, 'ssh');
+
+		assert.strictEqual(runs.length, 2);
+		assert.deepStrictEqual(runs[0], { collect: [first, second] });
+		assert.deepStrictEqual((runs[1] as { common: unknown }).common, {
+			workspace_roots: [first, second],
+			user_email: null,
+			code_remote: true,
+		});
+	});
+
+	test('skips workspaceOpen when a root is untrusted or there are no folders', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-'));
+		let ran = 0;
+		const untrusted = createService({
+			trust: { enabled: true, trustedUris: [] },
+			run: async () => { ran++; },
+		});
+		const empty = createService({
+			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
+			run: async () => { ran++; },
+		});
+
+		await untrusted.notifyWorkspaceOpen({ workspaceRoots: [root] });
+		await empty.notifyWorkspaceOpen({ workspaceRoots: [] });
+		assert.strictEqual(ran, 0);
+	});
+});
+
+function createService(opts: {
+	trust: { enabled: boolean; trustedUris: string[] };
+	collect?: (workspaceFolder?: string | readonly string[]) => Promise<readonly { readonly command: string; readonly cwd?: string }[]>;
+	run?: (commands: readonly { readonly command: string; readonly cwd?: string }[], common: unknown) => Promise<void>;
+}): AgentHostWorkspaceOpenService {
+	const configurationService = {
+		getRootValue(_schema: unknown, key: string) {
+			return key === AgentHostWorkspaceTrustConfigKey ? opts.trust : undefined;
+		},
+	};
+	return new AgentHostWorkspaceOpenService(
+		configurationService as never,
+		{ getAuthToken: () => undefined } as never,
+		{} as never,
+		new NullLogService(),
+		opts.collect ?? (async () => []),
+		opts.run ?? (async () => { }),
+	);
+}

@@ -7,6 +7,7 @@ import { registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/
 import { NexusLegacyAgentsStorageCleanup } from '../common/nexusLegacyAgentsStorage.js';
 import './nexusInlineEditController.js';
 import './nexusTabCompletionsProvider.js';
+import './nexusWorkspaceOpenHooks.js';
 import './nexusChatKeybindings.js';
 import '../common/nexusChatConfiguration.js';
 
