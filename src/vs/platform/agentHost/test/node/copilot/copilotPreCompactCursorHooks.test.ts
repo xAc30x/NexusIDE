@@ -33,7 +33,10 @@ suite('copilotPreCompactCursorHooks', () => {
 
 		assert.deepStrictEqual(
 			await collectPreCompactCommands(root, home),
-			['.cursor/hooks/log-compact.sh', '~/.cursor/hooks/user-compact.sh'],
+			[
+				{ command: '.cursor/hooks/log-compact.sh', cwd: root },
+				{ command: '~/.cursor/hooks/user-compact.sh', cwd: join(home, '.cursor') },
+			],
 		);
 	});
 
@@ -372,6 +375,24 @@ suite('copilotPreCompactCursorHooks', () => {
 				true,
 			);
 			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'true');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runPreCompactHooks runs a user hook from its collected cwd', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-compact-cwd-'));
+		const scriptPath = join(dir, 'log-cwd.cjs');
+		const logPath = join(dir, 'cwd.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.cwd());\n`);
+		try {
+			await runPreCompactHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{ trigger: 'auto' },
+			);
+			assert.strictEqual(await fs.realpath(await fs.readFile(logPath, 'utf8')), await fs.realpath(dir));
 		} finally {
 			try { unlinkSync(scriptPath); } catch { /* ignore */ }
 			try { unlinkSync(logPath); } catch { /* ignore */ }

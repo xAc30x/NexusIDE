@@ -31,7 +31,10 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 
 		assert.deepStrictEqual(
 			await collectAfterAgentThoughtCommands(root, home),
-			['.cursor/hooks/log-thought.sh', '~/.cursor/hooks/user-thought.sh'],
+			[
+				{ command: '.cursor/hooks/log-thought.sh', cwd: root },
+				{ command: '~/.cursor/hooks/user-thought.sh', cwd: join(home, '.cursor') },
+			],
 		);
 	});
 
@@ -50,7 +53,7 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 		}), 'utf8');
 
 		assert.deepStrictEqual(
-			await collectAfterAgentThoughtCommands(root, home),
+			(await collectAfterAgentThoughtCommands(root, home)).map(entry => entry.command),
 			['keep-agent-thought.sh', 'keep-unmatched-empty.sh'],
 		);
 	});
@@ -399,6 +402,24 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 				true,
 			);
 			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'true');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runAfterAgentThoughtHooks runs a user hook from its collected cwd', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-cwd-'));
+		const scriptPath = join(dir, 'log-cwd.cjs');
+		const logPath = join(dir, 'cwd.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.cwd());\n`);
+		try {
+			await runAfterAgentThoughtHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{ text: 'think' },
+			);
+			assert.strictEqual(await fs.realpath(await fs.readFile(logPath, 'utf8')), await fs.realpath(dir));
 		} finally {
 			try { unlinkSync(scriptPath); } catch { /* ignore */ }
 			try { unlinkSync(logPath); } catch { /* ignore */ }

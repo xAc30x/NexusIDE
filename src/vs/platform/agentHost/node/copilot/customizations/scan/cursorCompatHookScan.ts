@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { ResourceSet } from '../../../../../../base/common/map.js';
+import { isEqual } from '../../../../../../base/common/resources.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { IFileService } from '../../../../../files/common/files.js';
 import { parseHooksJson, readJsonFile, type IParsedHookGroup } from '../../../../../agentPlugins/common/pluginParsers.js';
@@ -61,7 +62,11 @@ export async function scanCursorCompatHooks(
 		if (raw === undefined) {
 			continue;
 		}
-		result.push(...parseHooksJson(uri, raw, workingDirectory, userHome));
+		// Cursor runs user hooks from ~/.cursor/ and project hooks from the workspace root.
+		const cwdRoot = isEqual(uri, URI.joinPath(userHome, ...CURSOR_COMPAT_USER_HOOK_FILE))
+			? URI.joinPath(userHome, '.cursor')
+			: workingDirectory;
+		result.push(...parseHooksJson(uri, raw, cwdRoot, userHome));
 	}
 	return result;
 }
