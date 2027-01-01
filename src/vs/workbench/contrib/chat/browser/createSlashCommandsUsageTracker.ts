@@ -38,7 +38,7 @@ export class CreateSlashCommandsUsageTracker extends Disposable {
 
 			// Fallback when parsing doesn't produce a slash command part.
 			const trimmed = message.text.trimStart();
-			const match = /^\/(create-(?:instructions|prompt|agent|skill))(?:\s|$)/.exec(trimmed);
+			const match = /^\/(create-(?:instructions|prompt|rule|agent|skill))(?:\s|$)/.exec(trimmed);
 			if (match && CreateSlashCommandsUsageTracker._isCreateSlashCommand(match[1])) {
 				this._markUsed();
 			}
@@ -67,6 +67,7 @@ export class CreateSlashCommandsUsageTracker extends Disposable {
 		switch (command) {
 			case 'create-instructions':
 			case 'create-prompt':
+			case 'create-rule':
 			case 'create-agent':
 			case 'create-skill':
 				return true;

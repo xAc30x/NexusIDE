@@ -39,6 +39,8 @@ export const TipTrackingCommands = {
 	CreateAgentInstructionsUsed: 'chat.tips.createAgentInstructions.commandUsed',
 	/** Tracked when user executes /create-prompt. */
 	CreatePromptUsed: 'chat.tips.createPrompt.commandUsed',
+	/** Tracked when user executes /create-rule. */
+	CreateRuleUsed: 'chat.tips.createRule.commandUsed',
 	/** Tracked when user executes /create-agent. */
 	CreateAgentUsed: 'chat.tips.createAgent.commandUsed',
 	/** Tracked when user executes /create-skill. */
