@@ -30,7 +30,7 @@ import { askForPromptFileName } from './pickers/askForPromptName.js';
 import { askForPromptSourceFolder } from './pickers/askForPromptSourceFolder.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
-import { CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_SKILLS_SOURCE_FOLDER, getAgentFileExtensionForFolder, getCleanPromptName, getInstructionsFileExtensionForFolder, isInCursorAgentsFolder, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
+import { CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_RULES_SOURCE_FOLDER, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_SKILLS_SOURCE_FOLDER, getAgentFileExtensionForFolder, getCleanPromptName, getInstructionsFileExtensionForFolder, isInCursorAgentsFolder, MDC_FILE_EXTENSION, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_RULES_SOURCE_FOLDER, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, SKILL_FILENAME, VALID_SKILL_NAME_REGEX } from '../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
 import { getTarget } from '../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 
@@ -287,6 +287,8 @@ export const NEW_PROMPT_COMMAND_ID = 'workbench.command.new.prompt';
 export const NEW_INSTRUCTIONS_COMMAND_ID = 'workbench.command.new.instructions';
 export const NEW_AGENT_COMMAND_ID = 'workbench.command.new.agent';
 export const NEW_SKILL_COMMAND_ID = 'workbench.command.new.skill';
+/** Cursor-shaped project rule (`.cursor/rules/*.mdc`). */
+export const NEW_CURSOR_RULE_COMMAND_ID = 'workbench.command.new.cursorRule';
 /** Cursor-shaped project skill (`.cursor/skills/<name>/SKILL.md`). */
 export const NEW_CURSOR_SKILL_COMMAND_ID = 'workbench.command.new.cursorSkill';
 /** Cursor-shaped user skill (`~/.cursor/skills/<name>/SKILL.md`). */
@@ -710,12 +712,80 @@ class NewCursorUserSkillFileAction extends Action2 {
 	}
 }
 
+
+/**
+ * Creates a Cursor project rule under `.cursor/rules` (`.mdc` + alwaysApply/globs).
+ * Falls back to `.nexuside/rules` when the user picks that destination in multi-root workspaces.
+ */
+class NewCursorRuleFileAction extends Action2 {
+	constructor() {
+		super({
+			id: NEW_CURSOR_RULE_COMMAND_ID,
+			title: localize2('commands.new.cursorRule.title', "New Cursor Rule..."),
+			f1: true,
+			precondition: ChatContextKeys.enabled,
+			category: CHAT_CATEGORY,
+			keybinding: {
+				weight: KeybindingWeight.WorkbenchContrib
+			},
+			menu: {
+				id: MenuId.CommandPalette,
+				when: ChatContextKeys.enabled
+			}
+		});
+	}
+
+	public override async run(accessor: ServicesAccessor, options?: INewPromptOptions) {
+		const commandService = accessor.get(ICommandService);
+		const workspaceService = accessor.get(IWorkspaceContextService);
+		const quickInputService = accessor.get(IQuickInputService);
+
+		let targetFolder = options?.targetFolder;
+		if (!targetFolder) {
+			const folders = workspaceService.getWorkspace().folders;
+			if (folders.length === 0) {
+				return;
+			}
+			if (folders.length === 1) {
+				targetFolder = URI.joinPath(folders[0].uri, CURSOR_RULES_SOURCE_FOLDER);
+			} else {
+				type FolderPick = IQuickPickItem & { folder: URI };
+				const picks: FolderPick[] = folders.flatMap(folder => ([
+					{
+						label: localize('commands.new.cursorRule.cursorFolder', "{0}/.cursor/rules", folder.name),
+						folder: URI.joinPath(folder.uri, CURSOR_RULES_SOURCE_FOLDER),
+					},
+					{
+						label: localize('commands.new.cursorRule.nexusFolder', "{0}/.nexuside/rules", folder.name),
+						folder: URI.joinPath(folder.uri, NEXUS_RULES_SOURCE_FOLDER),
+					},
+				]));
+				const picked = await quickInputService.pick(picks, {
+					placeHolder: localize('commands.new.cursorRule.location', "Select a folder for the new Cursor rule"),
+				});
+				if (!picked) {
+					return;
+				}
+				targetFolder = picked.folder;
+			}
+		}
+
+		await commandService.executeCommand(NEW_INSTRUCTIONS_COMMAND_ID, {
+			...options,
+			targetFolder,
+			targetStorage: options?.targetStorage ?? PromptsStorage.local,
+			fileExtension: options?.fileExtension ?? MDC_FILE_EXTENSION,
+		} satisfies INewPromptOptions);
+	}
+}
+
 export function registerNewPromptFileActions(): DisposableStore {
 	const store = new DisposableStore();
 	store.add(registerAction2(NewPromptFileAction));
 	store.add(registerAction2(NewInstructionsFileAction));
 	store.add(registerAction2(NewAgentFileAction));
 	store.add(registerAction2(NewSkillFileAction));
+	store.add(registerAction2(NewCursorRuleFileAction));
 	store.add(registerAction2(NewCursorSkillFileAction));
 	store.add(registerAction2(NewCursorUserSkillFileAction));
 	store.add(registerAction2(NewCursorAgentFileAction));
