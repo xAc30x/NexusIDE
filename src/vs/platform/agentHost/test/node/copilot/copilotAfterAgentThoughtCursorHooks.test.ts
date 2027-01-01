@@ -150,4 +150,29 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 			generation_id: 'turn-9',
 		});
 	});
+
+	test('runAfterAgentThoughtHooks forwards Cursor common stdin transcript_path', async () => {
+		const seen: string[] = [];
+		await runAfterAgentThoughtHooks(
+			['thought'],
+			{
+				text: 'think',
+				duration_ms: 7,
+				conversation_id: 'conv-9',
+				hook_event_name: 'afterAgentThought',
+				transcript_path: '/copilot-home/session-state/sess-1/events.jsonl',
+			},
+			async (_cmd, stdin) => {
+				seen.push(stdin);
+				return '';
+			},
+		);
+		assert.deepStrictEqual(JSON.parse(seen[0]), {
+			text: 'think',
+			duration_ms: 7,
+			conversation_id: 'conv-9',
+			hook_event_name: 'afterAgentThought',
+			transcript_path: '/copilot-home/session-state/sess-1/events.jsonl',
+		});
+	});
 });

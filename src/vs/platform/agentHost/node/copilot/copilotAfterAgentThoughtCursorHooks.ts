@@ -93,6 +93,7 @@ export interface IAfterAgentThoughtHookInput {
 	readonly workspace_roots?: readonly string[];
 	readonly model?: string;
 	readonly generation_id?: string;
+	readonly transcript_path?: string;
 }
 
 /**
