@@ -220,6 +220,52 @@ suite('claudeCursorSessionStartHooks', () => {
 		}
 	});
 
+	test('runClaudeCursorSessionStartHooks sets CURSOR_CODE_REMOTE in a remote workspace', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-code-remote-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
+		try {
+			await runClaudeCursorSessionStartHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{
+					session_id: 'sess-1',
+					is_background_agent: false,
+					composer_mode: 'agent',
+					conversation_id: 'sess-1',
+					hook_event_name: 'sessionStart',
+				},
+				undefined,
+				true,
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'true');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorSessionStartHooks omits CURSOR_CODE_REMOTE for a local workspace', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-code-remote-local-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_CODE_REMOTE') ? 'set' : 'unset');\n`);
+		try {
+			await runClaudeCursorSessionStartHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir }],
+				{
+					session_id: 'sess-1',
+					is_background_agent: false,
+					composer_mode: 'agent',
+					conversation_id: 'sess-1',
+					hook_event_name: 'sessionStart',
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), 'unset');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorSessionStartHooks omits CURSOR_USER_EMAIL when stdin user_email is null', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-user-email-env-null-'));
 		const scriptPath = join(dir, 'log-env.cjs');
