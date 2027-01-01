@@ -3823,6 +3823,10 @@ export class CopilotAgentSession extends Disposable {
 			context_tokens: data.currentTokens,
 			context_window_size: data.tokenLimit,
 			is_first_compaction: isFirst,
+			conversation_id: this.sessionId,
+			hook_event_name: 'preCompact',
+			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
 		});
 		if (result.userMessage) {
 			this._logService.info(`[Copilot:${this.sessionId}] preCompact user_message: ${result.userMessage}`);
