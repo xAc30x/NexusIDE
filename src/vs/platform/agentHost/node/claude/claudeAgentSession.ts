@@ -66,7 +66,7 @@ import { claudeSessionTranscriptPath, collectClaudeCursorSessionStartCommands, i
 import { collectClaudeCursorBeforeSubmitPromptCommands, runClaudeCursorBeforeSubmitPromptHooks } from './claudeCursorBeforeSubmitPromptHooks.js';
 import { collectClaudeCursorSessionEndCommands, runClaudeCursorSessionEndHooks } from './claudeCursorSessionEndHooks.js';
 import { claudeCursorBeforeShellDeny, claudeCursorShellCommandFromToolInput, collectClaudeCursorBeforeShellExecutionCommands, collectClaudeCursorBeforeShellExecutionPluginCommands, isClaudeCursorShellExecutionTool, runClaudeCursorBeforeShellExecutionHooks } from './claudeCursorBeforeShellExecutionHooks.js';
-import { claudeCursorBeforeReadFileResult, claudeCursorReadFileContent, claudeCursorReadFilePathFromToolInput, claudeCursorResolveReadFilePath, collectClaudeCursorBeforeReadFileCommands, isClaudeCursorReadFileTool, runClaudeCursorBeforeReadFileHooks } from './claudeCursorBeforeReadFileHooks.js';
+import { claudeCursorBeforeReadFileResult, claudeCursorReadFileContent, claudeCursorReadFilePathFromToolInput, claudeCursorResolveReadFilePath, collectClaudeCursorBeforeReadFileCommands, collectClaudeCursorBeforeReadFilePluginCommands, isClaudeCursorReadFileTool, runClaudeCursorBeforeReadFileHooks } from './claudeCursorBeforeReadFileHooks.js';
 import { claudeCursorShellOutputFromToolResponse, collectClaudeCursorAfterShellExecutionCommands, runClaudeCursorAfterShellExecutionHooks } from './claudeCursorAfterShellExecutionHooks.js';
 import { claudeCursorBeforeMcpDeny, claudeCursorMcpCallFromToolName, claudeCursorMcpToolInputString, collectClaudeCursorBeforeMcpExecutionCommands, runClaudeCursorBeforeMcpExecutionHooks } from './claudeCursorBeforeMcpExecutionHooks.js';
 import { claudeCursorMcpResultJson, collectClaudeCursorAfterMcpExecutionCommands, runClaudeCursorAfterMcpExecutionHooks } from './claudeCursorAfterMcpExecutionHooks.js';
@@ -1859,7 +1859,10 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
 		let commands: Awaited<ReturnType<typeof collectClaudeCursorBeforeReadFileCommands>>;
 		try {
-			commands = await collectClaudeCursorBeforeReadFileCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+			commands = [
+				...await collectClaudeCursorBeforeReadFileCommands(workspaceRoots, this._environmentService.userHome.fsPath),
+				...collectClaudeCursorBeforeReadFilePluginCommands(await this._cursorHookPlugins()),
+			];
 		} catch (err) {
 			this._logService.trace(`[Claude:${this.sessionId}] beforeReadFile collect failed: ${err instanceof Error ? err.message : String(err)}`);
 			return undefined;
