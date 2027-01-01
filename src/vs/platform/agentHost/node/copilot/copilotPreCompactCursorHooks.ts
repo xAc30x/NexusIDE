@@ -80,6 +80,7 @@ export interface IPreCompactHookInput {
 	readonly hook_event_name?: string;
 	readonly cursor_version?: string;
 	readonly workspace_roots?: readonly string[];
+	readonly model?: string;
 }
 
 export interface IPreCompactHookResult {
