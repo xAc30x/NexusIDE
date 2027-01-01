@@ -33,6 +33,44 @@ export interface IClaudeCursorSessionStartInput {
 	readonly model?: string;
 	readonly model_id?: string;
 	readonly model_params?: readonly { readonly id: string; readonly value: string }[];
+	readonly transcript_path?: string;
+}
+
+const CLAUDE_PROJECT_DIR_NAME_LIMIT = 200;
+
+function claudeProjectDirHash(path: string): string {
+	let hash = 0;
+	for (let index = 0; index < path.length; index++) {
+		hash = (hash << 5) - hash + path.charCodeAt(index) | 0;
+	}
+	return Math.abs(hash).toString(36);
+}
+
+/** Claude Code project directory name for a working directory path. */
+export function claudeTranscriptProjectDirName(workingDirectory: string): string {
+	const sanitized = workingDirectory.replace(/[^a-zA-Z0-9]/g, '-');
+	if (sanitized.length <= CLAUDE_PROJECT_DIR_NAME_LIMIT) {
+		return sanitized;
+	}
+	return `${sanitized.slice(0, CLAUDE_PROJECT_DIR_NAME_LIMIT)}-${claudeProjectDirHash(workingDirectory)}`;
+}
+
+/**
+ * Claude Code transcript path for a session.
+ * Proxy launches do not receive `CLAUDE_CONFIG_DIR`, so they use `<home>/.claude`.
+ */
+export function claudeSessionTranscriptPath(input: {
+	readonly sessionId: string;
+	readonly workingDirectory: string;
+	readonly home: string;
+	readonly configDir?: string;
+	readonly projectDirName?: string;
+}): string {
+	const configRoot = input.configDir?.trim() || join(input.home, '.claude');
+	const projectDir = input.configDir?.trim() && input.projectDirName?.trim()
+		? input.projectDirName.trim()
+		: claudeTranscriptProjectDirName(input.workingDirectory);
+	return join(configRoot, 'projects', projectDir, `${input.sessionId}.jsonl`);
 }
 
 function cursorModelParamValue(value: unknown): string | undefined {

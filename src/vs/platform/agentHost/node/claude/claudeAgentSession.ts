@@ -10,6 +10,7 @@ import { CancellationError } from '../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../base/common/network.js';
+import { isWindows } from '../../../../base/common/platform.js';
 import { isEqual } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
@@ -61,7 +62,7 @@ import { McpServerType, type IMcpServerConfiguration } from '../../../mcp/common
 import { AgentHostGitHubMcpServerEnabledConfigKey, AgentHostHooksEnabledConfigKey, AgentHostWorkspaceTrustConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
 import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrust.js';
 import product from '../../../product/common/product.js';
-import { collectClaudeCursorSessionStartCommands, runClaudeCursorSessionStartHooks, toClaudeCursorModelParams } from './claudeCursorSessionStartHooks.js';
+import { claudeSessionTranscriptPath, collectClaudeCursorSessionStartCommands, runClaudeCursorSessionStartHooks, toClaudeCursorModelParams } from './claudeCursorSessionStartHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -665,10 +666,26 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			user_email: await this._resolveCursorSessionStartUserEmail(),
 			...(toClaudeSdkModelId(this._provisionalModel) ? { model: toClaudeSdkModelId(this._provisionalModel), model_id: toClaudeSdkModelId(this._provisionalModel) } : {}),
 			...(toClaudeCursorModelParams(this._provisionalModel) ? { model_params: toClaudeCursorModelParams(this._provisionalModel) } : {}),
+			transcript_path: this._cursorSessionStartTranscriptPath(),
 		});
+
 
 		this._cursorSessionStartContext = result.additionalContext;
 		this._cursorSessionStartEnv = result.env;
+	}
+
+	private _cursorSessionStartTranscriptPath(): string {
+		const home = (isWindows ? process.env.USERPROFILE : process.env.HOME)?.trim()
+			|| this._environmentService.userHome.fsPath;
+		// Proxy launches replace the subprocess env and do not forward CLAUDE_CONFIG_DIR.
+		const configDir = this._transportKind === 'proxy' ? undefined : process.env.CLAUDE_CONFIG_DIR;
+		return claudeSessionTranscriptPath({
+			sessionId: this.sessionId,
+			workingDirectory: this.workingDirectory!.fsPath,
+			home,
+			configDir,
+			projectDirName: configDir ? process.env.CLAUDE_CODE_PROJECT_DIR_NAME : undefined,
+		});
 	}
 
 	private async _resolveCursorSessionStartUserEmail(): Promise<string | null> {
