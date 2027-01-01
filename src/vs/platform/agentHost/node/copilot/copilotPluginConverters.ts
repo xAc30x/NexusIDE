@@ -616,6 +616,41 @@ function cursorSessionStartAdditionalContext(stdout: string): string | undefined
 }
 
 /**
+ * Copilot session-end reason → Cursor {@code sessionEnd.reason}.
+ */
+function cursorSessionEndReason(reason: SessionEndHookInput['reason']): string {
+	switch (reason) {
+		case 'complete':
+			return 'completed';
+		case 'abort':
+		case 'timeout':
+			return 'aborted';
+		case 'user_exit':
+			return 'user_close';
+		case 'error':
+			return 'error';
+		default:
+			return reason;
+	}
+}
+
+/**
+ * Copilot {@link SessionEndHookInput} → Cursor {@code sessionEnd} stdin fields.
+ */
+function cursorSessionEndInput(input: SessionEndHookInput, sessionStartMs: number | undefined): object {
+	const endMs = input.timestamp instanceof Date ? input.timestamp.getTime() : Date.now();
+	return {
+		...input,
+		session_id: input.sessionId,
+		reason: cursorSessionEndReason(input.reason),
+		...(sessionStartMs !== undefined ? { duration_ms: Math.max(0, endMs - sessionStartMs) } : {}),
+		is_background_agent: false,
+		final_status: input.finalMessage ?? input.reason,
+		...(input.error ? { error_message: input.error } : {}),
+	};
+}
+
+/**
  * Cursor {@code sessionStart} stdout {@code env} → string map for later hooks.
  * Only string values are kept (Cursor documents string→string env).
  */
@@ -946,6 +981,8 @@ export function toSdkHooks(
 	const hooks: SessionHooks = {};
 	// Cursor sessionStart `env` — merged into every later hook process for this SessionHooks instance.
 	const sessionEnv: Record<string, string> = {};
+	/** Wall-clock start for Cursor sessionEnd {@code duration_ms}. */
+	let sessionStartMs: number | undefined;
 	const runSessionHookCommands = (
 		commands: readonly IParsedHookCommand[] | undefined,
 		input: unknown,
@@ -1199,6 +1236,7 @@ export function toSdkHooks(
 	const startCommands = commandsByKey.get('onSessionStart');
 	if (startCommands?.length || workspaceOpenCommands.length) {
 		hooks.onSessionStart = async (input: SessionStartHookInput): Promise<SessionStartHookOutput> => {
+			sessionStartMs = input.timestamp instanceof Date ? input.timestamp.getTime() : Date.now();
 			if (workspaceOpenCommands.length) {
 				await runSessionHookCommands(workspaceOpenCommands, input);
 			}
@@ -1225,11 +1263,11 @@ export function toSdkHooks(
 		};
 	}
 
-	// Session-end handler
+	// Session-end handler (Cursor sessionEnd stdin shape)
 	const endCommands = commandsByKey.get('onSessionEnd');
 	if (endCommands?.length) {
 		hooks.onSessionEnd = async (input: SessionEndHookInput) => {
-			const stdin = JSON.stringify(input);
+			const stdin = JSON.stringify(cursorSessionEndInput(input, sessionStartMs));
 			for (const cmd of endCommands) {
 				try {
 					await executeSessionHookCommand(cmd, stdin);
