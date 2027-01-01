@@ -872,6 +872,17 @@ suite('copilotPluginConverters', () => {
 			return { command, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
 		}
 
+		/**
+		 * Crash hook without `node -e`: Windows cmd.exe treats `(1)` as grouping,
+		 * so inline `process.exit(1)` never actually fails the process.
+		 */
+		function crashHookCmd(): { command: string; cleanup: () => void } {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const filePath = `${dir}/vscode-test-hook-crash-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`;
+			writeFileSync(filePath, `process.exit(1);\n`);
+			return { command: `node ${filePath}`, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
+		}
+
 		test('onUserPromptTransformed returns the replacement prompt', async () => {
 			const expected = { modifiedTransformedPrompt: 'Host context with plugin guidance' };
 			const { command, cleanup } = echoJsonCmd(expected);
@@ -1111,6 +1122,45 @@ suite('copilotPluginConverters', () => {
 
 			assert.deepStrictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), expected);
 			assert.strictEqual(await hooks.onPreToolUse!(otherInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('BeforeShellExecution maps Cursor permission deny onto PreToolUse', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'deny', user_message: 'blocked by policy' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'rm -rf /' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.deepStrictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by policy',
+			});
+		});
+
+		test('BeforeShellExecution failClosed denies when the hook crashes', async () => {
+			const { command, cleanup } = crashHookCmd();
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'BeforeShellExecution',
+				commands: [{ command, failClosed: true }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'BeforeShellExecution',
+				customization: stubHookCustomization('BeforeShellExecution'),
+			}]);
+			const shellInput = { toolName: 'local_shell', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.length > 0);
+		});
+
+		test('BeforeShellExecution without failClosed stays open when the hook crashes', async () => {
+			const { command, cleanup } = crashHookCmd();
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+
+			assert.strictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), undefined);
 		});
 
 		test('AfterShellExecution runs only for shell tools', async () => {

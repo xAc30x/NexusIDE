@@ -41,6 +41,12 @@ export interface IParsedHookCommand {
 	readonly env?: Record<string, string>;
 	/** Timeout in seconds. */
 	readonly timeout?: number;
+	/**
+	 * Cursor `failClosed`: when true, crash/timeout/non-schema failures on
+	 * gate hooks (e.g. beforeShellExecution) deny the action instead of
+	 * failing open. @see https://cursor.com/docs/hooks
+	 */
+	readonly failClosed?: boolean;
 	/** URI of the file this hook was defined in. */
 	readonly sourceUri?: URI;
 }
@@ -60,6 +66,7 @@ export namespace IParsedHookCommand {
 			&& isURLEquals(a.cwd, b.cwd)
 			&& objectEquals(a.env, b.env)
 			&& a.timeout === b.timeout
+			&& a.failClosed === b.failClosed
 			&& isURLEquals(a.sourceUri, b.sourceUri);
 	}
 }
@@ -855,6 +862,7 @@ function normalizeHookCommand(raw: Record<string, unknown>): IParsedHookCommand 
 		...(osx && { osx }),
 		...(typeof raw.env === 'object' && raw.env !== null && { env: raw.env as Record<string, string> }),
 		...(timeout !== undefined && { timeout }),
+		...(raw.failClosed === true && { failClosed: true }),
 	};
 }
 
