@@ -17,7 +17,10 @@ import { ChatConfiguration } from '../../chat/common/constants.js';
  * sign-in step, is turned off too, so a new user lands on the Welcome page.
  * `chat.disableAIFeatures` is left at its upstream default:
  * it also turns off the Agent Host and the Agents window, which NexusIDE runs Claude on
- * (docs/adr/0003-one-engine-upstream-windows.md).
+ * (docs/adr/0003-one-engine-upstream-windows.md). Title-bar Copilot Sign In is off, and
+ * leftover Copilot Sign In prompts stay hidden with that same setting. Tab suggestions
+ * and a local embeddings URL are on by default; a missing embeddings server falls back
+ * to lexical search.
  *
  * Shell tool init scripts are on by default so Agent Host shell commands see the same
  * profile PATH / Python env as the user's terminal (Cursor-shaped terminal tools).
@@ -30,6 +33,9 @@ export const NEXUS_CHAT_CONFIGURATION_DEFAULTS: Readonly<Record<string, unknown>
 	[ChatConfiguration.TitleBarSignInEnabled]: false,
 	[ChatConfiguration.WelcomePageSignInEnabled]: false,
 	'workbench.welcomePage.experimentalOnboarding': false,
+	'chat.growthNotification.enabled': false,
+	'editor.inlineSuggest.enabled': true,
+	'chat.agentHost.codebaseIndex.embeddingsUrl': 'http://127.0.0.1:8080',
 	[AgentHostShellToolInitScriptEnabledSettingId]: true,
 };
 

@@ -8,6 +8,8 @@
  * The workbench still owns selection targeting and fenced-code extraction.
  */
 
+export type AgentHostOneShotKind = 'edit' | 'completion' | 'boardDraft';
+
 export function buildInlineEditSystemPrompt(languageId: string | undefined): string {
 	const language = languageId && languageId !== 'plaintext' ? languageId : 'code';
 	return [
@@ -17,6 +19,47 @@ export function buildInlineEditSystemPrompt(languageId: string | undefined): str
 	].join(' ');
 }
 
+export function buildInlineCompletionSystemPrompt(languageId: string | undefined): string {
+	const language = languageId && languageId !== 'plaintext' ? languageId : 'code';
+	return [
+		`You complete ${language} at the cursor for an IDE Tab suggestion.`,
+		'Reply with JSON only: {"completion":"<text to insert at the cursor>","nextEdit":{"line":<1-based line>,"text":"<full replacement line>"}}.',
+		'completion may span multiple lines. Omit nextEdit when the next change is at the cursor.',
+		'Do not wrap the JSON in Markdown.',
+	].join(' ');
+}
+
+export function buildBoardDraftSystemPrompt(): string {
+	return [
+		'You draft a Workspace board for the open app.',
+		'Reply with Markdown only, using this shape:',
+		'# Workspace board',
+		'## Purpose',
+		'## Design',
+		'## Milestones',
+		'### v1',
+		'#### Module name',
+		'- [Ready] Task name',
+		'Keep Modules as shippable slices. Give each Task a concrete done check in its name.',
+	].join('\n');
+}
+
 export function buildInlineEditUserPrompt(prompt: string): string {
 	return prompt;
+}
+
+export function systemPromptForOneShot(kind: AgentHostOneShotKind | undefined, languageId: string | undefined): string {
+	switch (kind) {
+		case 'completion':
+			return buildInlineCompletionSystemPrompt(languageId);
+		case 'boardDraft':
+			return buildBoardDraftSystemPrompt();
+		case 'edit':
+		case undefined:
+			return buildInlineEditSystemPrompt(languageId);
+		default: {
+			const exhaustive: never = kind;
+			return exhaustive;
+		}
+	}
 }

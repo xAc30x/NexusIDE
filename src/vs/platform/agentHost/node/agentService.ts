@@ -2463,7 +2463,7 @@ export class AgentService extends Disposable implements IAgentService {
 		});
 	}
 
-	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {
+	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string; readonly kind?: 'edit' | 'completion' | 'boardDraft' }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {
 		return this._inlineEdits.edit(request, token);
 	}
 

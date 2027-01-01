@@ -21,7 +21,7 @@ import { INexusAgentsUi, NexusAgentsUi } from './nexusAgentsUi.js';
 registerSingleton(IProjectPlanService, ProjectPlanService, InstantiationType.Delayed);
 registerSingleton(INexusAgentsUi, NexusAgentsUi, InstantiationType.Delayed);
 
-export const RESTRICTED_AGENTS_MESSAGE = localize('nexus.agents.restricted', "This folder is in Restricted Mode, so NexusIDE will not start a Project grill or write docs/PROJECT_PLAN.md until you trust the workspace.");
+export const RESTRICTED_AGENTS_MESSAGE = localize('nexus.agents.restricted', "This folder is in Restricted Mode, so NexusIDE will not start a Project grill or write .nexuside/workspace-board.md until you trust the workspace.");
 
 /**
  * Editor window: an incomplete trusted folder opens the Agents window.
@@ -54,6 +54,7 @@ export class EditorIncompleteWorkspaceContribution extends Disposable implements
 		switch (decision.kind) {
 			case 'leaveLayout':
 			case 'resumeBoard':
+			case 'needFolder':
 				return;
 			case 'explainRestricted':
 				this.notificationService.notify({

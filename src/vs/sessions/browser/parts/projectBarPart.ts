@@ -33,6 +33,7 @@ import { basename } from '../../../base/common/resources.js';
 import { IContextMenuService } from '../../../platform/contextview/browser/contextView.js';
 import { StandardMouseEvent } from '../../../base/browser/mouseEvent.js';
 import { IQuickInputService, IQuickPickItem } from '../../../platform/quickinput/common/quickInput.js';
+import { CommandsRegistry, ICommandService } from '../../../platform/commands/common/commands.js';
 import { getIconRegistry, IconContribution } from '../../../platform/theme/common/iconRegistry.js';
 import { defaultInputBoxStyles } from '../../../platform/theme/browser/defaultStyles.js';
 import { WorkbenchIconSelectBox } from '../../../workbench/services/userDataProfile/browser/iconSelectBox.js';
@@ -120,6 +121,7 @@ export class ProjectBarPart extends Part {
 		@IContextMenuService private readonly contextMenuService: IContextMenuService,
 		@IQuickInputService private readonly quickInputService: IQuickInputService,
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
+		@ICommandService private readonly commandService: ICommandService,
 	) {
 		super(AgenticParts.PROJECTBAR_PART, { hasTitle: false }, themeService, storageService, layoutService);
 
@@ -270,7 +272,7 @@ export class ProjectBarPart extends Part {
 				{
 					appearance: { showPointer: true },
 					position: { hoverPosition: HoverPosition.RIGHT },
-					content: 'Add Folder to Project'
+					content: 'New Project'
 				},
 				{ groupId: HOVER_GROUP_ID }
 			)
@@ -279,22 +281,33 @@ export class ProjectBarPart extends Part {
 		// Click handler to add folder
 		this.workspaceEntryDisposables.value?.add(
 			addDisposableListener(this.addFolderButton, EventType.CLICK, () => {
-				this.pickAndAddFolder();
+				void this.startNewProject();
 			})
 		);
 
 		// Keyboard support
 		this.addFolderButton.setAttribute('tabindex', '0');
 		this.addFolderButton.setAttribute('role', 'button');
-		this.addFolderButton.setAttribute('aria-label', 'Add Folder to Project');
+		this.addFolderButton.setAttribute('aria-label', 'New Project');
 		this.workspaceEntryDisposables.value?.add(
 			addDisposableListener(this.addFolderButton, EventType.KEY_DOWN, (e: KeyboardEvent) => {
 				if (e.key === 'Enter' || e.key === ' ') {
 					e.preventDefault();
-					this.pickAndAddFolder();
+					void this.startNewProject();
 				}
 			})
 		);
+	}
+
+	private async startNewProject(): Promise<void> {
+		if (CommandsRegistry.getCommand('nexus.agents.newProject')) {
+			const created = await this.commandService.executeCommand<URI>('nexus.agents.newProject');
+			if (created) {
+				this.addFolderEntry(created);
+			}
+			return;
+		}
+		await this.pickAndAddFolder();
 	}
 
 	private async pickAndAddFolder(): Promise<void> {

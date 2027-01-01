@@ -234,7 +234,7 @@ function createCopilotSetupStep(id: string, button: string, when: string, includ
 		id,
 		title: CopilotStepTitle,
 		description,
-		when: `${when} && !chatSetupHidden && !chatSetupDisabledInWorkspace`,
+		when: `${when} && !chatSetupHidden && !chatSetupDisabledInWorkspace && config.chat.titleBar.signIn.enabled`,
 		media: {
 			type: 'svg', altText: 'Copilot multi file edits', path: 'multi-file-edits.svg'
 		},

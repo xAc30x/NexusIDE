@@ -209,3 +209,33 @@
 	white-space: nowrap;
 	font-weight: var(--vscode-fontWeight-semiBold);
 }
+
+.command-center .agent-sessions-titlebar-new-project-host {
+	display: flex;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-left: 4px;
+	-webkit-app-region: no-drag;
+}
+
+.command-center .agent-sessions-titlebar-new-project {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 1px solid var(--vscode-commandCenter-border);
+	border-radius: var(--vscode-cornerRadius-medium);
+	background: transparent;
+	color: var(--vscode-commandCenter-foreground);
+	cursor: pointer;
+	-webkit-app-region: no-drag;
+}
+
+.command-center .agent-sessions-titlebar-new-project:hover {
+	color: var(--vscode-commandCenter-activeForeground);
+	background-color: var(--vscode-commandCenter-activeBackground);
+	border-color: var(--vscode-commandCenter-activeBorder);
+}

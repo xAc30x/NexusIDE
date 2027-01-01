@@ -67,13 +67,42 @@
 	gap: 8px;
 }
 
+.nexus-board-goal,
+.nexus-board-empty-column {
+	opacity: 0.8;
+}
+
+.nexus-board-columns {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.nexus-board-column {
+	border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: 8px;
+	padding: 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 96px;
+	background: var(--vscode-editor-background);
+}
+
+.nexus-board-column h4 {
+	margin: 0;
+	font-size: 12px;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
 .nexus-board-task {
 	display: flex;
-	justify-content: space-between;
-	gap: 8px;
-	align-items: center;
-	padding: 6px 0;
-	border-top: 1px solid var(--vscode-widget-border, transparent);
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px;
+	border: 1px solid var(--vscode-widget-border, transparent);
+	border-radius: 6px;
 }
 
 .nexus-board-task-state {

@@ -352,8 +352,8 @@ configurationRegistry.registerConfiguration({
 		},
 		[AgentHostCodebaseIndexEmbeddingsUrlSettingId]: {
 			type: 'string',
-			markdownDescription: nls.localize('chat.agentHost.codebaseIndex.embeddingsUrl', "Base URL of an OpenAI-compatible embeddings server used by the Agent Host codebase index (for example a [llama.cpp](https://github.com/ggerganov/llama.cpp) server exposing `/v1/embeddings`). When set, search mixes dense embeddings with TF-IDF. Leave empty for lexical search only."),
-			default: '',
+			markdownDescription: nls.localize('chat.agentHost.codebaseIndex.embeddingsUrl', "Base URL of an OpenAI-compatible embeddings server used by the Agent Host codebase index (for example a [llama.cpp](https://github.com/ggerganov/llama.cpp) server exposing `/v1/embeddings`). When set, search mixes dense embeddings with TF-IDF. If the server is missing or fails, search falls back to lexical ranking and Instant Grep. Leave empty for lexical search only."),
+			default: 'http://127.0.0.1:8080',
 			scope: ConfigurationScope.APPLICATION,
 			tags: ['advanced'],
 			agentHost: { key: AgentHostCodebaseIndexEmbeddingsUrlConfigKey },

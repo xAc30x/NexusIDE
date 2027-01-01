@@ -191,7 +191,9 @@ export class ChatStatusBarEntry extends Disposable implements IWorkbenchContribu
 
 	private update(): void {
 		const sentiment = this.chatEntitlementService.sentiment;
-		if (!sentiment.hidden) {
+		const hideSignedOutCopilotPrompt = this.chatEntitlementService.entitlement === ChatEntitlement.Unknown
+			&& this.configurationService.getValue<boolean>(ChatConfiguration.TitleBarSignInEnabled) === false;
+		if (!sentiment.hidden && !hideSignedOutCopilotPrompt) {
 			const props = this.getEntryProps();
 			if (this.entry) {
 				this.entry.update(props);

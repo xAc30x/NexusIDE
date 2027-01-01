@@ -11,7 +11,7 @@ import { ILogService } from '../../../log/common/log.js';
 import { GITHUB_COPILOT_PROTECTED_RESOURCE } from '../../common/agent.js';
 import { isAgentHostWorkspaceTrusted } from '../../common/agentHostWorkspaceTrust.js';
 import { AgentHostWorkspaceTrustConfigKey, platformRootSchema } from '../../common/agentHostSchema.js';
-import { buildInlineEditSystemPrompt, buildInlineEditUserPrompt } from '../../common/inlineEdit.js';
+import { AgentHostOneShotKind, buildInlineEditUserPrompt, systemPromptForOneShot } from '../../common/inlineEdit.js';
 import { IAgentConfigurationService } from '../agentConfigurationService.js';
 import { IAgentHostAuthenticationService } from '../agentHostAuthenticationService.js';
 import { ICopilotApiService } from '../shared/copilotApiService.js';
@@ -22,6 +22,7 @@ export interface IAgentHostInlineEditRequest {
 	readonly resource: string;
 	readonly languageId?: string;
 	readonly prompt: string;
+	readonly kind?: AgentHostOneShotKind;
 }
 
 export interface IAgentHostInlineEditResult {
@@ -63,10 +64,14 @@ export class AgentHostInlineEditService implements IAgentHostInlineEditService {
 		}
 		const trust = this._configurationService.getRootValue(platformRootSchema, AgentHostWorkspaceTrustConfigKey);
 		if (!isAgentHostWorkspaceTrusted(resource, trust)) {
-			return { error: 'Inline edit is turned off in Restricted Mode. Trust this folder to use it.' };
+			return { error: request.kind === 'completion'
+				? 'Tab is turned off in Restricted Mode. Trust this folder to use it.'
+				: request.kind === 'boardDraft'
+					? 'Board draft is turned off in Restricted Mode. Trust this folder to use it.'
+					: 'Inline edit is turned off in Restricted Mode. Trust this folder to use it.' };
 		}
 
-		const system = buildInlineEditSystemPrompt(request.languageId);
+		const system = systemPromptForOneShot(request.kind, request.languageId);
 		const user = buildInlineEditUserPrompt(request.prompt);
 
 		const anthropicKey = this._env.ANTHROPIC_API_KEY?.trim();

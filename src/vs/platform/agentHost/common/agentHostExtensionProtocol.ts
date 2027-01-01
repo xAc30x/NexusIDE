@@ -276,6 +276,7 @@ export const requestInlineEditParamsValidator = vObj({
 	resource: vString(),
 	languageId: vOptionalProp(vString()),
 	prompt: vString(),
+	kind: vOptionalProp(vEnum('edit', 'completion', 'boardDraft')),
 });
 
 export const requestInlineEditResultValidator = vObj({

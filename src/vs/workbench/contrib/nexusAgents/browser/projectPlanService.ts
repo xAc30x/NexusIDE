@@ -12,7 +12,7 @@ import { createDecorator } from '../../../../platform/instantiation/common/insta
 import { IFileService } from '../../../../platform/files/common/files.js';
 import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
-import { IProjectPlan, parseProjectPlan, projectPlanUri, serializeProjectPlan } from '../common/projectPlan.js';
+import { IProjectPlan, legacyProjectPlanUri, parseProjectPlan, projectPlanUri, serializeProjectPlan } from '../common/projectPlan.js';
 import { IFolderPlanPresence } from '../common/workspaceOpenDecision.js';
 
 export const IProjectPlanService = createDecorator<IProjectPlanService>('projectPlanService');
@@ -49,8 +49,7 @@ export class ProjectPlanService extends Disposable implements IProjectPlanServic
 		super();
 		this._register(this.fileService.onDidFilesChange(e => {
 			for (const folder of this.workspaceContextService.getWorkspace().folders) {
-				const plan = projectPlanUri(folder.uri);
-				if (e.affects(plan)) {
+				if (e.affects(projectPlanUri(folder.uri)) || e.affects(legacyProjectPlanUri(folder.uri))) {
 					this._onDidChangePlan.fire(folder.uri);
 				}
 			}
@@ -58,7 +57,7 @@ export class ProjectPlanService extends Disposable implements IProjectPlanServic
 	}
 
 	async hasPlan(folder: URI): Promise<boolean> {
-		return this.fileService.exists(projectPlanUri(folder));
+		return await this.fileService.exists(projectPlanUri(folder)) || await this.fileService.exists(legacyProjectPlanUri(folder));
 	}
 
 	async folderPlanPresence(): Promise<IFolderPlanPresence[]> {
@@ -72,21 +71,27 @@ export class ProjectPlanService extends Disposable implements IProjectPlanServic
 
 	async readPlan(folder: URI): Promise<IProjectPlan | undefined> {
 		const uri = projectPlanUri(folder);
-		if (!await this.fileService.exists(uri)) {
+		if (await this.fileService.exists(uri)) {
+			const content = await this.fileService.readFile(uri);
+			return parseProjectPlan(content.value.toString());
+		}
+		const legacy = legacyProjectPlanUri(folder);
+		if (!await this.fileService.exists(legacy)) {
 			return undefined;
 		}
-		const content = await this.fileService.readFile(uri);
+		const content = await this.fileService.readFile(legacy);
 		return parseProjectPlan(content.value.toString());
 	}
 
 	async writePlan(folder: URI, plan: IProjectPlan): Promise<void> {
-		if (!this.workspaceTrustManagementService.isWorkspaceTrusted()) {
+		const uriTrust = await this.workspaceTrustManagementService.getUriTrustInfo(folder);
+		if (!this.workspaceTrustManagementService.isWorkspaceTrusted() || !uriTrust.trusted) {
 			throw new RestrictedPlanWriteError();
 		}
 		const uri = projectPlanUri(folder);
-		const docs = dirname(uri);
-		if (!await this.fileService.exists(docs)) {
-			await this.fileService.createFolder(docs);
+		const dir = dirname(uri);
+		if (!await this.fileService.exists(dir)) {
+			await this.fileService.createFolder(dir);
 		}
 		await this.fileService.writeFile(uri, VSBuffer.fromString(serializeProjectPlan(plan)));
 		this._onDidChangePlan.fire(folder);

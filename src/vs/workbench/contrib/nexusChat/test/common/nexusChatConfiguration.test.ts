@@ -31,12 +31,18 @@ suite('NexusChatConfiguration', () => {
 			onboarding: describe('workbench.welcomePage.experimentalOnboarding'),
 			disableAIFeatures: describe(ChatAIDisabledSettingId),
 			shellInitScript: describe(AgentHostShellToolInitScriptEnabledSettingId),
+			growth: describe('chat.growthNotification.enabled'),
+			inlineSuggest: describe('editor.inlineSuggest.enabled'),
+			embeddingsUrl: describe('chat.agentHost.codebaseIndex.embeddingsUrl'),
 		}, {
 			titleBarSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			welcomePageSignIn: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			onboarding: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 			disableAIFeatures: undefined,
 			shellInitScript: { value: true, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			growth: { value: false, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			inlineSuggest: { value: true, source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
+			embeddingsUrl: { value: 'http://127.0.0.1:8080', source: NEXUS_CHAT_CONFIGURATION_DEFAULTS_SOURCE },
 		});
 	});
 

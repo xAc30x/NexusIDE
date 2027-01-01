@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { addModule, addTask } from './projectPlanEdits.js';
-import { IProjectPlan } from './projectPlan.js';
+import { IProjectPlan, withMilestones } from './projectPlan.js';
 
 export interface IGrillChoice {
 	readonly id: string;
@@ -118,7 +118,7 @@ export function projectPlanFromGrillAnswers(answers: readonly IGrillAnswer[]): I
 	const moduleLines = modulesAnswer?.choiceId === 'starter' && !modulesAnswer.text.trim()
 		? [{ title: 'Core', tasks: ['First slice'] }]
 		: parseModulesAnswer(answerText(modulesAnswer, modulesQ));
-	let plan: IProjectPlan = { purpose, design, skipped: false, modules: [] };
+	let plan: IProjectPlan = withMilestones({ purpose, design, skipped: false, milestones: [{ id: 'v1', title: 'v1', modules: [] }] });
 	for (const module of moduleLines) {
 		plan = addModule(plan, module.title);
 		const created = plan.modules[plan.modules.length - 1];
@@ -129,6 +129,59 @@ export function projectPlanFromGrillAnswers(answers: readonly IGrillAnswer[]): I
 	return plan;
 }
 
+/** Folder name for a new project. Rejects empty names and characters Windows cannot store. */
+export function newProjectFolderName(name: string): string {
+	const trimmed = name.trim();
+	if (!trimmed || /[\\/:*?"<>|]/.test(trimmed) || trimmed === '.' || trimmed === '..') {
+		throw new Error('A project needs a folder name without \\ / : * ? " < > |');
+	}
+	return trimmed;
+}
+
+export function newProjectGrillPrompt(name: string, brief: string): string {
+	return [
+		`You are starting a brand new project named "${name}" in an empty folder.`,
+		'Grill the user, one question at a time, about what this project will be and the roadmap to build it.',
+		'Do not ask again for something they already answered. Do not write code yet.',
+		'When they confirm the roadmap, write the Milestones, Modules, and Tasks in the chat and stop. The user approves the Workspace board before it is saved.',
+		'',
+		'What they already said:',
+		brief.trim() || '(nothing yet)',
+	].join('\n');
+}
+
+export function existingAppBoardPrompt(folderPath: string): string {
+	return [
+		'Draft a Workspace board for the app that already exists in this folder.',
+		'Do not edit files and do not write code.',
+		'Show what is already done, what is in progress, and what is still needed.',
+		'Use Milestones, then Modules, then Tasks.',
+		'',
+		'Open folder:',
+		folderPath,
+	].join('\n');
+}
+
+export function boardDraftPrompt(plan: IProjectPlan, folderPath?: string): string {
+	return [
+		'Draft a Workspace board for this app. Do not edit files and do not write code.',
+		'Read the open app from the purpose, design, and starter board. Cover what is already done, what is in progress, and what is still needed.',
+		'Use Milestones, then Modules, then Tasks. The first Module is Ready. Later Modules stay Locked until the previous Module is Done.',
+		'',
+		'Open folder:',
+		folderPath || '(unknown)',
+		'',
+		'Project purpose:',
+		plan.purpose || '(none recorded)',
+		'',
+		'Project design:',
+		plan.design || '(none recorded)',
+		'',
+		'Starter board:',
+		plan.modules.map(module => `${module.title}: ${module.tasks.map(task => task.title).join(', ')}`).join('\n') || '(none)',
+	].join('\n');
+}
+
 export function taskGrillPrompt(moduleTitle: string, taskTitle: string, branch: string, plan: IProjectPlan): string {
 	return [
 		`You are starting a Task grill for the Task "${taskTitle}" in Module "${moduleTitle}".`,
@@ -137,6 +190,28 @@ export function taskGrillPrompt(moduleTitle: string, taskTitle: string, branch: 
 		'After the user confirms the approach, implement only that Task.',
 		`Work only on the Task branch \`${branch}\`. Never merge to main. Never push to main.`,
 		'When the work is ready for review, open a pull request and stop. The user merges after review.',
+		'',
+		'Project purpose:',
+		plan.purpose || '(none recorded)',
+		'',
+		'Project design:',
+		plan.design || '(none recorded)',
+	].join('\n');
+}
+
+export function moduleGrillPrompt(moduleTitle: string, plan: IProjectPlan): string {
+	const module = plan.modules.find(candidate => candidate.title === moduleTitle);
+	const tasks = module?.tasks.map(task => `- ${task.title} [${task.state}]`).join('\n') || '- (no Tasks yet)';
+	return [
+		`You are starting a Module grill for the Module "${moduleTitle}".`,
+		'Do not edit files and do not write code yet.',
+		'Interview the user with choice cards and free text: approach, Task order, and what Module Done looks like.',
+		'After the user confirms the approach, implement the Ready Tasks in this Module only.',
+		'Never merge to main. Never push to main.',
+		'When a Task is ready for review, open a pull request and stop. The user approves Done after review.',
+		'',
+		'Module Tasks:',
+		tasks,
 		'',
 		'Project purpose:',
 		plan.purpose || '(none recorded)',

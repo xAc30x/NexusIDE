@@ -40,6 +40,18 @@ suite('AgentHostInlineEditService', () => {
 			prompt: '<selection>x();</selection>',
 		}), { text: '```ts\ny();\n```' });
 	});
+
+	test('refuses Tab in Restricted Mode', async () => {
+		const service = createService({ trust: { enabled: true, trustedUris: [] } });
+		assert.deepStrictEqual(await service.edit({
+			resource: URI.file('/tmp/a.ts').toString(),
+			languageId: 'typescript',
+			prompt: '<cursor>',
+			kind: 'completion',
+		}), {
+			error: 'Tab is turned off in Restricted Mode. Trust this folder to use it.',
+		});
+	});
 });
 
 function createService(opts: {

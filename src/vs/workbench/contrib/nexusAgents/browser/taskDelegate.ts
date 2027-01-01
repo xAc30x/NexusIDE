@@ -13,7 +13,7 @@ import { ISessionsManagementService } from '../../sessions/common/sessionsManage
 import { ISessionsService } from '../../sessions/browser/sessionsService.js';
 import { IWorkbenchGitHubService } from '../../../services/github/common/githubService.js';
 import { IProjectPlan, IProjectTask, taskBranchName } from '../common/projectPlan.js';
-import { taskGrillPrompt, taskReviewFollowUpPrompt } from '../common/projectGrill.js';
+import { moduleGrillPrompt, newProjectGrillPrompt, taskGrillPrompt, taskReviewFollowUpPrompt } from '../common/projectGrill.js';
 import { ITaskPullRequestSnapshot } from '../common/taskLifecycle.js';
 import { SessionStatus } from '../../../services/sessions/common/session.js';
 
@@ -44,6 +44,30 @@ export async function ensureTaskWorktree(gitService: IGitService, folder: URI, b
 	}
 }
 
+export async function startProjectGrill(
+	sessionsManagementService: ISessionsManagementService,
+	sessionsService: ISessionsService,
+	folder: URI,
+	name: string,
+	brief: string,
+): Promise<URI> {
+	const types = sessionsManagementService.getSessionTypesForFolder(folder);
+	const claude = types.find(type => type.providerId === LOCAL_AGENT_HOST_PROVIDER_ID && (type.sessionType.id === 'claude' || type.sessionType.chatSessionType === 'agent-host-claude'));
+	const session = await sessionsManagementService.createAndSendNewChatRequest(folder, {
+		query: newProjectGrillPrompt(name, brief),
+		title: `${name}: Project grill`,
+	}, {
+		providerId: claude?.providerId ?? LOCAL_AGENT_HOST_PROVIDER_ID,
+		sessionTypeId: claude?.sessionType.id ?? 'claude',
+		isolationMode: 'workspace',
+	}, CancellationToken.None);
+	if (!session) {
+		throw new Error('The local Agent Host did not start a Project grill.');
+	}
+	await sessionsService.openSession(session.resource);
+	return session.resource;
+}
+
 export async function startTaskDelegate(
 	sessionsManagementService: ISessionsManagementService,
 	sessionsService: ISessionsService,
@@ -65,6 +89,31 @@ export async function startTaskDelegate(
 	}, CancellationToken.None);
 	if (!session) {
 		throw new Error('The local Agent Host did not start a Task grill.');
+	}
+	await sessionsService.openSession(session.resource);
+	return session.resource;
+}
+
+export async function startModuleDelegate(
+	sessionsManagementService: ISessionsManagementService,
+	sessionsService: ISessionsService,
+	worktree: URI,
+	moduleTitle: string,
+	plan: IProjectPlan,
+	branch: string,
+): Promise<URI> {
+	const types = sessionsManagementService.getSessionTypesForFolder(worktree);
+	const claude = types.find(type => type.providerId === LOCAL_AGENT_HOST_PROVIDER_ID && (type.sessionType.id === 'claude' || type.sessionType.chatSessionType === 'agent-host-claude'));
+	const session = await sessionsManagementService.createAndSendNewChatRequest(worktree, {
+		query: moduleGrillPrompt(moduleTitle, plan),
+		title: moduleTitle,
+	}, {
+		providerId: claude?.providerId ?? LOCAL_AGENT_HOST_PROVIDER_ID,
+		sessionTypeId: claude?.sessionType.id ?? 'claude',
+		isolationMode: 'workspace',
+	}, CancellationToken.None);
+	if (!session) {
+		throw new Error('The local Agent Host did not start a Module grill.');
 	}
 	await sessionsService.openSession(session.resource);
 	return session.resource;

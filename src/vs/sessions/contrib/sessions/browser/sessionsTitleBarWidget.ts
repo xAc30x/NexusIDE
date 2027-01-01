@@ -194,6 +194,7 @@ const BLOCKED_DROPDOWN_MAX_WIDTH_RATIO = 0.9;
 export class SessionsTitleBarWidget extends BaseActionViewItem {
 
 	private _container: HTMLElement | undefined;
+	private _newProjectButton: HTMLButtonElement | undefined;
 	private readonly _dynamicDisposables = this._register(new DisposableStore());
 	private readonly _containerDisposables = this._register(new DisposableStore());
 
@@ -367,6 +368,8 @@ export class SessionsTitleBarWidget extends BaseActionViewItem {
 
 		// Initial render
 		this._render();
+		this._ensureNewProjectButton();
+		this._containerDisposables.add(disposableTimeout(() => this._ensureNewProjectButton(), 0));
 	}
 
 	override setFocusable(_focusable: boolean): void {
@@ -421,6 +424,7 @@ export class SessionsTitleBarWidget extends BaseActionViewItem {
 
 			// Skip re-render if state hasn't changed
 			if (this._lastRenderState === renderState) {
+				this._ensureNewProjectButton();
 				return;
 			}
 			this._lastRenderState = renderState;
@@ -454,6 +458,7 @@ export class SessionsTitleBarWidget extends BaseActionViewItem {
 			} else {
 				this._renderActiveSession(reminderCount);
 			}
+			this._ensureNewProjectButton();
 		} finally {
 			this._isRendering = false;
 		}
@@ -562,6 +567,39 @@ export class SessionsTitleBarWidget extends BaseActionViewItem {
 				this._toggleCommandCenterDropdown();
 			}
 		}));
+	}
+
+	private _ensureNewProjectButton(): void {
+		const container = this._container;
+		if (this._newProjectButton?.isConnected) {
+			return;
+		}
+		this._newProjectButton = undefined;
+		const host = container?.parentElement;
+		if (!container || !host) {
+			return;
+		}
+		// The workspace pill fills the command-center box and clips overflow, so
+		// the New Project control sits beside that box instead of inside it.
+		const item = $('li.action-item.agent-sessions-titlebar-new-project-host');
+		const button = $('button.agent-sessions-titlebar-new-project', {
+			type: 'button',
+			'aria-label': localize('nexus.agents.newProject', "New Project"),
+			title: localize('nexus.agents.newProject', "New Project"),
+		}) as HTMLButtonElement;
+		button.classList.add(...ThemeIcon.asClassNameArray(Codicon.add));
+		item.appendChild(button);
+		this._newProjectButton = button;
+		this._containerDisposables.add(addDisposableListener(button, EventType.CLICK, event => {
+			event.preventDefault();
+			event.stopPropagation();
+			void this.commandService.executeCommand('nexus.agents.newProject');
+		}));
+		this._containerDisposables.add(toDisposable(() => {
+			item.remove();
+			this._newProjectButton = undefined;
+		}));
+		host.insertBefore(item, container.nextSibling);
 	}
 
 	private _getCommandCenterTitle(): string | undefined {

@@ -55,6 +55,9 @@ dist
 .agents/skills/.local/
 .github/skills/.local/
 
+# Workspace-local NexusIDE debug logs stay off the board commit
+.nexuside/debug-logs/
+
 # Throwaway Code OSS dev profiles created by the launch skill
 .v[0-9]*/
 # Local agent validation evidence

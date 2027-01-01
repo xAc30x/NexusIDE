@@ -2406,7 +2406,7 @@ export class AgentHostProtocolClient extends Disposable implements IAgentConnect
 		await this._sendExtensionRequest(RemoveSessionArtifactExtensionMethod, { session: session.toString(), artifactId });
 	}
 
-	async requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, _token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {
+	async requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string; readonly kind?: 'edit' | 'completion' | 'boardDraft' }, _token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {
 		if (!supportsAgentHostInlineEdit(this._initializeResult.get())) {
 			return { error: 'This agent host does not support inline edit.' };
 		}

@@ -7,38 +7,30 @@ export type WorkspaceOpenAction =
 	| { readonly kind: 'leaveLayout' }
 	| { readonly kind: 'explainRestricted' }
 	| { readonly kind: 'openAgentsAndGrill'; readonly folderIndex: number }
-	| { readonly kind: 'resumeBoard' };
+	| { readonly kind: 'resumeBoard' }
+	| { readonly kind: 'needFolder' };
 
 export interface IFolderPlanPresence {
 	readonly hasPlan: boolean;
 }
 
 /**
- * Incomplete workspace (missing Project plan) auto-opens the Agents window and
- * Project grill. A present plan leaves layout alone. Restricted Mode never
- * auto-grills or writes a plan.
+ * Opening an existing folder never starts a Project grill. A new project starts
+ * from New Project. Restricted Mode never writes a plan.
  */
 export function decideEditorWorkspaceOpen(trusted: boolean, folders: readonly IFolderPlanPresence[]): WorkspaceOpenAction {
-	if (folders.length === 0) {
+	if (folders.length === 0 || trusted || folders.every(folder => folder.hasPlan)) {
 		return { kind: 'leaveLayout' };
 	}
-	const incomplete = folders.findIndex(folder => !folder.hasPlan);
-	if (incomplete < 0) {
-		return { kind: 'leaveLayout' };
-	}
-	if (!trusted) {
-		return { kind: 'explainRestricted' };
-	}
-	return { kind: 'openAgentsAndGrill', folderIndex: incomplete };
+	return { kind: 'explainRestricted' };
 }
 
 export function decideAgentsWindowOpen(trusted: boolean, folders: readonly IFolderPlanPresence[]): WorkspaceOpenAction {
 	if (folders.length === 0) {
-		return { kind: 'leaveLayout' };
+		return { kind: 'needFolder' };
 	}
-	const incomplete = folders.findIndex(folder => !folder.hasPlan);
-	if (incomplete >= 0) {
-		return trusted ? { kind: 'openAgentsAndGrill', folderIndex: incomplete } : { kind: 'explainRestricted' };
+	if (!trusted && folders.some(folder => !folder.hasPlan)) {
+		return { kind: 'explainRestricted' };
 	}
 	return { kind: 'resumeBoard' };
 }

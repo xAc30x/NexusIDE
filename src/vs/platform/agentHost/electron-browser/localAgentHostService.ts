@@ -551,7 +551,7 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		return this._requireClient().removeSessionArtifact(session, artifactId);
 	}
 
-	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {
+	requestInlineEdit(request: { readonly resource: string; readonly languageId?: string; readonly prompt: string; readonly kind?: 'edit' | 'completion' | 'boardDraft' }, token?: CancellationToken): Promise<{ readonly text?: string; readonly error?: string }> {
 		return this._requireClient().requestInlineEdit?.(request, token) ?? Promise.resolve({ error: 'This agent host does not support inline edit.' });
 	}
 

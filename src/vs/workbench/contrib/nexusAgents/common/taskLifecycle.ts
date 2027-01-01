@@ -9,11 +9,12 @@ export type TaskLifecycleEvent =
 	| { readonly kind: 'delegate' }
 	| { readonly kind: 'pullRequestOpened' }
 	| { readonly kind: 'pullRequestMerged' }
+	| { readonly kind: 'approveDone' }
 	| { readonly kind: 'stopped' }
 	| { readonly kind: 'pullRequestClosedUnmerged' };
 
 /**
- * Ready → In progress → Review (open PR) → Done (merged).
+ * Ready → In progress → Review (open PR) → Review with proposed Done (merged) → Done (user approves).
  * Stop or unmerged close returns the Task to Ready. The Task branch stays.
  */
 export function nextTaskState(current: TaskState, event: TaskLifecycleEvent): TaskState {
@@ -23,7 +24,9 @@ export function nextTaskState(current: TaskState, event: TaskLifecycleEvent): Ta
 		case 'pullRequestOpened':
 			return current === 'In progress' || current === 'Review' ? 'Review' : current;
 		case 'pullRequestMerged':
-			return current === 'Review' || current === 'In progress' ? 'Done' : current;
+			return current === 'Review' || current === 'In progress' ? 'Review' : current;
+		case 'approveDone':
+			return current === 'Review' ? 'Done' : current;
 		case 'stopped':
 		case 'pullRequestClosedUnmerged':
 			return current === 'Done' ? 'Done' : 'Ready';
@@ -36,6 +39,10 @@ export function nextTaskState(current: TaskState, event: TaskLifecycleEvent): Ta
 
 export function canDelegate(state: TaskState): boolean {
 	return state === 'Ready';
+}
+
+export function canApproveTaskDone(state: TaskState, proposedDone?: boolean): boolean {
+	return state === 'Review' && !!proposedDone;
 }
 
 export function canRestartProjectGrill(states: readonly TaskState[]): boolean {
@@ -61,4 +68,8 @@ export function syncTaskStateFromPullRequest(current: TaskState, pull: ITaskPull
 		return nextTaskState(current, { kind: 'stopped' });
 	}
 	return current;
+}
+
+export function proposedDoneFromPullRequest(pull: ITaskPullRequestSnapshot | undefined): boolean {
+	return !!pull?.merged;
 }
