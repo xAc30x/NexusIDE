@@ -71,6 +71,7 @@ import { agentModelConfigurationReportKey, type IAgentModelConfigurationReport }
 import { createCopilotModelConfigurationReport } from './copilotManagedModelConfiguration.js';
 import { ObservedTokenUsage } from './observedTokenUsage.js';
 import { collectAfterAgentThoughtCommands, runAfterAgentThoughtHooks } from './copilotAfterAgentThoughtCursorHooks.js';
+import { toCursorModelParams } from './copilotPluginConverters.js';
 import { collectPreCompactCommands, contextUsagePercent, runPreCompactHooks, toCursorPreCompactTrigger } from './copilotPreCompactCursorHooks.js';
 import { IAgentHostGitService, META_DIFF_BASE_BRANCH } from '../../common/agentHostGitService.js';
 import { stripRedundantCdPrefix } from '../../common/commandLineHelpers.js';
@@ -3789,6 +3790,7 @@ export class CopilotAgentSession extends Disposable {
 			return;
 		}
 		const model = this._lastSeenModelId ?? this._appliedModelSelection?.id ?? this._requestedModel?.id;
+		const modelParams = toCursorModelParams(this._appliedModelSelection ?? this._requestedModel);
 		const generationId = this.currentTurnId;
 		const transcriptPath = URI.joinPath(this._copilotHomeService.home, SESSION_STATE_DIRECTORY, this.sessionId, 'events.jsonl').fsPath;
 		await runAfterAgentThoughtHooks(commands, {
@@ -3799,6 +3801,7 @@ export class CopilotAgentSession extends Disposable {
 			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
 			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
 			...(model ? { model, model_id: model } : {}),
+			...(modelParams ? { model_params: modelParams } : {}),
 			...(generationId ? { generation_id: generationId } : {}),
 			transcript_path: transcriptPath,
 		});
