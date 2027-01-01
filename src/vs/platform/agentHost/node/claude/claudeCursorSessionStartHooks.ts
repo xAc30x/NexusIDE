@@ -20,6 +20,7 @@ export interface ICursorCompatHookCommand {
 	readonly command: string;
 	readonly cwd: string;
 	readonly matcher?: string;
+	readonly failClosed?: boolean;
 }
 
 export interface IClaudeCursorSessionStartInput {
