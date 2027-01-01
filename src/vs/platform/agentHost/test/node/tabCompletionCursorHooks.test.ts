@@ -61,6 +61,8 @@ suite('tabCompletionCursorHooks', () => {
 		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => JSON.stringify({ permission: 'allow' })), true);
 		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => JSON.stringify({ permission: 'deny' })), false);
 		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => { throw new Error('boom'); }), true);
+		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => ({ code: 2, stdout: '' })), false);
+		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => ({ code: 1, stdout: '' })), true);
 	});
 
 	test('runAfterTabFileEdit invokes commands and fail-opens', async () => {
