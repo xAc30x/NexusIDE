@@ -635,6 +635,18 @@ function cursorSessionEndReason(reason: SessionEndHookInput['reason']): string {
 }
 
 /**
+ * Copilot {@link SessionStartHookInput} → Cursor {@code sessionStart} stdin fields.
+ * {@code composer_mode} is omitted until the host surfaces chat mode on session start.
+ */
+function cursorSessionStartInput(input: SessionStartHookInput): object {
+	return {
+		...input,
+		session_id: input.sessionId,
+		is_background_agent: false,
+	};
+}
+
+/**
  * Copilot {@link SessionEndHookInput} → Cursor {@code sessionEnd} stdin fields.
  */
 function cursorSessionEndInput(input: SessionEndHookInput, sessionStartMs: number | undefined): object {
@@ -1324,9 +1336,10 @@ export function toSdkHooks(
 				await runSessionHookCommands(workspaceOpenCommands, input);
 			}
 			const contexts: string[] = [];
+			const sessionStartStdin = JSON.stringify(cursorSessionStartInput(input));
 			for (const cmd of startCommands ?? []) {
 				try {
-					const stdout = await executeSessionHookCommand(cmd, JSON.stringify(input));
+					const stdout = await executeSessionHookCommand(cmd, sessionStartStdin);
 					const context = cursorSessionStartAdditionalContext(stdout);
 					if (context) {
 						contexts.push(context);
