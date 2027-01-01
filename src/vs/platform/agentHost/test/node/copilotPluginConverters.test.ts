@@ -1895,6 +1895,67 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(parsed.composer_mode, 'ask');
 		});
 
+		test('SessionStart receives Cursor common stdin model', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-common-model-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-common-model-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)], undefined, { model: 'gpt-5' });
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+				source: 'startup',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { model: string; conversation_id: string };
+			assert.strictEqual(parsed.model, 'gpt-5');
+			assert.strictEqual(parsed.conversation_id, 'conv-model');
+		});
+
+		test('PreToolUse receives Cursor common stdin model', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-model-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-model-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { model: 'claude-sonnet' });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/model',
+				sessionId: 'conv-model',
+			}, { sessionId: 'conv-model' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as { model: string; hook_event_name: string };
+			assert.strictEqual(parsed.model, 'claude-sonnet');
+			assert.strictEqual(parsed.hook_event_name, 'preToolUse');
+		});
+
 		test('SessionStart receives Cursor common stdin fields', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
