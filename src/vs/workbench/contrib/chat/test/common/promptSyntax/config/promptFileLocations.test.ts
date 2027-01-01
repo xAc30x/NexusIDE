@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, CODEX_SKILLS_SOURCE_FOLDER, CODEX_USER_SKILLS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_HOOKS_FILE, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_HOOKS_FILE, CURSOR_USER_RULES_SOURCE_FOLDER, CURSOR_USER_SKILLS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_HOOK_FILE_PATHS, DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS, DEFAULT_PROMPT_SOURCE_FOLDERS, DEFAULT_SKILL_SOURCE_FOLDERS, getAgentFileExtensionForFolder, getCleanPromptName, getInstructionsFileExtensionForFolder, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, MDC_FILE_EXTENSION, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_HOOKS_FILE, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_RULES_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
+import { AGENTS_SOURCE_FOLDER, CLAUDE_AGENTS_SOURCE_FOLDER, CODEX_SKILLS_SOURCE_FOLDER, CODEX_USER_SKILLS_SOURCE_FOLDER, COPILOT_USER_AGENTS_SOURCE_FOLDER, CURSOR_AGENTS_SOURCE_FOLDER, CURSOR_COMMANDS_SOURCE_FOLDER, CURSOR_HOOKS_FILE, CURSOR_RULES_SOURCE_FOLDER, CURSOR_SKILLS_SOURCE_FOLDER, CURSOR_USER_AGENTS_SOURCE_FOLDER, CURSOR_USER_HOOKS_FILE, CURSOR_USER_RULES_SOURCE_FOLDER, CURSOR_USER_SKILLS_SOURCE_FOLDER, DEFAULT_AGENT_SOURCE_FOLDERS, DEFAULT_HOOK_FILE_PATHS, DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS, DEFAULT_PROMPT_SOURCE_FOLDERS, DEFAULT_SKILL_SOURCE_FOLDERS, getAgentFileExtensionForFolder, getCleanPromptName, getInstructionsCreateAgentHint, getInstructionsCreateFileName, getInstructionsCreateKind, getInstructionsFileExtensionForFolder, getPromptFileType, isPromptOrInstructionsFile, isSkillFilename, MDC_FILE_EXTENSION, NEXUS_AGENTS_SOURCE_FOLDER, NEXUS_COMMANDS_SOURCE_FOLDER, NEXUS_HOOKS_FILE, NEXUS_RULES_SOURCE_FOLDER, NEXUS_SKILLS_SOURCE_FOLDER, NEXUS_USER_AGENTS_SOURCE_FOLDER, NEXUS_USER_RULES_SOURCE_FOLDER, NEXUS_USER_SKILLS_SOURCE_FOLDER, PROMPT_DEFAULT_SOURCE_FOLDER } from '../../../../common/promptSyntax/config/promptFileLocations.js';
 import { PromptsType } from '../../../../common/promptSyntax/promptTypes.js';
 
 suite('promptFileLocations', function () {
@@ -16,6 +16,13 @@ suite('promptFileLocations', function () {
 		const paths = DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS.map(folder => folder.path);
 		assert.ok(paths.includes(CURSOR_USER_RULES_SOURCE_FOLDER));
 		assert.ok(paths.includes(NEXUS_USER_RULES_SOURCE_FOLDER));
+	});
+
+	test('default instruction folders prefer Cursor/NexusIDE project rules first', () => {
+		assert.deepStrictEqual(
+			DEFAULT_INSTRUCTIONS_SOURCE_FOLDERS.slice(0, 2).map(folder => folder.path),
+			[CURSOR_RULES_SOURCE_FOLDER, NEXUS_RULES_SOURCE_FOLDER],
+		);
 	});
 
 	suite('getInstructionsFileExtensionForFolder', () => {
@@ -31,6 +38,24 @@ suite('promptFileLocations', function () {
 
 		test('uses .instructions.md for Copilot instruction folders', () => {
 			assert.strictEqual(getInstructionsFileExtensionForFolder(URI.file('/workspace/.github/instructions')), '.instructions.md');
+		});
+	});
+
+	suite('getInstructionsCreateKind', () => {
+		test('reports cursor for Cursor/NexusIDE rules folders', () => {
+			assert.strictEqual(getInstructionsCreateKind(URI.file('/workspace/.cursor/rules')), 'cursor');
+			assert.strictEqual(getInstructionsCreateFileName(URI.file('/workspace/.cursor/rules'), 'style'), 'style.mdc');
+			assert.ok(getInstructionsCreateAgentHint(URI.file('/workspace/.cursor/rules'), 'style').includes('alwaysApply'));
+		});
+
+		test('reports claude for Claude rules folders', () => {
+			assert.strictEqual(getInstructionsCreateKind(URI.file('/workspace/.claude/rules')), 'claude');
+			assert.strictEqual(getInstructionsCreateFileName(URI.file('/workspace/.claude/rules'), 'style'), 'style.md');
+		});
+
+		test('reports default for Copilot instruction folders', () => {
+			assert.strictEqual(getInstructionsCreateKind(URI.file('/workspace/.github/instructions')), 'default');
+			assert.strictEqual(getInstructionsCreateFileName(URI.file('/workspace/.github/instructions'), 'style'), 'style.instructions.md');
 		});
 	});
 
