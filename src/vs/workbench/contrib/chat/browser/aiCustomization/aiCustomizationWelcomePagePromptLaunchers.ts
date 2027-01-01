@@ -78,9 +78,9 @@ export class PromptLaunchersAICustomizationWelcomePage extends Disposable implem
 		},
 		{
 			id: AICustomizationManagementSection.Instructions,
-			label: localize('instructions', "Instructions"),
+			label: localize('rules', "Rules"),
 			icon: instructionsIcon,
-			description: localize('instructionsDesc', "Define guidance that shapes how agents work. Apply it across a workspace or keep it in your user profile."),
+			description: localize('rulesDesc', "Cursor project and user rules under `.cursor/rules` (and `~/.cursor/rules`) with Always Apply or glob attach."),
 			promptType: PromptsType.instructions,
 		},
 		{
@@ -174,7 +174,7 @@ export class PromptLaunchersAICustomizationWelcomePage extends Disposable implem
 			title.textContent = localize('gettingStartedTitle', "Customize Your Agent");
 
 			const description = DOM.append(gettingStarted, $('p.welcome-prompts-input-helper'));
-			description.textContent = localize('gettingStartedDesc', "Describe your preferences and conventions to draft agents, skills, and instructions.");
+			description.textContent = localize('gettingStartedDesc', "Describe your preferences and conventions to draft agents, skills, and rules.");
 
 			const inputRow = DOM.append(gettingStarted, $('.welcome-prompts-input-row'));
 			this.inputRow = inputRow;
