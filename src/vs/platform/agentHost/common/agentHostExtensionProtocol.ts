@@ -286,6 +286,7 @@ export const requestTabCompletionParamsValidator = vObj({
 	prefix: vString(),
 	suffix: vString(),
 	workspaceFolder: vOptionalProp(vString()),
+	workspaceRoots: vOptionalProp(vArray(vString())),
 });
 
 export const requestTabCompletionResultValidator = vObj({
@@ -295,6 +296,7 @@ export const requestTabCompletionResultValidator = vObj({
 export const reportTabFileEditParamsValidator = vObj({
 	resource: vString(),
 	workspaceFolder: vOptionalProp(vString()),
+	workspaceRoots: vOptionalProp(vArray(vString())),
 	edits: vArray(vObj({
 		old_string: vString(),
 		new_string: vString(),

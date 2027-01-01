@@ -21,6 +21,21 @@ export interface INexusTabCompletionGateInput {
 
 export type NexusTabCompletionGateReason = 'disabled' | 'untrusted' | 'readonly' | undefined;
 
+/**
+ * Cursor Tab {@code workspace_roots}: the current file's folder first, then
+ * every other file-scheme workspace folder, without duplicates.
+ */
+export function cursorTabWorkspaceRoots(currentFolder: string | undefined, folders: readonly string[]): string[] {
+	const roots: string[] = [];
+	for (const folder of [currentFolder, ...folders]) {
+		const trimmed = folder?.trim();
+		if (trimmed && !roots.includes(trimmed)) {
+			roots.push(trimmed);
+		}
+	}
+	return roots;
+}
+
 export function nexusTabCompletionGateReason(input: INexusTabCompletionGateInput): NexusTabCompletionGateReason {
 	if (!input.enabled) {
 		return 'disabled';

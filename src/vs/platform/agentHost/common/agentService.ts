@@ -1067,11 +1067,12 @@ export interface IAgentService {
 	/** Removes a recorded artifact or reference, awaiting host metadata persistence, and resolves to the entry it removed, if any. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<ISessionArtifact | undefined>;
 	/** One-shot Tab ghost-text completion (prefix/suffix → insertText). */
-	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken, connectionKind?: string): Promise<{ readonly insertText?: string }>;
+	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string; readonly workspaceRoots?: readonly string[] }, token?: CancellationToken, connectionKind?: string): Promise<{ readonly insertText?: string }>;
 	/** Notify the host that Tab accepted an insert (Cursor afterTabFileEdit). */
 	reportTabFileEdit?(request: {
 		readonly resource: string;
 		readonly workspaceFolder?: string;
+		readonly workspaceRoots?: readonly string[];
 		readonly edits: readonly {
 			readonly old_string: string;
 			readonly new_string: string;
@@ -1540,11 +1541,12 @@ export interface IAgentConnection {
 	/** Requires the VS Code artifact removal capability advertised by initialize. */
 	removeSessionArtifact?(session: URI, artifactId: string): Promise<void>;
 	/** Requires the VS Code Tab completion capability advertised by initialize. */
-	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
+	requestTabCompletion?(request: { readonly resource: string; readonly languageId?: string; readonly prefix: string; readonly suffix: string; readonly workspaceFolder?: string; readonly workspaceRoots?: readonly string[] }, token?: CancellationToken): Promise<{ readonly insertText?: string }>;
 	/** Requires the VS Code Tab completion capability; fires Cursor afterTabFileEdit on the host. */
 	reportTabFileEdit?(request: {
 		readonly resource: string;
 		readonly workspaceFolder?: string;
+		readonly workspaceRoots?: readonly string[];
 		readonly edits: readonly {
 			readonly old_string: string;
 			readonly new_string: string;
