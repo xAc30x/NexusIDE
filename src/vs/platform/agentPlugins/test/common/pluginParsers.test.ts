@@ -1009,6 +1009,16 @@ suite('pluginParsers', () => {
 			assert.strictEqual(groups[0].commands[0].failClosed, true);
 		});
 
+		test('preserves Cursor loop_limit on stop commands', () => {
+			const groups = parse({
+				hooks: {
+					stop: [{ command: 'echo stop', loop_limit: 2 }, { command: 'echo uncapped', loop_limit: null }],
+				},
+			});
+			assert.strictEqual(groups[0].commands[0].loopLimit, 2);
+			assert.strictEqual(groups[0].commands[1].loopLimit, null);
+		});
+
 		test('preserves Cursor matcher on beforeShellExecution commands', () => {
 			const groups = parse({
 				hooks: {

@@ -53,6 +53,11 @@ export interface IParsedHookCommand {
 	 * command string. @see https://cursor.com/docs/hooks
 	 */
 	readonly matcher?: string;
+	/**
+	 * Cursor `loop_limit` for stop/subagentStop follow-ups. `null` means no cap.
+	 * @see https://cursor.com/docs/hooks
+	 */
+	readonly loopLimit?: number | null;
 	/** URI of the file this hook was defined in. */
 	readonly sourceUri?: URI;
 }
@@ -74,6 +79,7 @@ export namespace IParsedHookCommand {
 			&& a.timeout === b.timeout
 			&& a.failClosed === b.failClosed
 			&& a.matcher === b.matcher
+			&& a.loopLimit === b.loopLimit
 			&& isURLEquals(a.sourceUri, b.sourceUri);
 	}
 }
@@ -871,6 +877,7 @@ function normalizeHookCommand(raw: Record<string, unknown>): IParsedHookCommand 
 		...(timeout !== undefined && { timeout }),
 		...(raw.failClosed === true && { failClosed: true }),
 		...(typeof raw.matcher === 'string' && raw.matcher.length > 0 && { matcher: raw.matcher }),
+		...(raw.loop_limit === null || typeof raw.loop_limit === 'number' ? { loopLimit: raw.loop_limit as number | null } : {}),
 	};
 }
 
