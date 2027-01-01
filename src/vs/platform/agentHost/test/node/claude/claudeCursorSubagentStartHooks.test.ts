@@ -63,6 +63,72 @@ suite('claudeCursorSubagentStartHooks', () => {
 		});
 	});
 
+	test('collects subagentStart matcher from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-start-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-start-matcher-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { subagentStart: [{ command: '.cursor/hooks/guard.sh', matcher: 'Explore' }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorSubagentStartCommands(workspace, home),
+			[{ command: '.cursor/hooks/guard.sh', cwd: workspace, matcher: 'Explore' }],
+		);
+	});
+
+	test('runClaudeCursorSubagentStartHooks skips a matcher that misses subagent_type', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-start-matcher-skip-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		try {
+			assert.strictEqual(await runClaudeCursorSubagentStartHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'generalPurpose' }],
+				{
+					subagent_id: 'tool-1',
+					subagent_type: 'Explore',
+					task: 'Count files',
+					parent_conversation_id: 'sess-1',
+					tool_call_id: 'tool-1',
+					subagent_model: 'claude-sonnet',
+					is_parallel_worker: false,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'subagentStart',
+				},
+			), undefined);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorSubagentStartHooks runs a matcher that hits subagent_type', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-start-matcher-run-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'blocked by matcher'}));\n`);
+		try {
+			assert.deepStrictEqual(await runClaudeCursorSubagentStartHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'Explore' }],
+				{
+					subagent_id: 'tool-1',
+					subagent_type: 'Explore',
+					task: 'Count files',
+					parent_conversation_id: 'sess-1',
+					tool_call_id: 'tool-1',
+					subagent_model: 'claude-sonnet',
+					is_parallel_worker: false,
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'subagentStart',
+				},
+			), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'blocked by matcher',
+			});
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorSubagentStartHooks denies on Cursor permission deny and treats ask as deny', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-subagent-start-deny-'));
 		const denyPath = join(dir, 'deny.cjs');
