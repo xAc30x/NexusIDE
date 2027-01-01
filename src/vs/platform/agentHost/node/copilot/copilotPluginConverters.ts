@@ -1441,14 +1441,16 @@ export function toSdkHooks(
 					blocked = { decision: 'block', reason: output.reason };
 				}
 			}
-			if (stopCommands.length) {
+			// Cursor stop matcher is compared against the value `Stop`.
+			const matchedStop = filterHooksByMatcher(stopCommands, 'Stop');
+			if (matchedStop.length) {
 				const cursorStopInput = {
 					...input,
 					status: agentStopStatus(input.stopReason),
 					// SDK exposes re-entry via stopHookActive; Cursor loop_count is approximate here.
 					loop_count: input.stopHookActive ? 1 : 0,
 				};
-				const output = await runSessionHookCommands(stopCommands, cursorStopInput) as {
+				const output = await runSessionHookCommands(matchedStop, cursorStopInput) as {
 					followup_message?: unknown;
 					decision?: unknown;
 					reason?: unknown;

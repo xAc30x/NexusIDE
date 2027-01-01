@@ -1515,6 +1515,39 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('Stop matcher skips when value is not Stop', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'should not run' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'Stop',
+				commands: [{ command, matcher: 'SomethingElse' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'stop',
+				customization: stubHookCustomization('Stop'),
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.strictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), undefined);
+		});
+
+		test('Stop matcher runs for Stop', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'keep going' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'Stop',
+				commands: [{ command, matcher: 'Stop' }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'stop',
+				customization: stubHookCustomization('Stop'),
+			}]);
+			const input = { timestamp: new Date(0), workingDirectory: '/', sessionId: 'test', stopReason: 'end_turn' };
+
+			assert.deepStrictEqual(await hooks.onAgentStop!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'keep going',
+			});
+		});
+
 		test('Stop followup_message wins over AfterAgentResponse when both fire', async () => {
 			const response = echoJsonCmd({ decision: 'block', reason: 'from afterAgentResponse' });
 			const stop = echoJsonCmd({ followup_message: 'from stop' });
