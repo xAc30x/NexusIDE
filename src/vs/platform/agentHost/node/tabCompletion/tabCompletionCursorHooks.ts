@@ -8,6 +8,7 @@ import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { isWindows } from '../../../../base/common/platform.js';
+import product from '../../../product/common/product.js';
 
 type CursorTabHookName = 'beforeTabFileRead' | 'afterTabFileEdit';
 
@@ -110,6 +111,12 @@ export interface IBeforeTabFileReadInput {
 	readonly content: string;
 }
 
+/** Cursor common stdin fields available to Tab hooks outside an agent session. */
+export interface ICursorTabHookCommonInput {
+	readonly workspace_roots?: readonly string[];
+	readonly user_email?: string | null;
+}
+
 export interface IAfterTabFileEditInput {
 	readonly file_path: string;
 	readonly edits: readonly {
@@ -135,11 +142,12 @@ export async function allowBeforeTabFileRead(
 	commands: readonly CursorTabHookCommandInput[],
 	input: IBeforeTabFileReadInput,
 	runCommand: (command: string, stdin: string, cwd?: string) => Promise<string | { readonly code: number; readonly stdout: string }> = runShellCommandResult,
+	common?: ICursorTabHookCommonInput,
 ): Promise<boolean> {
 	if (!commands.length) {
 		return true;
 	}
-	const stdin = JSON.stringify(input);
+	const stdin = cursorTabHookStdin('beforeTabFileRead', input, common);
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
@@ -192,11 +200,12 @@ export async function runAfterTabFileEdit(
 	commands: readonly CursorTabHookCommandInput[],
 	input: IAfterTabFileEditInput,
 	runCommand: (command: string, stdin: string, cwd?: string) => Promise<string> = runShellCommand,
+	common?: ICursorTabHookCommonInput,
 ): Promise<void> {
 	if (!commands.length) {
 		return;
 	}
-	const stdin = JSON.stringify(input);
+	const stdin = cursorTabHookStdin('afterTabFileEdit', input, common);
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
@@ -206,6 +215,22 @@ export async function runAfterTabFileEdit(
 			// Fail-open: after hooks are non-blocking.
 		}
 	}
+}
+
+/**
+ * Tab runs outside an agent session, so stdin omits conversation, generation,
+ * model, and transcript fields. It still carries Cursor common fields that do
+ * not depend on a session.
+ */
+function cursorTabHookStdin(hookEventName: CursorTabHookName, input: object, common?: ICursorTabHookCommonInput): string {
+	const workspaceRoots = (common?.workspace_roots ?? []).map(root => root.trim()).filter(Boolean);
+	return JSON.stringify({
+		...input,
+		hook_event_name: hookEventName,
+		...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+		...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+		user_email: typeof common?.user_email === 'string' && common.user_email.trim() ? common.user_email : null,
+	});
 }
 
 function runShellCommandResult(command: string, stdin: string, cwd?: string): Promise<{ readonly code: number; readonly stdout: string }> {
