@@ -6,7 +6,8 @@
 import { DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { localize, localize2 } from '../../../../../nls.js';
-import { Action2, registerAction2 } from '../../../../../platform/actions/common/actions.js';
+import { Action2, MenuId, registerAction2 } from '../../../../../platform/actions/common/actions.js';
+import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { ServicesAccessor } from '../../../../../editor/browser/editorExtensions.js';
 import { ICodeEditorService } from '../../../../../editor/browser/services/codeEditorService.js';
@@ -14,6 +15,7 @@ import { ITextModel } from '../../../../../editor/common/model.js';
 import { EditOperation } from '../../../../../editor/common/core/editOperation.js';
 import { Range } from '../../../../../editor/common/core/range.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
+import { ResourceContextKey } from '../../../../common/contextkeys.js';
 import { ChatContextKeys } from '../../common/actions/chatContextKeys.js';
 import { CHAT_CATEGORY } from '../actions/chatActions.js';
 import { applyCursorRuleModeToContent, CursorRuleApplyMode, getCursorRuleApplyMode } from '../../common/promptSyntax/cursorRuleApplyMode.js';
@@ -26,6 +28,12 @@ export const SET_CURSOR_RULE_TYPE_COMMAND_ID = 'workbench.action.chat.setCursorR
 
 type ModePick = IQuickPickItem & { mode: CursorRuleApplyMode };
 
+const cursorRuleEditorWhen = ContextKeyExpr.or(
+	ResourceContextKey.Extension.isEqualTo('.mdc'),
+	ContextKeyExpr.regex(ResourceContextKey.Path.key, /[/\\]\.cursor[/\\]rules[/\\]/i),
+	ContextKeyExpr.regex(ResourceContextKey.Path.key, /[/\\]\.nexuside[/\\]rules[/\\]/i),
+);
+
 class SetCursorRuleTypeAction extends Action2 {
 	constructor() {
 		super({
@@ -34,6 +42,20 @@ class SetCursorRuleTypeAction extends Action2 {
 			f1: true,
 			precondition: ChatContextKeys.enabled,
 			category: CHAT_CATEGORY,
+			menu: [
+				{
+					id: MenuId.EditorTitle,
+					group: 'navigation',
+					order: 10,
+					when: ContextKeyExpr.and(ChatContextKeys.enabled, cursorRuleEditorWhen),
+				},
+				{
+					id: MenuId.EditorContext,
+					group: '1_modification',
+					order: 10,
+					when: ContextKeyExpr.and(ChatContextKeys.enabled, cursorRuleEditorWhen),
+				},
+			],
 		});
 	}
 

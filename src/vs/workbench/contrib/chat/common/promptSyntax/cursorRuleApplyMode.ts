@@ -22,6 +22,20 @@ export function getCursorRuleApplyMode(pattern: string | undefined, description:
 	return 'manual';
 }
 
+/** Cursor Settings → Rules type picker labels. */
+export function getCursorRuleApplyModeLabel(mode: CursorRuleApplyMode): string {
+	switch (mode) {
+		case 'always':
+			return 'Always Apply';
+		case 'auto':
+			return 'Auto Attached';
+		case 'agent':
+			return 'Agent Requested';
+		case 'manual':
+			return 'Manual';
+	}
+}
+
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
 
 /**
