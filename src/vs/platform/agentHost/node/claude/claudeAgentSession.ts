@@ -71,6 +71,7 @@ import { claudeCursorShellOutputFromToolResponse, collectClaudeCursorAfterShellE
 import { claudeCursorBeforeMcpDeny, claudeCursorMcpCallFromToolName, claudeCursorMcpToolInputString, collectClaudeCursorBeforeMcpExecutionCommands, runClaudeCursorBeforeMcpExecutionHooks } from './claudeCursorBeforeMcpExecutionHooks.js';
 import { claudeCursorMcpResultJson, collectClaudeCursorAfterMcpExecutionCommands, runClaudeCursorAfterMcpExecutionHooks } from './claudeCursorAfterMcpExecutionHooks.js';
 import { claudeCursorAfterFileEditEditsFromToolInput, claudeCursorAfterFileEditPathFromToolInput, claudeCursorResolveAfterFileEditPath, collectClaudeCursorAfterFileEditCommands, isClaudeFileEditTool, runClaudeCursorAfterFileEditHooks } from './claudeCursorAfterFileEditHooks.js';
+import { claudeCursorSubagentStartDeny, claudeCursorSubagentStartFieldsFromToolInput, collectClaudeCursorSubagentStartCommands, isClaudeCursorSubagentStartTool, runClaudeCursorSubagentStartHooks } from './claudeCursorSubagentStartHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -858,7 +859,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 				telemetry,
 				traceContext,
 				onUserPromptSubmit: prompt => this._onUserPromptSubmit(prompt),
-				onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, agentMergeRestrictedMcpServerNames),
+				onPreToolUse: (toolName, input, toolUseId) => this._onPreToolUse(toolName, input, agentMergeRestrictedMcpServerNames, toolUseId),
 				onPostToolUse: (toolName, input, response, durationMs) => this._onPostToolUse(toolName, input, response, durationMs),
 			},
 			ctx.transport,
@@ -989,7 +990,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 					telemetry,
 					traceContext,
 					onUserPromptSubmit: prompt => this._onUserPromptSubmit(prompt),
-					onPreToolUse: (toolName, input) => this._onPreToolUse(toolName, input, rebuildAgentMergeRestrictedMcpServerNames),
+					onPreToolUse: (toolName, input, toolUseId) => this._onPreToolUse(toolName, input, rebuildAgentMergeRestrictedMcpServerNames, toolUseId),
 					onPostToolUse: (toolName, input, response, durationMs) => this._onPostToolUse(toolName, input, response, durationMs),
 				},
 				rebuildTransport,
@@ -1366,7 +1367,7 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 	 * without `canUseTool`. Ignore-file denial has to live here so an
 	 * auto-approved Read/Write cannot skip `.cursorignore` / `.nexusignore`.
 	 */
-	private async _onPreToolUse(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>): Promise<SyncHookJSONOutput | undefined> {
+	private async _onPreToolUse(toolName: string, input: unknown, restrictedMcpServerNames: ReadonlySet<string>, toolUseId?: string): Promise<SyncHookJSONOutput | undefined> {
 		const workingDirectories = this.workingDirectories?.map(directory => directory.fsPath) ?? [];
 		const ignoreDeny = await claudeFileIgnorePreToolUse(workingDirectories, toolName, input);
 		if (ignoreDeny) {
@@ -1387,6 +1388,11 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 		if (mcpDeny) {
 			this._logService.warn(`[Claude:${this.sessionId}] Denying Cursor beforeMCPExecution: ${toolName}`);
 			return mcpDeny;
+		}
+		const subagentDeny = await this._runCursorSubagentStartHooks(toolName, input, toolUseId);
+		if (subagentDeny) {
+			this._logService.warn(`[Claude:${this.sessionId}] Denying Cursor subagentStart: ${toolName}`);
+			return subagentDeny;
 		}
 		return this._restrictAgentMergeGitHubTool(toolName, input, restrictedMcpServerNames);
 	}
@@ -1573,6 +1579,49 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			return denied ? claudeCursorBeforeMcpDeny(denied.permissionDecisionReason) : undefined;
 		} catch (err) {
 			this._logService.trace(`[Claude:${this.sessionId}] beforeMCPExecution failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+	}
+
+	private async _runCursorSubagentStartHooks(toolName: string, input: unknown, toolUseId?: string): Promise<SyncHookJSONOutput | undefined> {
+		if (!isClaudeCursorSubagentStartTool(toolName)) {
+			return undefined;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return undefined;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorSubagentStartCommands>>;
+		try {
+			commands = await collectClaudeCursorSubagentStartCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] subagentStart collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+		if (!commands.length) {
+			return undefined;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		const fields = claudeCursorSubagentStartFieldsFromToolInput(input, modelId ?? '', toolUseId);
+		try {
+			const denied = await runClaudeCursorSubagentStartHooks(commands, {
+				...fields,
+				parent_conversation_id: this.sessionId,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'subagentStart',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+			return denied ? claudeCursorSubagentStartDeny(denied.permissionDecisionReason) : undefined;
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] subagentStart failed: ${err instanceof Error ? err.message : String(err)}`);
 			return undefined;
 		}
 	}

@@ -385,6 +385,28 @@ suite('claudeSdkOptions / buildOptions plugins projection', () => {
 		assert.deepStrictEqual(seen, { toolName: 'Bash', response: 'hello\n', durationMs: 12 });
 	});
 
+	test('PreToolUse forwards tool_use_id to the host restriction', async () => {
+		let seenToolUseId: string | undefined;
+		const opts = await buildOptions({
+			...input(undefined),
+			onPreToolUse: (_toolName, _toolInput, toolUseId) => {
+				seenToolUseId = toolUseId;
+				return {};
+			},
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.PreToolUse?.[0].hooks[0];
+		await hook?.({
+			hook_event_name: 'PreToolUse',
+			tool_name: 'Task',
+			tool_input: { description: 'Count files', subagent_type: 'Explore' },
+			tool_use_id: 'tool-task',
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+		}, undefined, { signal: new AbortController().signal });
+		assert.strictEqual(seenToolUseId, 'tool-task');
+	});
+
 	test('PreToolUse awaits an async host restriction', async () => {
 		const opts = await buildOptions({
 			...input(undefined),
