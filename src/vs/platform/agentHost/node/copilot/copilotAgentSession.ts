@@ -3782,12 +3782,24 @@ export class CopilotAgentSession extends Disposable {
 		this.compactionTurnCorrelation.record(attemptId, turn?.id);
 	}
 
+	/** File-scheme workspace folders for Cursor {@code workspace_roots}, primary first. */
+	private _cursorHookWorkspaceRoots(): readonly string[] {
+		const roots: string[] = [];
+		for (const directory of [this._workingDirectory, ...this._appliedAdditionalDirectories]) {
+			if (directory?.scheme === Schemas.file && directory.fsPath && !roots.includes(directory.fsPath)) {
+				roots.push(directory.fsPath);
+			}
+		}
+		return roots;
+	}
+
 	/**
 	 * Fires Cursor `afterAgentThought` when a reasoning block finishes.
 	 * Observational only — no supported output fields (Cursor contract).
 	 */
 	private async _fireCursorAfterAgentThoughtHooks(thought: { readonly text: string; readonly duration_ms: number }): Promise<void> {
-		const workspaceFolder = this._workingDirectory?.scheme === Schemas.file ? this._workingDirectory.fsPath : undefined;
+		const workspaceRoots = this._cursorHookWorkspaceRoots();
+		const workspaceFolder = workspaceRoots[0];
 		let commands: Awaited<ReturnType<typeof collectAfterAgentThoughtCommands>>;
 		try {
 			commands = await collectAfterAgentThoughtCommands(workspaceFolder);
@@ -3808,7 +3820,7 @@ export class CopilotAgentSession extends Disposable {
 			conversation_id: this.sessionId,
 			hook_event_name: 'afterAgentThought',
 			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
-			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
+			...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
 			...(model ? { model, model_id: model } : {}),
 			...(modelParams ? { model_params: modelParams } : {}),
 			...(generationId ? { generation_id: generationId } : {}),
@@ -3822,7 +3834,8 @@ export class CopilotAgentSession extends Disposable {
 	 * only — never blocks or modifies compaction (Cursor contract).
 	 */
 	private async _fireCursorPreCompactHooks(e: SessionEventPayload<'session.compaction_start'>): Promise<void> {
-		const workspaceFolder = this._workingDirectory?.scheme === Schemas.file ? this._workingDirectory.fsPath : undefined;
+		const workspaceRoots = this._cursorHookWorkspaceRoots();
+		const workspaceFolder = workspaceRoots[0];
 		let commands: Awaited<ReturnType<typeof collectPreCompactCommands>>;
 		try {
 			commands = await collectPreCompactCommands(workspaceFolder);
@@ -3849,7 +3862,7 @@ export class CopilotAgentSession extends Disposable {
 			conversation_id: this.sessionId,
 			hook_event_name: 'preCompact',
 			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
-			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
+			...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
 			...(model ? { model, model_id: model } : {}),
 			...(modelParams ? { model_params: modelParams } : {}),
 			...(generationId ? { generation_id: generationId } : {}),
@@ -6680,6 +6693,7 @@ export class CopilotAgentSession extends Disposable {
 			getCursorHookResponseText: () => this._cursorHookResponseText,
 			getCursorHookUserEmail: () => this._cursorHookUserEmail,
 			getCursorHookCodeRemote: () => isCursorRemoteConnectionKind(this.currentTurnClientContext?.connectionKind ?? this._cursorHookConnectionKind),
+			getCursorHookWorkspaceRoots: () => this._cursorHookWorkspaceRoots(),
 			reportManagedSettingsActivity: activity => this._setManagedSettingsActivity(activity),
 			getLaunchSandboxConfig: (isResume, requestExtensions) => this._sandbox.getLaunchConfig(isResume, requestExtensions ? this._copilotHomeService.home : undefined),
 			applyLaunchSandbox: (session, isResume) => this._sandbox.applyLaunchConfig(session, isResume),

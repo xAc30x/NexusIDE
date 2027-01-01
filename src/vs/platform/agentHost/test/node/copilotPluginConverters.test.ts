@@ -2402,6 +2402,69 @@ suite('copilotPluginConverters', () => {
 			assert.deepStrictEqual(parsed.workspace_roots, ['/ws/common']);
 		});
 
+		test('SessionStart and workspaceOpen send every workspace root', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const startScript = `${dir}/vscode-test-workspace-roots-start-${stamp}.cjs`;
+			const openScript = `${dir}/vscode-test-workspace-roots-open-${stamp}.cjs`;
+			const startLog = `${dir}/vscode-test-workspace-roots-start-${stamp}.log`;
+			const openLog = `${dir}/vscode-test-workspace-roots-open-${stamp}.log`;
+			const writeStdin = (logPath: string) => `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`;
+			writeFileSync(startScript, writeStdin(startLog));
+			writeFileSync(openScript, writeStdin(openLog));
+			disposables.add(toDisposable(() => {
+				for (const path of [startScript, openScript, startLog, openLog]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([
+				makeHookGroup('WorkspaceOpen', `node ${openScript}`),
+				makeHookGroup('SessionStart', `node ${startScript}`),
+			], undefined, { workspaceRoots: ['/ws/primary', '/ws/extra'] });
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws/primary',
+				sessionId: 'conv-roots',
+				source: 'startup',
+			}, { sessionId: 'conv-roots' });
+			assert.deepStrictEqual((JSON.parse(readFileSync(openLog, 'utf8')) as { workspace_roots: string[] }).workspace_roots, ['/ws/primary', '/ws/extra']);
+			assert.deepStrictEqual((JSON.parse(readFileSync(startLog, 'utf8')) as { workspace_roots: string[] }).workspace_roots, ['/ws/primary', '/ws/extra']);
+		});
+
+		test('PreToolUse sends every workspace root on Cursor common stdin', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-pretool-workspace-roots-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-pretool-workspace-roots-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { workspaceRoots: ['/ws/primary', '/ws/extra'] });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws/primary',
+				sessionId: 'conv-roots',
+			}, { sessionId: 'conv-roots' });
+			assert.deepStrictEqual((JSON.parse(readFileSync(logPath, 'utf8')) as { workspace_roots: string[] }).workspace_roots, ['/ws/primary', '/ws/extra']);
+		});
+
 		test('SessionStart joins additional_context from multiple commands', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();

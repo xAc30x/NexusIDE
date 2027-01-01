@@ -400,6 +400,8 @@ export interface ICopilotSessionRuntime {
 	readonly getCursorHookUserEmail?: () => string | undefined;
 	/** Whether the current client connection is a remote workspace for Cursor {@code CURSOR_CODE_REMOTE}. */
 	readonly getCursorHookCodeRemote?: () => boolean | undefined;
+	/** Workspace folders for Cursor hook stdin {@code workspace_roots}, primary first. */
+	readonly getCursorHookWorkspaceRoots?: () => readonly string[] | undefined;
 	/** The sandbox policy to pass when the SDK session opens; `undefined` when the launch applies it another way. */
 	getLaunchSandboxConfig(isResume: boolean, requestExtensions?: boolean): SandboxConfig | undefined;
 	/** Applies the launch-time sandbox policy and diagnostics before the SDK session is attached. */
@@ -1966,6 +1968,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 					transcriptPath: joinPath(this._copilotHomeService.home, 'session-state', plan.sessionId, 'events.jsonl').fsPath,
 					userEmail: () => runtime.getCursorHookUserEmail?.(),
 					codeRemote: () => runtime.getCursorHookCodeRemote?.() === true,
+					workspaceRoots: () => runtime.getCursorHookWorkspaceRoots?.(),
 				}),
 			},
 			workingDirectory: await getCopilotRuntimeWorkingDirectory(plan),
