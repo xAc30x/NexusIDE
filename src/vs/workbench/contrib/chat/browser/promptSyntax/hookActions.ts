@@ -50,6 +50,19 @@ export const NEW_CURSOR_HOOK_COMMAND_ID = 'workbench.command.new.cursorHook';
 /** Cursor-shaped user hooks file (`~/.cursor/hooks.json`). */
 export const NEW_CURSOR_USER_HOOK_COMMAND_ID = 'workbench.command.new.cursorUserHook';
 
+/** Customizations → Hooks create prefers Cursor project/user hook commands. */
+export function getCursorHookCreateCommandId(isUser: boolean): string {
+	return isUser ? NEW_CURSOR_USER_HOOK_COMMAND_ID : NEW_CURSOR_HOOK_COMMAND_ID;
+}
+
+/** Optional args when Customizations (or other hosts) invoke New Cursor Hook commands. */
+export interface INewCursorHookOptions {
+	readonly workspaceFolder?: URI;
+	/** Skip the user location picker and create/open `~/.cursor/hooks.json`. */
+	readonly preferCursorDefault?: boolean;
+	readonly openEditor?: (resource: URI) => Promise<void>;
+}
+
 const CURSOR_HOOKS_STARTER = '{\n\t"version": 1,\n\t"hooks": {}\n}\n';
 
 interface IHookTypeQuickPickItem extends IQuickPickItem {
@@ -860,7 +873,7 @@ class NewCursorHookFileAction extends Action2 {
 		});
 	}
 
-	public override async run(accessor: ServicesAccessor): Promise<void> {
+	public override async run(accessor: ServicesAccessor, options?: INewCursorHookOptions): Promise<void> {
 		const workspaceService = accessor.get(IWorkspaceContextService);
 		const quickInputService = accessor.get(IQuickInputService);
 		const fileService = accessor.get(IFileService);
@@ -868,13 +881,17 @@ class NewCursorHookFileAction extends Action2 {
 		const notificationService = accessor.get(INotificationService);
 
 		const folders = workspaceService.getWorkspace().folders;
-		if (folders.length === 0) {
+		if (folders.length === 0 && !options?.workspaceFolder) {
 			notificationService.error(localize('commands.new.cursorHook.noFolder', "Please open a workspace folder to create Cursor hooks."));
 			return;
 		}
 
-		let workspaceRoot = folders[0].uri;
-		if (folders.length > 1) {
+		let workspaceRoot = options?.workspaceFolder ?? folders[0]?.uri;
+		if (!workspaceRoot) {
+			notificationService.error(localize('commands.new.cursorHook.noFolder', "Please open a workspace folder to create Cursor hooks."));
+			return;
+		}
+		if (!options?.workspaceFolder && folders.length > 1) {
 			type FolderPick = IQuickPickItem & { folder: URI };
 			const picks: FolderPick[] = folders.map(folder => ({
 				label: localize('commands.new.cursorHook.cursorFile', "{0}/.cursor/hooks.json", folder.name),
@@ -893,6 +910,11 @@ class NewCursorHookFileAction extends Action2 {
 		if (!(await fileService.exists(hookFileUri))) {
 			await fileService.createFolder(URI.joinPath(workspaceRoot, '.cursor'));
 			await fileService.writeFile(hookFileUri, VSBuffer.fromString(CURSOR_HOOKS_STARTER));
+		}
+
+		if (options?.openEditor) {
+			await options.openEditor(hookFileUri);
+			return;
 		}
 
 		await editorService.openEditor({
@@ -917,7 +939,7 @@ class NewCursorUserHookFileAction extends Action2 {
 		});
 	}
 
-	public override async run(accessor: ServicesAccessor): Promise<void> {
+	public override async run(accessor: ServicesAccessor, options?: INewCursorHookOptions): Promise<void> {
 		const pathService = accessor.get(IPathService);
 		const quickInputService = accessor.get(IQuickInputService);
 		const fileService = accessor.get(IFileService);
@@ -928,22 +950,32 @@ class NewCursorUserHookFileAction extends Action2 {
 		const nexusFile = URI.joinPath(userHome, '.nexuside', 'hooks.json');
 
 		type FilePick = IQuickPickItem & { file: URI; folder: URI };
-		const picks: FilePick[] = [
-			{
+		let picked: FilePick | undefined;
+		if (options?.preferCursorDefault) {
+			picked = {
 				label: localize('commands.new.cursorUserHook.cursorFile', "~/.cursor/hooks.json"),
 				description: localize('commands.new.cursorUserHook.cursorDefault', "Default"),
 				file: cursorFile,
 				folder: URI.joinPath(userHome, '.cursor'),
-			},
-			{
-				label: localize('commands.new.cursorUserHook.nexusFile', "~/.nexuside/hooks.json"),
-				file: nexusFile,
-				folder: URI.joinPath(userHome, '.nexuside'),
-			},
-		];
-		const picked = await quickInputService.pick(picks, {
-			placeHolder: localize('commands.new.cursorUserHook.location', "Select a location for the Cursor user hooks file"),
-		});
+			};
+		} else {
+			const picks: FilePick[] = [
+				{
+					label: localize('commands.new.cursorUserHook.cursorFile', "~/.cursor/hooks.json"),
+					description: localize('commands.new.cursorUserHook.cursorDefault', "Default"),
+					file: cursorFile,
+					folder: URI.joinPath(userHome, '.cursor'),
+				},
+				{
+					label: localize('commands.new.cursorUserHook.nexusFile', "~/.nexuside/hooks.json"),
+					file: nexusFile,
+					folder: URI.joinPath(userHome, '.nexuside'),
+				},
+			];
+			picked = await quickInputService.pick(picks, {
+				placeHolder: localize('commands.new.cursorUserHook.location', "Select a location for the Cursor user hooks file"),
+			});
+		}
 		if (!picked) {
 			return;
 		}
@@ -951,6 +983,11 @@ class NewCursorUserHookFileAction extends Action2 {
 		if (!(await fileService.exists(picked.file))) {
 			await fileService.createFolder(picked.folder);
 			await fileService.writeFile(picked.file, VSBuffer.fromString(CURSOR_HOOKS_STARTER));
+		}
+
+		if (options?.openEditor) {
+			await options.openEditor(picked.file);
+			return;
 		}
 
 		await editorService.openEditor({
