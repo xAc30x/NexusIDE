@@ -27,9 +27,63 @@ import { TestContextService } from '../../../../../test/common/workbenchTestServ
 import { IPathService } from '../../../../../services/path/common/pathService.js';
 import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
 import { getAgentFileExtensionForFolder, getPromptFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
-import { getCursorAgentCreateCommandId, getCursorSkillCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_COMMAND_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_INSTRUCTIONS_COMMAND_ID, NEW_PROMPT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { getCursorAgentCreateCommandId, getCursorSkillCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_COMMAND_COMMAND_ID, NEW_CURSOR_USER_COMMAND_COMMAND_ID, NEW_CURSOR_RULE_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_INSTRUCTIONS_COMMAND_ID, NEW_PROMPT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
 import { getTarget } from '../../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 import { PromptsType, Target } from '../../../common/promptSyntax/promptTypes.js';
+
+suite('New Cursor User Command', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const userHome = URI.file('/home/user');
+	const commandFileUri = URI.joinPath(userHome, '.cursor/commands/review.md');
+	const expectedContent = [
+		'<!-- Tip: Use /create-command in chat to generate content with agent assistance -->',
+		'',
+		'Write the slash-command prompt the agent should follow when /review is used.',
+	].join('\n');
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, commandFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, {
+			input: async () => ' review ',
+			pick: async (items: any) => items[0],
+		});
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(ILogService, new NullLogService());
+		instantiationService.stub(INotificationService, new TestNotificationService());
+		instantiationService.stub(IPathService, new TestPathService(userHome));
+		instantiationService.stub(ICommandService, {
+			executeCommand: async (id, args) => {
+				const command = CommandsRegistry.getCommand(id)!;
+				await instantiationService.invokeFunction(command.handler, args);
+			},
+		});
+		instantiationService.stub(IUserDataSyncEnablementService, {
+			isResourceEnablementConfigured: () => true,
+			isEnabled: () => false,
+		});
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('defaults to ~/.cursor/commands and writes plain .md command body', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), commandFileUri.toString());
+				openedContent = (await fileService.readFile(commandFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_USER_COMMAND_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedContent, expectedContent);
+	});
+});
 
 suite('New Cursor Command', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -85,6 +139,61 @@ suite('New Cursor Command', () => {
 
 		assert.strictEqual(openedContent, expectedContent);
 		assert.ok(CommandsRegistry.getCommand(NEW_PROMPT_COMMAND_ID));
+	});
+});
+
+suite('New Cursor Rule command', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const workspaceRoot = URI.file('/workspace');
+	const ruleFileUri = URI.joinPath(workspaceRoot, '.cursor/rules/style.mdc');
+	const expectedContent = [
+		'---',
+		'description: Describe what this rule covers',
+		'alwaysApply: true',
+		'globs: **/*.ts',
+		'---',
+		'',
+		'Provide project context and coding guidelines for the agent.',
+	].join('\n');
+
+	function setup() {
+		const instantiationService = store.add(new TestInstantiationService());
+		const fileService = createInMemoryFileService(store, ruleFileUri.scheme);
+		instantiationService.stub(IFileService, fileService);
+		instantiationService.stub(IQuickInputService, { input: async () => ' style ' });
+		instantiationService.stub(IEditorService, { activeTextEditorControl: undefined });
+		instantiationService.stub(ILogService, new NullLogService());
+		instantiationService.stub(INotificationService, new TestNotificationService());
+		instantiationService.stub(ICommandService, {
+			executeCommand: async (id, args) => {
+				const command = CommandsRegistry.getCommand(id)!;
+				await instantiationService.invokeFunction(command.handler, args);
+			},
+		});
+		instantiationService.stub(IUserDataSyncEnablementService, {
+			isResourceEnablementConfigured: () => true,
+			isEnabled: () => false,
+		});
+		instantiationService.stub(IWorkspaceContextService, new TestContextService(new Workspace('test', [toWorkspaceFolder(workspaceRoot)])));
+		store.add(registerNewPromptFileActions());
+		return { instantiationService, fileService };
+	}
+
+	test('defaults to .cursor/rules and writes Cursor .mdc frontmatter', async () => {
+		const { instantiationService, fileService } = setup();
+		let openedContent: string | undefined;
+		instantiationService.stub(IOpenerService, {
+			open: async resource => {
+				assert.strictEqual(resource.toString(), ruleFileUri.toString());
+				openedContent = (await fileService.readFile(ruleFileUri)).value.toString();
+				return true;
+			}
+		});
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_RULE_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler);
+
+		assert.strictEqual(openedContent, expectedContent);
 	});
 });
 
