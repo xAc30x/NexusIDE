@@ -671,14 +671,28 @@ function cursorSessionEndReason(reason: SessionEndHookInput['reason']): string {
 }
 
 /**
- * Copilot {@link SessionStartHookInput} → Cursor {@code sessionStart} stdin fields.
- * {@code composer_mode} is omitted until the host surfaces chat mode on session start.
+ * Maps Agent Host launch mode onto Cursor {@code sessionStart.composer_mode}.
+ * Ask is the builtin {@code vscode-ask} agent; Plan uses session mode {@code plan}.
  */
-function cursorSessionStartInput(input: SessionStartHookInput): object {
+export function toCursorComposerMode(agentName: string | undefined, sessionMode: string | undefined): 'ask' | 'plan' | 'agent' {
+	if (agentName === 'vscode-ask') {
+		return 'ask';
+	}
+	if (sessionMode === 'plan') {
+		return 'plan';
+	}
+	return 'agent';
+}
+
+/**
+ * Copilot {@link SessionStartHookInput} → Cursor {@code sessionStart} stdin fields.
+ */
+function cursorSessionStartInput(input: SessionStartHookInput, composerMode?: string): object {
 	return {
 		...input,
 		session_id: input.sessionId,
 		is_background_agent: false,
+		...(composerMode ? { composer_mode: composerMode } : {}),
 	};
 }
 
@@ -1044,6 +1058,9 @@ export function toSdkHooks(
 		readonly onPostToolUse: (input: PostToolUseHookInput) => Promise<PostToolUseHookOutput>;
 		readonly onPostToolUseFailure?: (input: PostToolUseFailureHookInput) => PostToolUseFailureHookOutput | undefined;
 		readonly onUserPromptSubmitted?: () => { readonly additionalContext: string } | undefined;
+	},
+	options?: {
+		readonly composerMode?: string;
 	},
 ): SessionHooks {
 	// Group all commands by SDK handler key
@@ -1418,7 +1435,7 @@ export function toSdkHooks(
 				await runSessionHookCommands(workspaceOpenCommands, input, 'workspaceOpen');
 			}
 			const contexts: string[] = [];
-			const sessionStartStdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionStartInput(input), 'sessionStart'));
+			const sessionStartStdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionStartInput(input, options?.composerMode), 'sessionStart'));
 			for (const cmd of startCommands ?? []) {
 				try {
 					const stdout = await executeSessionHookCommand(cmd, sessionStartStdin);

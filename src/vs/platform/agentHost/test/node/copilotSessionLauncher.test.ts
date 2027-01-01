@@ -1924,6 +1924,7 @@ suite('CopilotSessionLauncher BYOK proxy lifecycle', () => {
 		services.set(IAgentConfigurationService, {
 			_serviceBrand: undefined,
 			getRootValue: (_schema: unknown, key: string) => key === AgentHostByokModelsEnabledConfigKey ? byokModelsEnabled : undefined,
+			getChatEffectiveValue: () => undefined,
 		} as unknown as IAgentConfigurationService);
 		// The launcher's other dependencies are unused by the BYOK path and
 		// resolve to `undefined` under the non-strict InstantiationService.
@@ -4278,6 +4279,7 @@ suite('CopilotSessionLauncher resume config', () => {
 		services.set(IAgentConfigurationService, {
 			_serviceBrand: undefined,
 			getRootValue: (_schema: unknown, key: string) => values[key as keyof typeof values],
+			getChatEffectiveValue: () => undefined,
 		} as unknown as IAgentConfigurationService);
 		if (fileContents !== undefined) {
 			services.set(IFileService, upcastPartial<IFileService>({
