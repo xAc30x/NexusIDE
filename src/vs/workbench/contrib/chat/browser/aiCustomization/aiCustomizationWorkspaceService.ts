@@ -71,11 +71,11 @@ export class AICustomizationWorkspaceService implements IAICustomizationWorkspac
 		AICustomizationManagementSection.Canvases,
 		AICustomizationManagementSection.McpServers,
 		AICustomizationManagementSection.Skills,
+		AICustomizationManagementSection.Prompts,
 		AICustomizationManagementSection.Instructions,
 		AICustomizationManagementSection.Agents,
 		AICustomizationManagementSection.Hooks,
 		AICustomizationManagementSection.Tools,
-		AICustomizationManagementSection.Prompts,
 		AICustomizationManagementSection.HarnessSettings,
 	];
 
