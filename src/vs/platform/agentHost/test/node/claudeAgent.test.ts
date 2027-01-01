@@ -7312,6 +7312,82 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 
 		assert.strictEqual(await permission, false);
 	});
+
+	test('materialize fires Cursor sessionStart and adds additional_context to the prompt', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		// Script file, not `node -e`: Windows cmd.exe treats parentheses as grouping.
+		await fs.writeFile(`${workspace}/session-start-hook.cjs`, `process.stdout.write(JSON.stringify({additional_context:'Claude start',env:{SESSION_FLAG:'1'}}));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-id')),
+		});
+		const deadline = Date.now() + 10000;
+		while (!session.cursorSessionStartEnv && Date.now() < deadline) {
+			await timeout(10);
+		}
+
+		const submit = sdk.capturedStartupOptions[0]?.hooks?.UserPromptSubmit?.[0]?.hooks?.[0];
+		assert.ok(submit);
+		const output = await submit({} as never, undefined, { signal: new AbortController().signal });
+		assert.deepStrictEqual({
+			context: (output as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext,
+			env: session.cursorSessionStartEnv,
+		}, {
+			context: 'Claude start',
+			env: { SESSION_FLAG: '1' },
+		});
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {

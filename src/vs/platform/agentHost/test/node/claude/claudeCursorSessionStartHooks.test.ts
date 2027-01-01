@@ -1,0 +1,72 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import { join } from '../../../../../base/common/path.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import {
+	collectClaudeCursorSessionStartCommands,
+	runClaudeCursorSessionStartHooks,
+} from '../../../node/claude/claudeCursorSessionStartHooks.js';
+
+suite('claudeCursorSessionStartHooks', () => {
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('collects sessionStart from every workspace root and user hooks.json', async () => {
+		const first = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-a-'));
+		const second = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-b-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-start-home-'));
+		await fs.mkdir(join(first, '.cursor'), { recursive: true });
+		await fs.mkdir(join(second, '.nexuside'), { recursive: true });
+		await fs.mkdir(join(home, '.cursor'), { recursive: true });
+		await fs.writeFile(join(first, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { sessionStart: [{ command: '.cursor/hooks/start-a.sh' }] },
+		}), 'utf8');
+		await fs.writeFile(join(second, '.nexuside', 'hooks.json'), JSON.stringify({
+			hooks: { sessionStart: [{ command: '.nexuside/hooks/start-b.sh' }] },
+		}), 'utf8');
+		await fs.writeFile(join(home, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { sessionStart: [{ command: '~/.cursor/hooks/user-start.sh' }] },
+		}), 'utf8');
+
+		assert.deepStrictEqual(
+			await collectClaudeCursorSessionStartCommands([first, second], home),
+			[
+				{ command: '.cursor/hooks/start-a.sh', cwd: first },
+				{ command: '.nexuside/hooks/start-b.sh', cwd: second },
+				{ command: '~/.cursor/hooks/user-start.sh', cwd: join(home, '.cursor') },
+			],
+		);
+	});
+
+	test('runClaudeCursorSessionStartHooks keeps additional_context and env and fails open', async () => {
+		const result = await runClaudeCursorSessionStartHooks(
+			['keep', 'boom', 'also'],
+			{
+				session_id: 'sess-1',
+				is_background_agent: false,
+				composer_mode: 'agent',
+				conversation_id: 'sess-1',
+				hook_event_name: 'sessionStart',
+			},
+			async command => {
+				if (command === 'boom') {
+					throw new Error('boom');
+				}
+				if (command === 'keep') {
+					return JSON.stringify({ additional_context: 'From start.', env: { SESSION_FLAG: '1', SKIP: 2 } });
+				}
+				return JSON.stringify({ additionalContext: 'Second.' });
+			},
+		);
+		assert.deepStrictEqual(result, {
+			additionalContext: 'From start.\n\nSecond.',
+			env: { SESSION_FLAG: '1' },
+		});
+	});
+});
