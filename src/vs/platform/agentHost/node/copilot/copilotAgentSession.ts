@@ -60,7 +60,7 @@ import { getCopilotBrowserSandboxNetworkRestrictions } from './copilotSandboxPol
 import { AgentHostAssistedApprovalInstructionsConfigKey, AgentHostAutoApprovePolicyRestrictedConfigKey, AgentHostGlobalAutoApproveEnabledConfigKey, AgentHostAutoReplyAnswer, AgentHostAutoReplyEnabledConfigKey, AgentHostComputerUseEnabledConfigKey, AgentHostDisableRepoInfoTelemetryConfigKey, AgentHostExtensionPermissionApprovalsConfigKey, AgentHostMcpConnectorsEnabledConfigKey, AgentHostMcpSkillsServerApprovalsConfigKey, AgentHostMcpSamplingAllowedServersConfigKey, AgentHostMcpToolRoutingEnabledConfigKey, platformRootSchema, platformSessionSchema, type IAgentHostWorkspaceTrust } from '../../common/agentHostSchema.js';
 import { copilotConnectorServers, reconcileCopilotConnectors, type ICopilotConnectorServer, type ICopilotConnectorServers } from './copilotConnectors.js';
 import { copilotConnectorsScope } from '../../../github/common/connectors/connectors.js';
-import { createUnknownAgentHostClientTelemetryContext, type IAgentHostClientTelemetryContext, type IAgentProviderSendStageRecorder } from '../../common/agentHostTelemetry.js';
+import { AgentHostClientConnectionKind, createUnknownAgentHostClientTelemetryContext, type IAgentHostClientTelemetryContext, type IAgentProviderSendStageRecorder } from '../../common/agentHostTelemetry.js';
 import { measureAgentProviderOperation } from '../../common/agentHostProviderTiming.js';
 import type { AgentMessageProvenance } from '../../common/agentMessageProvenance.js';
 import { type AgentCanvasDefinitionSnapshot, AgentSession, type IAgentChatOwnerRef, type IAgentExtensionInfo, type IAgentManagedPluginRetryEntry, COPILOT_CLI_AGENT_PROVIDER_ID, AgentSignal, AgentWorkingDirectoryChangedError, AuthenticateParams, IMcpNotification, subagentChatTitle, type AgentCanvasExtensionSource, type AgentCanvasOpenFailure, type AgentExtensionStatus, type AgentSubagentTaskModelSource, type AgentTurnProviderCallState, type IAgentCanvasCloseRequest, type IAgentCanvasOpenRequest, type AgentCanvasOpenAnswer, type AgentCanvasOpenResult, AgentExtensionConsentOption, type IAgentExtensionConsentRequest, type IAgentPendingMessageSender, type IAgentPermissionResponseContext, type IAgentTelemetryContext, type IAgentToolPendingConfirmationSignal, type IAgentTurnDiagnosticSnapshot, type IAgentTurnTokenUsage } from '../../common/agent.js';
@@ -71,7 +71,7 @@ import { agentModelConfigurationReportKey, type IAgentModelConfigurationReport }
 import { createCopilotModelConfigurationReport } from './copilotManagedModelConfiguration.js';
 import { ObservedTokenUsage } from './observedTokenUsage.js';
 import { collectAfterAgentThoughtCommands, runAfterAgentThoughtHooks } from './copilotAfterAgentThoughtCursorHooks.js';
-import { toCursorModelParams } from './copilotPluginConverters.js';
+import { isCursorRemoteConnectionKind, toCursorModelParams } from './copilotPluginConverters.js';
 import { collectPreCompactCommands, contextUsagePercent, runPreCompactHooks, toCursorPreCompactTrigger } from './copilotPreCompactCursorHooks.js';
 import { IAgentHostGitService, META_DIFF_BASE_BRANCH } from '../../common/agentHostGitService.js';
 import { stripRedundantCdPrefix } from '../../common/commandLineHelpers.js';
@@ -2138,6 +2138,8 @@ export class CopilotAgentSession extends Disposable {
 	private _cursorHookResponseText = '';
 	/** GitHub account email for Cursor hook stdin {@code user_email}. */
 	private _cursorHookUserEmail: string | undefined;
+	/** Last seen client connection kind for Cursor {@code CURSOR_CODE_REMOTE}. */
+	private _cursorHookConnectionKind: AgentHostClientConnectionKind | undefined;
 	/**
 	 * Latest session-wide nano-AIU total reported by the SDK's usage metrics
 	 * (`rpc.usage.getMetrics`), which is authoritative for what the session as a
@@ -4023,6 +4025,7 @@ export class CopilotAgentSession extends Disposable {
 			toolSearchActive: this._isToolSearchActive(),
 			configuredServerCount: new Set([...this._getConfiguredMcpRoutingServers().keys(), ...this._copilotConnectorServers.keys()]).size,
 		}, this._telemetryService);
+		this._cursorHookConnectionKind = clientContext.connectionKind;
 		this._currentTurn.value = new CopilotTurn(turnId, this._nextTurnOrdinal++, senderClientId, clientContext, this._getTelemetryContext(), providerInitiated, mcpUsage);
 		this.turnInteractionCorrelation.startTurn(turnId);
 		this._beginLocalModelTurn(turnId);
@@ -6673,6 +6676,7 @@ export class CopilotAgentSession extends Disposable {
 			getCursorHookGenerationId: () => this.currentTurnId,
 			getCursorHookResponseText: () => this._cursorHookResponseText,
 			getCursorHookUserEmail: () => this._cursorHookUserEmail,
+			getCursorHookCodeRemote: () => isCursorRemoteConnectionKind(this.currentTurnClientContext?.connectionKind ?? this._cursorHookConnectionKind),
 			reportManagedSettingsActivity: activity => this._setManagedSettingsActivity(activity),
 			getLaunchSandboxConfig: (isResume, requestExtensions) => this._sandbox.getLaunchConfig(isResume, requestExtensions ? this._copilotHomeService.home : undefined),
 			applyLaunchSandbox: (session, isResume) => this._sandbox.applyLaunchConfig(session, isResume),

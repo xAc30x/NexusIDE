@@ -15,7 +15,7 @@ import { FileService } from '../../../files/common/fileService.js';
 import { createInMemoryFileService } from '../../../files/test/common/inMemoryFileService.js';
 import { IMcpServerConfiguration, McpServerType } from '../../../mcp/common/mcpPlatformTypes.js';
 import { toCopilotMcpServerConfiguration } from '../../../mcp/common/mcpCopilotConfiguration.js';
-import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toCursorComposerMode, toCursorModelParams, toSdkInstructionDirectories, toSdkMcpServers, toSdkCustomAgents, toSdkSessionCustomAgents, toSdkSkillDirectories, findRelocatedAgentName, parsedPluginsEqual, toSdkHooks, type IPluginAgentsForSdk } from '../../node/copilot/copilotPluginConverters.js';
+import { getSdkCustomAgentName, isCursorRemoteConnectionKind, mapCopilotCustomAgentTools, toCursorComposerMode, toCursorModelParams, toSdkInstructionDirectories, toSdkMcpServers, toSdkCustomAgents, toSdkSessionCustomAgents, toSdkSkillDirectories, findRelocatedAgentName, parsedPluginsEqual, toSdkHooks, type IPluginAgentsForSdk } from '../../node/copilot/copilotPluginConverters.js';
 import { PluginFormat, toParsedAgent, type IMcpServerDefinition, type INamedPluginResource, type IParsedHookGroup, type IParsedPlugin, type IParsedSkill } from '../../../agentPlugins/common/pluginParsers.js';
 import { CustomizationType, McpServerStatus, type HookCustomization, type McpServerCustomization, type SkillCustomization } from '../../common/state/protocol/state.js';
 
@@ -2492,6 +2492,60 @@ suite('copilotPluginConverters', () => {
 			const scriptPath = `${dir}/vscode-test-cursor-user-email-env-null-${stamp}.cjs`;
 			const logPath = `${dir}/vscode-test-cursor-user-email-env-null-${stamp}.log`;
 			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_USER_EMAIL') ? 'set' : 'unset');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)]);
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'unset');
+		});
+
+		test('maps remote Agent Host connections onto Cursor remote workspaces', () => {
+			assert.strictEqual(isCursorRemoteConnectionKind('ssh'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('wsl'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('dev_container'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('remote_extension_host'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('dev_tunnel'), true);
+			assert.strictEqual(isCursorRemoteConnectionKind('local'), false);
+			assert.strictEqual(isCursorRemoteConnectionKind(undefined), false);
+		});
+
+		test('Hook processes receive CURSOR_CODE_REMOTE in a remote workspace', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-code-remote-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-code-remote-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_CODE_REMOTE || '');\n`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', `node ${scriptPath}`)], undefined, { codeRemote: true });
+			await hooks.onPreToolUse!({
+				toolName: 'view',
+				toolArgs: { path: 'a.ts' },
+				timestamp: new Date(0),
+				workingDirectory: '/ws',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.strictEqual(readFileSync(logPath, 'utf8'), 'true');
+		});
+
+		test('Hook processes omit CURSOR_CODE_REMOTE for a local workspace', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-cursor-code-remote-local-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-cursor-code-remote-local-${stamp}.log`;
+			writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, Object.prototype.hasOwnProperty.call(process.env, 'CURSOR_CODE_REMOTE') ? 'set' : 'unset');\n`);
 			disposables.add(toDisposable(() => {
 				for (const path of [scriptPath, logPath]) {
 					try { unlinkSync(path); } catch { /* ignore */ }
