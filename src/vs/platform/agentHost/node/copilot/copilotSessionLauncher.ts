@@ -1953,6 +1953,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 					),
 					model: () => runtime.getCursorHookModel?.() ?? model?.id,
 					generationId: () => runtime.getCursorHookGenerationId?.(),
+					transcriptPath: joinPath(this._copilotHomeService.home, 'session-state', plan.sessionId, 'events.jsonl').fsPath,
 				}),
 			},
 			workingDirectory: await getCopilotRuntimeWorkingDirectory(plan),
