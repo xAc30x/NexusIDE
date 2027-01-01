@@ -428,6 +428,25 @@ function cursorTranscriptPathEnvFromStdin(stdin?: string): Record<string, string
 }
 
 /**
+ * Cursor injects {@code CURSOR_USER_EMAIL} when the authenticated user email is available.
+ * SessionHooks already carry that email as stdin {@code user_email}.
+ */
+function cursorUserEmailEnvFromStdin(stdin?: string): Record<string, string> | undefined {
+	if (!stdin?.trim()) {
+		return undefined;
+	}
+	try {
+		const parsed = JSON.parse(stdin) as { user_email?: unknown };
+		if (typeof parsed.user_email === 'string' && parsed.user_email.trim()) {
+			return { CURSOR_USER_EMAIL: parsed.user_email };
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return undefined;
+}
+
+/**
  * Cursor always injects {@code CURSOR_VERSION} for hook processes.
  * NexusIDE uses the product version string (Cursor-compatible env name).
  */
@@ -544,8 +563,8 @@ function executeHookCommandResult(
 
 		const child = spawn(shell, shellArgs, {
 			cwd,
-			// Cursor project dir → transcript path → sessionStart env → CURSOR_VERSION → per-command env (last wins).
-			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...sessionEnv, ...cursorVersionEnv(), ...hook.env },
+			// Cursor project dir → transcript path → user email → sessionStart env → CURSOR_VERSION → per-command env (last wins).
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...sessionEnv, ...cursorVersionEnv(), ...hook.env },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout,
 		});
