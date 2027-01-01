@@ -19,6 +19,7 @@ import { ActionType } from '../../common/state/sessionActions.js';
 import { DeferredPromise } from '../../../../base/common/async.js';
 import { ClaudePromptQueue, IPendingSdkMessage } from './claudePromptQueue.js';
 import { ClaudeSdkMessageRouter } from './claudeSdkMessageRouter.js';
+import { ClaudeCursorThoughtTracker, type IClaudeCursorThoughtComplete } from './claudeCursorAfterAgentThoughtHooks.js';
 import type { SubagentRegistry } from './claudeSubagentRegistry.js';
 import type { SessionClientToolsModel } from './clientTools/claudeSessionClientToolsModel.js';
 
@@ -247,6 +248,12 @@ export class ClaudeSdkPipeline extends Disposable {
 	 *     a steering entry to the SDK.
 	 */
 	readonly onDidProduceSignal: Event<AgentSignal> = this._onDidProduceSignal.event;
+
+	private readonly _onDidCompleteThought = this._register(new Emitter<IClaudeCursorThoughtComplete>());
+	/** Cursor `afterAgentThought`: a Claude thinking block finished. */
+	readonly onDidCompleteThought: Event<IClaudeCursorThoughtComplete> = this._onDidCompleteThought.event;
+
+	private readonly _thoughtTracker = new ClaudeCursorThoughtTracker();
 
 	private readonly _router: ClaudeSdkMessageRouter;
 
@@ -725,6 +732,14 @@ export class ClaudeSdkPipeline extends Disposable {
 					});
 				} catch (handlerErr) {
 					this._logService.warn(`[ClaudeSdkPipeline:${this.sessionId}] router threw, skipping: ${handlerErr}`);
+				}
+				try {
+					const thought = this._thoughtTracker.observe(message);
+					if (thought && turnId !== undefined) {
+						this._onDidCompleteThought.fire(thought);
+					}
+				} catch (thoughtErr) {
+					this._logService.warn(`[ClaudeSdkPipeline:${this.sessionId}] afterAgentThought tracker threw, skipping: ${thoughtErr}`);
 				}
 				if (message.type === 'result' && !signal.aborted && !this._needsRebind && this._query === query) {
 					const consumedUuids = message.user_message_uuids ?? (message.user_message_uuid ? [message.user_message_uuid] : undefined);
