@@ -662,9 +662,28 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			hook_event_name: 'sessionStart',
 			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
 			...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+			user_email: await this._resolveCursorSessionStartUserEmail(),
 		});
+
 		this._cursorSessionStartContext = result.additionalContext;
 		this._cursorSessionStartEnv = result.env;
+	}
+
+	private async _resolveCursorSessionStartUserEmail(): Promise<string | null> {
+		const resource = this._gitHubEndpointService.getCopilotResource();
+		const token = this._authenticationService.getAuthToken({
+			resource: resource.resource,
+			scopes: resource.scopes_supported,
+		});
+		if (!token) {
+			return null;
+		}
+		try {
+			const email = await this._copilotApiService.resolveUserEmail?.(token);
+			return typeof email === 'string' && email.trim() ? email.trim() : null;
+		} catch {
+			return null;
+		}
 	}
 
 	private _cursorSessionStartWorkspaceRoots(): string[] {

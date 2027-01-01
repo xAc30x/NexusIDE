@@ -439,6 +439,7 @@ class FakeCopilotApiService implements ICopilotApiService {
 	utilityChatCompletion(): Promise<never> { throw new Error('not used in ClaudeAgent tests'); }
 	resolveRestrictedTelemetryContext() { return Promise.resolve({ restrictedTelemetryEnabled: false, trackingId: undefined, telemetryEndpoint: undefined }); }
 	resolveApiEndpoint() { return Promise.resolve('https://api.githubcopilot.com'); }
+	resolveUserEmail?: (githubToken: string) => Promise<string | undefined>;
 }
 
 const FakeProductService: IProductService = {
@@ -7387,6 +7388,88 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			context: 'Claude start',
 			env: { SESSION_FLAG: '1' },
 		});
+	});
+
+	test('materialize sends GitHub user_email on Cursor sessionStart stdin', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-session-start-email-`);
+		const stdinPath = `${workspace}/session-start-stdin.json`;
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		// Script file, not `node -e`: Windows cmd.exe treats parentheses as grouping.
+		await fs.writeFile(`${workspace}/session-start-stdin-hook.cjs`, [
+			`let d = '';`,
+			`process.stdin.on('data', chunk => { d += chunk; });`,
+			`process.stdin.on('end', () => { require('fs').writeFileSync('session-start-stdin.json', d); });`,
+			``,
+		].join('\n'));
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { sessionStart: [{ command: 'node session-start-stdin-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const api = new FakeCopilotApiService();
+		api.resolveUserEmail = async token => token === 'tok' ? 'dev@example.com' : undefined;
+		const auth = disposables.add(new FakeAgentHostAuthenticationService());
+		const endpoints = createTestGitHubEndpointService();
+		auth.setToken(endpoints.getCopilotResource().resource, 'tok');
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, api],
+			[IAgentHostAuthenticationService, auth],
+			[IAgentHostGitHubEndpointService, endpoints],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'session-start-email-id',
+			URI.parse(buildDefaultChatUri('claude:/session-start-email-id')),
+			fixedChatOwnerRef(URI.parse('claude:/session-start-email-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/session-start-email-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/session-start-email-id')),
+		});
+		const deadline = Date.now() + 10000;
+		let stdin: { user_email?: string | null } | undefined;
+		while (!stdin && Date.now() < deadline) {
+			try {
+				stdin = JSON.parse(await fs.readFile(stdinPath, 'utf8'));
+			} catch {
+				await timeout(10);
+			}
+		}
+		assert.strictEqual(stdin?.user_email, 'dev@example.com');
 	});
 });
 
