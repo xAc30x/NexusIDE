@@ -420,6 +420,29 @@ function cursorVersionEnv(): Record<string, string> | undefined {
 }
 
 /**
+ * Cursor common hook stdin fields that Agent Host can populate today.
+ * {@code generation_id}, {@code model}, {@code user_email}, and
+ * {@code transcript_path} stay omitted until the host surfaces them.
+ */
+function withCursorCommonHookStdin(input: unknown, hookEventName: string): unknown {
+	if (!input || typeof input !== 'object' || Array.isArray(input)) {
+		return input;
+	}
+	const base = input as Record<string, unknown>;
+	const sessionId = typeof base.sessionId === 'string' ? base.sessionId
+		: typeof base.session_id === 'string' ? base.session_id
+			: undefined;
+	const workingDirectory = typeof base.workingDirectory === 'string' ? base.workingDirectory : undefined;
+	return {
+		...base,
+		...(sessionId ? { conversation_id: typeof base.conversation_id === 'string' ? base.conversation_id : sessionId } : {}),
+		hook_event_name: hookEventName,
+		...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+		...(workingDirectory ? { workspace_roots: Array.isArray(base.workspace_roots) ? base.workspace_roots : [workingDirectory] } : {}),
+	};
+}
+
+/**
  * Executes a hook command as a shell process and returns exit code + streams.
  * Rejects only on spawn/OS errors (not on non-zero exit).
  */
@@ -500,7 +523,7 @@ async function runBeforeSubmitPromptCommands(
 	sessionEnv?: Readonly<Record<string, string>>,
 ): Promise<{ readonly decision: 'block'; readonly reason?: string } | undefined> {
 	// Cursor stdin shape; keep SDK fields for native Copilot hooks.
-	const stdin = JSON.stringify({ ...input, attachments: [] });
+	const stdin = JSON.stringify(withCursorCommonHookStdin({ ...input, attachments: [] }, 'beforeSubmitPrompt'));
 	for (const cmd of commands) {
 		try {
 			const result = await executeHookCommandResult(cmd, stdin, sessionEnv);
@@ -543,11 +566,12 @@ async function runHookCommands(
 	commands: readonly IParsedHookCommand[] | undefined,
 	input: unknown,
 	sessionEnv?: Readonly<Record<string, string>>,
+	hookEventName?: string,
 ): Promise<object | undefined> {
 	if (!commands) {
 		return undefined;
 	}
-	const stdin = JSON.stringify(input);
+	const stdin = JSON.stringify(hookEventName ? withCursorCommonHookStdin(input, hookEventName) : input);
 	for (const cmd of commands) {
 		try {
 			const output = await executeHookCommand(cmd, stdin, sessionEnv);
@@ -1104,7 +1128,8 @@ export function toSdkHooks(
 	const runSessionHookCommands = (
 		commands: readonly IParsedHookCommand[] | undefined,
 		input: unknown,
-	) => runHookCommands(commands, input, sessionEnv);
+		hookEventName: string,
+	) => runHookCommands(commands, input, sessionEnv, hookEventName);
 	const executeSessionHookCommand = (
 		hook: IParsedHookCommand,
 		stdin?: string,
@@ -1181,7 +1206,7 @@ export function toSdkHooks(
 		return record;
 	};
 	const evaluateBeforeMcpGate = async (input: PreMcpToolCallHookInput): Promise<McpGateRecord> => {
-		const output = await runSessionHookCommands(beforeMcpCommands, input);
+		const output = await runSessionHookCommands(beforeMcpCommands, input, 'beforeMCPExecution');
 		const denied = cursorGatePermissionResult(output);
 		const record: McpGateRecord = {
 			...(denied ? { denied } : {}),
@@ -1201,7 +1226,7 @@ export function toSdkHooks(
 			}
 			if (beforeShellCommands.length && isShellExecutionTool(input.toolName)) {
 				const matched = filterHooksByMatcher(beforeShellCommands, shellCommandFromToolArgs(input.toolArgs));
-				const denied = cursorGatePermissionResult(await runSessionHookCommands(matched, input));
+				const denied = cursorGatePermissionResult(await runSessionHookCommands(matched, input, 'beforeShellExecution'));
 				if (denied !== undefined) {
 					return denied;
 				}
@@ -1217,7 +1242,7 @@ export function toSdkHooks(
 			if (beforeReadFileCommands.length && isFileReadTool(input.toolName)) {
 				const matched = filterHooksByToolMatcher(beforeReadFileCommands, input.toolName) ?? [];
 				if (matched.length) {
-					const readGate = cursorReadFilePermissionResult(await runSessionHookCommands(matched, input));
+					const readGate = cursorReadFilePermissionResult(await runSessionHookCommands(matched, input, 'beforeReadFile'));
 					if (readGate !== undefined) {
 						return readGate;
 					}
@@ -1230,14 +1255,14 @@ export function toSdkHooks(
 				);
 				if (matched.length) {
 					const denied = subagentStartPermissionResult(
-						await runSessionHookCommands(matched, cursorSubagentStartInput(input)),
+						await runSessionHookCommands(matched, cursorSubagentStartInput(input), 'subagentStart'),
 					);
 					if (denied !== undefined) {
 						return denied;
 					}
 				}
 			}
-			return runSessionHookCommands(filterHooksByToolMatcher(preToolCommands, input.toolName), input);
+			return runSessionHookCommands(filterHooksByToolMatcher(preToolCommands, input.toolName), input, 'preToolUse');
 		};
 	}
 
@@ -1251,18 +1276,19 @@ export function toSdkHooks(
 				? await runSessionHookCommands(
 					filterHooksByMatcher(afterShellCommands, shellCommandFromToolArgs(input.toolArgs)),
 					pluginInput,
+					'afterShellExecution',
 				)
 				: undefined;
 			const matchedFileEdits = afterFileEditCommands.length && isFileEditTool(input.toolName)
 				? (filterHooksByToolMatcher(afterFileEditCommands, input.toolName) ?? [])
 				: [];
 			const fileEditResult = matchedFileEdits.length
-				? await runSessionHookCommands(matchedFileEdits, pluginInput)
+				? await runSessionHookCommands(matchedFileEdits, pluginInput, 'afterFileEdit')
 				: undefined;
 			const mcpResult = afterMcpCommands.length && takePendingMcpToolCall(input)
-				? await runSessionHookCommands(afterMcpCommands, pluginInput)
+				? await runSessionHookCommands(afterMcpCommands, pluginInput, 'afterMCPExecution')
 				: undefined;
-			const postResult = await runSessionHookCommands(filterHooksByToolMatcher(postToolCommands, input.toolName), pluginInput);
+			const postResult = await runSessionHookCommands(filterHooksByToolMatcher(postToolCommands, input.toolName), pluginInput, 'postToolUse');
 			return combinePostToolUseOutputs(
 				host,
 				combinePostToolUseOutputs(
@@ -1295,7 +1321,7 @@ export function toSdkHooks(
 					failure_type: 'error',
 					is_interrupt: false,
 				};
-				const output = await runSessionHookCommands(matchedFailures, cursorInput);
+				const output = await runSessionHookCommands(matchedFailures, cursorInput, 'postToolUseFailure');
 				const context = cursorHookAdditionalContext(output);
 				if (context) {
 					plugin = { additionalContext: context };
@@ -1356,7 +1382,7 @@ export function toSdkHooks(
 				const output: { modifiedTransformedPrompt?: unknown } | undefined = await runSessionHookCommands([command], {
 					...input,
 					transformedPrompt: modifiedTransformedPrompt ?? input.transformedPrompt,
-				});
+				}, 'userPromptTransformed');
 
 				if (typeof output?.modifiedTransformedPrompt === 'string') {
 					modifiedTransformedPrompt = output.modifiedTransformedPrompt;
@@ -1375,10 +1401,10 @@ export function toSdkHooks(
 		hooks.onSessionStart = async (input: SessionStartHookInput): Promise<SessionStartHookOutput> => {
 			sessionStartMs = input.timestamp instanceof Date ? input.timestamp.getTime() : Date.now();
 			if (workspaceOpenCommands.length) {
-				await runSessionHookCommands(workspaceOpenCommands, input);
+				await runSessionHookCommands(workspaceOpenCommands, input, 'workspaceOpen');
 			}
 			const contexts: string[] = [];
-			const sessionStartStdin = JSON.stringify(cursorSessionStartInput(input));
+			const sessionStartStdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionStartInput(input), 'sessionStart'));
 			for (const cmd of startCommands ?? []) {
 				try {
 					const stdout = await executeSessionHookCommand(cmd, sessionStartStdin);
@@ -1405,7 +1431,7 @@ export function toSdkHooks(
 	const endCommands = commandsByKey.get('onSessionEnd');
 	if (endCommands?.length) {
 		hooks.onSessionEnd = async (input: SessionEndHookInput) => {
-			const stdin = JSON.stringify(cursorSessionEndInput(input, sessionStartMs));
+			const stdin = JSON.stringify(withCursorCommonHookStdin(cursorSessionEndInput(input, sessionStartMs), 'sessionEnd'));
 			for (const cmd of endCommands) {
 				try {
 					await executeSessionHookCommand(cmd, stdin);
@@ -1420,7 +1446,7 @@ export function toSdkHooks(
 	const errorCommands = commandsByKey.get('onErrorOccurred');
 	if (errorCommands?.length) {
 		hooks.onErrorOccurred = async (input: ErrorOccurredHookInput) => {
-			const stdin = JSON.stringify(input);
+			const stdin = JSON.stringify(withCursorCommonHookStdin(input, 'errorOccurred'));
 			for (const cmd of errorCommands) {
 				try {
 					await executeSessionHookCommand(cmd, stdin);
@@ -1438,7 +1464,7 @@ export function toSdkHooks(
 			// Cursor afterAgentResponse matcher is compared against `AgentResponse`.
 			const matchedResponse = filterHooksByMatcher(afterAgentResponseCommands, 'AgentResponse');
 			if (matchedResponse.length) {
-				const output = await runSessionHookCommands(matchedResponse, input) as { decision?: unknown; reason?: unknown } | undefined;
+				const output = await runSessionHookCommands(matchedResponse, input, 'afterAgentResponse') as { decision?: unknown; reason?: unknown } | undefined;
 				if (output && output.decision === 'block' && typeof output.reason === 'string') {
 					blocked = { decision: 'block', reason: output.reason };
 				}
@@ -1452,7 +1478,7 @@ export function toSdkHooks(
 					// SDK exposes re-entry via stopHookActive; Cursor loop_count is approximate here.
 					loop_count: input.stopHookActive ? 1 : 0,
 				};
-				const output = await runSessionHookCommands(matchedStop, cursorStopInput) as {
+				const output = await runSessionHookCommands(matchedStop, cursorStopInput, 'stop') as {
 					followup_message?: unknown;
 					decision?: unknown;
 					reason?: unknown;
@@ -1482,7 +1508,7 @@ export function toSdkHooks(
 				summary: input.response,
 				loop_count: 0,
 			};
-			const output = await runSessionHookCommands(matched, cursorInput) as {
+			const output = await runSessionHookCommands(matched, cursorInput, 'subagentStop') as {
 				followup_message?: unknown;
 				decision?: unknown;
 				reason?: unknown;

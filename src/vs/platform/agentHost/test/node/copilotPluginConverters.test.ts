@@ -1812,6 +1812,43 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('SessionStart receives Cursor common stdin fields', async () => {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const stamp = Date.now();
+			const scriptPath = `${dir}/vscode-test-common-stdin-${stamp}.cjs`;
+			const logPath = `${dir}/vscode-test-common-stdin-${stamp}.log`;
+			writeFileSync(scriptPath, `
+				let stdin = '';
+				process.stdin.on('data', c => stdin += c);
+				process.stdin.on('end', () => {
+					require('fs').writeFileSync(${JSON.stringify(logPath)}, stdin);
+				});
+			`);
+			disposables.add(toDisposable(() => {
+				for (const path of [scriptPath, logPath]) {
+					try { unlinkSync(path); } catch { /* ignore */ }
+				}
+			}));
+			const hooks = toSdkHooks([makeHookGroup('SessionStart', `node ${scriptPath}`)]);
+			await hooks.onSessionStart!({
+				timestamp: new Date(0),
+				workingDirectory: '/ws/common',
+				sessionId: 'conv-1',
+				source: 'startup',
+			}, { sessionId: 'conv-1' });
+
+			const parsed = JSON.parse(readFileSync(logPath, 'utf8')) as {
+				conversation_id: string;
+				hook_event_name: string;
+				cursor_version: string;
+				workspace_roots: string[];
+			};
+			assert.strictEqual(parsed.conversation_id, 'conv-1');
+			assert.strictEqual(parsed.hook_event_name, 'sessionStart');
+			assert.ok(typeof parsed.cursor_version === 'string' && parsed.cursor_version.length > 0);
+			assert.deepStrictEqual(parsed.workspace_roots, ['/ws/common']);
+		});
+
 		test('SessionStart joins additional_context from multiple commands', async () => {
 			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 			const stamp = Date.now();
