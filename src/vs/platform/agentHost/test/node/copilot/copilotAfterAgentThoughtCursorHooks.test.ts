@@ -252,4 +252,24 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
 	});
+
+	test('runAfterAgentThoughtHooks sets CURSOR_VERSION from product version', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-cursor-version-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_VERSION || '');\n`);
+		try {
+			await runAfterAgentThoughtHooks(
+				[`node ${scriptPath}`],
+				{ text: 'think' },
+			);
+			const version = await fs.readFile(logPath, 'utf8');
+			assert.ok(version.trim().length > 0, 'CURSOR_VERSION should be non-empty');
+			assert.match(version, /^\d+\.\d+/);
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
 });
