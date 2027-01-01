@@ -18,7 +18,14 @@ import { IWorkspaceContextService } from '../../../../../../platform/workspace/c
 import { IPathService } from '../../../../../services/path/common/pathService.js';
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
 import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
-import { isHookResourceInWorkspace, NEW_CURSOR_HOOK_COMMAND_ID, NEW_CURSOR_USER_HOOK_COMMAND_ID, registerHookActions } from '../../../browser/promptSyntax/hookActions.js';
+import { getCursorHookCreateCommandId, isHookResourceInWorkspace, NEW_CURSOR_HOOK_COMMAND_ID, NEW_CURSOR_USER_HOOK_COMMAND_ID, registerHookActions } from '../../../browser/promptSyntax/hookActions.js';
+
+suite('Cursor hook create command preference', () => {
+	test('Customizations Hooks create prefers Cursor project and user hooks', () => {
+		assert.strictEqual(getCursorHookCreateCommandId(false), NEW_CURSOR_HOOK_COMMAND_ID);
+		assert.strictEqual(getCursorHookCreateCommandId(true), NEW_CURSOR_USER_HOOK_COMMAND_ID);
+	});
+});
 
 suite('hookActions', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -102,6 +109,32 @@ suite('New Cursor Hook command', () => {
 		assert.strictEqual(openedUri?.toString(), hookFileUri.toString());
 		assert.strictEqual((await fileService.readFile(hookFileUri)).value.toString(), existing);
 	});
+
+	test('honors workspaceFolder and openEditor options from Customizations', async () => {
+		const { instantiationService, fileService } = setup();
+		const otherRoot = URI.file('/other-workspace');
+		const otherHook = URI.joinPath(otherRoot, '.cursor', 'hooks.json');
+		let openedViaOption: URI | undefined;
+		let openedViaEditor = false;
+		instantiationService.stub(IEditorService, {
+			openEditor: async () => {
+				openedViaEditor = true;
+				return undefined;
+			},
+		} as any);
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_HOOK_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler, {
+			workspaceFolder: otherRoot,
+			openEditor: async (resource: URI) => {
+				openedViaOption = resource;
+			},
+		});
+
+		assert.strictEqual(openedViaOption?.toString(), otherHook.toString());
+		assert.strictEqual(openedViaEditor, false);
+		assert.strictEqual((await fileService.readFile(otherHook)).value.toString(), expectedContent);
+	});
 });
 
 suite('New Cursor User Hook command', () => {
@@ -162,5 +195,32 @@ suite('New Cursor User Hook command', () => {
 
 		assert.strictEqual(openedUri?.toString(), hookFileUri.toString());
 		assert.strictEqual((await fileService.readFile(hookFileUri)).value.toString(), existing);
+	});
+
+	test('preferCursorDefault skips location picker for Customizations user create', async () => {
+		const { instantiationService, fileService } = setup();
+		let pickCalled = false;
+		instantiationService.stub(IQuickInputService, {
+			pick: async () => {
+				pickCalled = true;
+				return undefined;
+			},
+		});
+		let openedViaOption: URI | undefined;
+		instantiationService.stub(IEditorService, {
+			openEditor: async () => undefined,
+		} as any);
+
+		const command = CommandsRegistry.getCommand(NEW_CURSOR_USER_HOOK_COMMAND_ID)!;
+		await instantiationService.invokeFunction(command.handler, {
+			preferCursorDefault: true,
+			openEditor: async (resource: URI) => {
+				openedViaOption = resource;
+			},
+		});
+
+		assert.strictEqual(pickCalled, false);
+		assert.strictEqual(openedViaOption?.toString(), hookFileUri.toString());
+		assert.strictEqual((await fileService.readFile(hookFileUri)).value.toString(), expectedContent);
 	});
 });
