@@ -13,7 +13,8 @@ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase 
 
 /**
  * Fires Cursor {@code workspaceOpen} after the workbench restores a trusted
- * workspace. The Agent Host owns hook discovery and execution.
+ * workspace, and again when workspace folders change. The Agent Host owns
+ * hook discovery and execution.
  */
 export class NexusWorkspaceOpenHooksContribution extends Disposable implements IWorkbenchContribution {
 
@@ -26,6 +27,9 @@ export class NexusWorkspaceOpenHooksContribution extends Disposable implements I
 		@ILogService private readonly _logService: ILogService,
 	) {
 		super();
+		this._register(this._workspaceContextService.onDidChangeWorkspaceFolders(() => {
+			void this._fireWhenReady();
+		}));
 		void this._fireWhenReady();
 	}
 
@@ -33,9 +37,8 @@ export class NexusWorkspaceOpenHooksContribution extends Disposable implements I
 		if (!this._workspaceTrustService.isWorkspaceTrusted()) {
 			return;
 		}
-		const workspaceRoots = this._workspaceContextService.getWorkspace().folders
-			.filter(folder => folder.uri.scheme === Schemas.file)
-			.map(folder => folder.uri.fsPath);
+		const workspaceRoots = this._currentFileRoots();
+
 		if (!workspaceRoots.length || !this._agentHostService.notifyWorkspaceOpen) {
 			return;
 		}
@@ -49,6 +52,12 @@ export class NexusWorkspaceOpenHooksContribution extends Disposable implements I
 				this._logService.warn('[WorkspaceOpen] Failed to notify the Agent Host', err);
 			}
 		}
+	}
+
+	private _currentFileRoots(): string[] {
+		return this._workspaceContextService.getWorkspace().folders
+			.filter(folder => folder.uri.scheme === Schemas.file)
+			.map(folder => folder.uri.fsPath);
 	}
 
 	private async _notify(workspaceRoots: readonly string[]): Promise<void> {
