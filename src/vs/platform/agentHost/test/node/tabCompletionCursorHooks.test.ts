@@ -65,6 +65,14 @@ suite('tabCompletionCursorHooks', () => {
 		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => ({ code: 1, stdout: '' })), true);
 	});
 
+	test('allowBeforeTabFileRead denies malformed JSON and invalid permission values', async () => {
+		const input = { file_path: '/ws/a.ts', content: 'secret' };
+		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => 'not-json'), false);
+		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => 'null'), false);
+		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => JSON.stringify({ permission: 'maybe' })), false);
+		assert.strictEqual(await allowBeforeTabFileRead(['hook'], input, async () => JSON.stringify({})), true);
+	});
+
 	test('runAfterTabFileEdit invokes commands and fail-opens', async () => {
 		const seen: string[] = [];
 		const input = {
