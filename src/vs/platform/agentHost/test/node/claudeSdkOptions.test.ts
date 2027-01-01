@@ -361,6 +361,30 @@ suite('claudeSdkOptions / buildOptions plugins projection', () => {
 		});
 	});
 
+	test('PostToolUse projects an observational afterShellExecution hook', async () => {
+		let seen: { toolName: string; response: unknown; durationMs?: number } | undefined;
+		const opts = await buildOptions({
+			...input(undefined),
+			onPostToolUse: (toolName, _toolInput, response, durationMs) => {
+				seen = { toolName, response, durationMs };
+			},
+		}, proxyTransport, () => { });
+		const hook = opts.hooks?.PostToolUse?.[0].hooks[0];
+		assert.ok(hook);
+		assert.deepStrictEqual(await hook({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'echo hello' },
+			tool_response: 'hello\n',
+			tool_use_id: 'tool-1',
+			session_id: 's1',
+			transcript_path: '/tmp/transcript',
+			cwd: '/tmp/x',
+			duration_ms: 12,
+		}, undefined, { signal: new AbortController().signal }), {});
+		assert.deepStrictEqual(seen, { toolName: 'Bash', response: 'hello\n', durationMs: 12 });
+	});
+
 	test('PreToolUse awaits an async host restriction', async () => {
 		const opts = await buildOptions({
 			...input(undefined),

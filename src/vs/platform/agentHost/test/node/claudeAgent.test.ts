@@ -8253,6 +8253,96 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 			cwd: workspace,
 		}, undefined, { signal: new AbortController().signal }), {});
 	});
+
+	test('PostToolUse fires Cursor afterShellExecution after Bash', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-after-shell-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/after-shell-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('after-shell-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { afterShellExecution: [{ command: 'node after-shell-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'after-shell-id',
+			URI.parse(buildDefaultChatUri('claude:/after-shell-id')),
+			fixedChatOwnerRef(URI.parse('claude:/after-shell-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/after-shell-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/after-shell-id')),
+		});
+		const postToolUse = sdk.capturedStartupOptions[0]?.hooks?.PostToolUse?.[0]?.hooks?.[0];
+		assert.ok(postToolUse);
+		assert.deepStrictEqual(await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Bash',
+			tool_input: { command: 'echo hello' },
+			tool_response: 'hello\n',
+			tool_use_id: 'tool-1',
+			session_id: 'after-shell-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+			duration_ms: 12,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/after-shell-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.command, 'echo hello');
+		assert.strictEqual(stdin.output, 'hello\n');
+		assert.strictEqual(stdin.duration, 12);
+		assert.strictEqual(stdin.sandbox, false);
+		assert.strictEqual(stdin.hook_event_name, 'afterShellExecution');
+		await postToolUse({
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: `${workspace}/readme.md` },
+			tool_response: 'contents',
+			tool_use_id: 'tool-2',
+			session_id: 'after-shell-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal });
+		assert.strictEqual(JSON.parse(await fs.readFile(`${workspace}/after-shell-stdin.json`, 'utf8')).command, 'echo hello');
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
@@ -9341,7 +9431,7 @@ suite('ClaudeAgent (Phase 8 — file edit tracking via SDK message stream)', () 
 			userPromptSubmitHooks: opts.hooks?.UserPromptSubmit?.[0].hooks.length,
 		}, {
 			enableFileCheckpointing: true,
-			hookNames: ['PreToolUse', 'UserPromptSubmit'],
+			hookNames: ['PreToolUse', 'PostToolUse', 'UserPromptSubmit'],
 			userPromptSubmitHooks: 1,
 		});
 	});
