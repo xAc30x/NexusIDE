@@ -68,6 +68,7 @@ import { collectClaudeCursorSessionEndCommands, runClaudeCursorSessionEndHooks }
 import { claudeCursorBeforeShellDeny, claudeCursorShellCommandFromToolInput, collectClaudeCursorBeforeShellExecutionCommands, isClaudeCursorShellExecutionTool, runClaudeCursorBeforeShellExecutionHooks } from './claudeCursorBeforeShellExecutionHooks.js';
 import { claudeCursorBeforeReadFileResult, claudeCursorReadFileContent, claudeCursorReadFilePathFromToolInput, claudeCursorResolveReadFilePath, collectClaudeCursorBeforeReadFileCommands, isClaudeCursorReadFileTool, runClaudeCursorBeforeReadFileHooks } from './claudeCursorBeforeReadFileHooks.js';
 import { claudeCursorShellOutputFromToolResponse, collectClaudeCursorAfterShellExecutionCommands, runClaudeCursorAfterShellExecutionHooks } from './claudeCursorAfterShellExecutionHooks.js';
+import { claudeCursorBeforeMcpDeny, claudeCursorMcpCallFromToolName, claudeCursorMcpToolInputString, collectClaudeCursorBeforeMcpExecutionCommands, runClaudeCursorBeforeMcpExecutionHooks } from './claudeCursorBeforeMcpExecutionHooks.js';
 import { IInstantGrepService } from '../instantGrep/instantGrepService.js';
 import { buildClaudeInstantGrepMcpServer, claudeInstantGrepAllowList, CLAUDE_INSTANT_GREP_MCP_SERVER_NAME } from './claudeInstantGrepMcp.js';
 import { GITHUB_MCP_SERVER_NAME, resolveGitHubMcpServerConfiguration } from '../shared/githubMcpServer.js';
@@ -1380,6 +1381,11 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			this._logService.warn(`[Claude:${this.sessionId}] Cursor beforeReadFile gated: ${toolName}`);
 			return readGate;
 		}
+		const mcpDeny = await this._runCursorBeforeMcpExecutionHooks(toolName, input);
+		if (mcpDeny) {
+			this._logService.warn(`[Claude:${this.sessionId}] Denying Cursor beforeMCPExecution: ${toolName}`);
+			return mcpDeny;
+		}
 		return this._restrictAgentMergeGitHubTool(toolName, input, restrictedMcpServerNames);
 	}
 
@@ -1431,6 +1437,50 @@ export class ClaudeAgentSession extends Disposable implements IRematerializer {
 			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
 		} catch (err) {
 			this._logService.trace(`[Claude:${this.sessionId}] afterShellExecution failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	private async _runCursorBeforeMcpExecutionHooks(toolName: string, input: unknown): Promise<SyncHookJSONOutput | undefined> {
+		const mcpCall = claudeCursorMcpCallFromToolName(toolName);
+		if (!mcpCall) {
+			return undefined;
+		}
+		if (this._configurationService.getRootValue?.(platformRootSchema, AgentHostHooksEnabledConfigKey) === false) {
+			return undefined;
+		}
+		const workspaceRoots = this._cursorSessionStartWorkspaceRoots();
+		let commands: Awaited<ReturnType<typeof collectClaudeCursorBeforeMcpExecutionCommands>>;
+		try {
+			commands = await collectClaudeCursorBeforeMcpExecutionCommands(workspaceRoots, this._environmentService.userHome.fsPath);
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeMCPExecution collect failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
+		}
+		if (!commands.length) {
+			return undefined;
+		}
+		const modelId = toClaudeSdkModelId(this._provisionalModel);
+		const modelParams = toClaudeCursorModelParams(this._provisionalModel);
+		try {
+			const denied = await runClaudeCursorBeforeMcpExecutionHooks(commands, {
+				tool_name: mcpCall.toolName,
+				tool_input: claudeCursorMcpToolInputString(input),
+				mcp_server_name: mcpCall.serverName,
+				session_id: this.sessionId,
+				conversation_id: this.sessionId,
+				hook_event_name: 'beforeMCPExecution',
+				...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
+				...(workspaceRoots.length ? { workspace_roots: workspaceRoots } : {}),
+				user_email: await this._resolveCursorSessionStartUserEmail(),
+				...(modelId ? { model: modelId, model_id: modelId } : {}),
+				...(modelParams ? { model_params: modelParams } : {}),
+				transcript_path: this._cursorSessionStartTranscriptPath(),
+				...(this._lastSend?.turnId ? { generation_id: this._lastSend.turnId } : {}),
+			}, undefined, isClaudeCursorRemoteConnectionKind(this._cursorHookConnectionKind), this._cursorSessionStartEnv);
+			return denied ? claudeCursorBeforeMcpDeny(denied.permissionDecisionReason) : undefined;
+		} catch (err) {
+			this._logService.trace(`[Claude:${this.sessionId}] beforeMCPExecution failed: ${err instanceof Error ? err.message : String(err)}`);
+			return undefined;
 		}
 	}
 
