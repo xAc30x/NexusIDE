@@ -55,7 +55,7 @@ import { CopilotGitHubSessionCredentials } from './copilotGitHubCredentials.js';
 import { ICopilotAccountService } from './copilotAccountService.js';
 import type { CopilotAccountContext } from '../../common/copilotAccountContext.js';
 import { reconcileCopilotConnectors, type ICopilotConnectorServers } from './copilotConnectors.js';
-import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toCursorComposerMode, toSdkClientToolName, toSdkCustomAgents, toSdkHooks, toSdkInstructionDirectories, toSdkMcpServers, toSdkMcpServersFromConfigMap, toSdkSkillDirectories, type ISdkCustomAgentResource } from './copilotPluginConverters.js';
+import { getSdkCustomAgentName, mapCopilotCustomAgentTools, toCursorComposerMode, toCursorModelParams, toSdkClientToolName, toSdkCustomAgents, toSdkHooks, toSdkInstructionDirectories, toSdkMcpServers, toSdkMcpServersFromConfigMap, toSdkSkillDirectories, type ISdkCustomAgentResource } from './copilotPluginConverters.js';
 import { scanCursorCompatHooks } from './customizations/scan/cursorCompatHookScan.js';
 import { buildCopilotBuiltinAgents, COPILOT_BUILTIN_AGENT_NAMES } from './copilotBuiltinAgents.js';
 import { createCopilotSkillProvider } from './copilotBuiltinSkills.js';
@@ -390,6 +390,8 @@ export interface ICopilotSessionRuntime {
 	readonly launchOwner: URI;
 	/** Current model id for Cursor hook stdin; omitted when the session has not selected one. */
 	readonly getCursorHookModel?: () => string | undefined;
+	/** Current model picker selection for Cursor hook stdin {@code model_params}. */
+	readonly getCursorHookModelSelection?: () => ModelSelection | undefined;
 	/** Current turn id for Cursor hook stdin {@code generation_id}; omitted when idle. */
 	readonly getCursorHookGenerationId?: () => string | undefined;
 	/** The sandbox policy to pass when the SDK session opens; `undefined` when the launch applies it another way. */
@@ -1952,6 +1954,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 							: undefined,
 					),
 					model: () => runtime.getCursorHookModel?.() ?? model?.id,
+					modelParams: () => toCursorModelParams(runtime.getCursorHookModelSelection?.() ?? model),
 					generationId: () => runtime.getCursorHookGenerationId?.(),
 					transcriptPath: joinPath(this._copilotHomeService.home, 'session-state', plan.sessionId, 'events.jsonl').fsPath,
 				}),
