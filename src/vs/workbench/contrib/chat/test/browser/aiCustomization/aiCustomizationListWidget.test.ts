@@ -75,7 +75,7 @@ suite('aiCustomizationListWidget', () => {
 			'Search skills...',
 			'Search instructions...',
 			'Search hooks...',
-			'Search prompts...',
+			'Search commands...',
 		]);
 	});
 

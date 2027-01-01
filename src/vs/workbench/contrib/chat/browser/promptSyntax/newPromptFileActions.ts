@@ -320,6 +320,11 @@ export function getCursorSkillCreateCommandId(isUser: boolean): string {
 	return isUser ? NEW_CURSOR_USER_SKILL_COMMAND_ID : NEW_CURSOR_SKILL_COMMAND_ID;
 }
 
+/** Customizations → Commands create prefers Cursor project/user command commands. */
+export function getCursorCommandCreateCommandId(isUser: boolean): string {
+	return isUser ? NEW_CURSOR_USER_COMMAND_COMMAND_ID : NEW_CURSOR_COMMAND_COMMAND_ID;
+}
+
 class NewPromptFileAction extends AbstractNewPromptFileAction {
 	constructor() {
 		super(NEW_PROMPT_COMMAND_ID, localize('commands.new.prompt.local.title', "New Prompt File..."), PromptsType.prompt);

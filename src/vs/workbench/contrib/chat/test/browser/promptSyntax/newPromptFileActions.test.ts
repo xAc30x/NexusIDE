@@ -27,9 +27,16 @@ import { TestContextService } from '../../../../../test/common/workbenchTestServ
 import { IPathService } from '../../../../../services/path/common/pathService.js';
 import { TestPathService } from '../../../../../test/browser/workbenchTestServices.js';
 import { getAgentFileExtensionForFolder, getPromptFileExtensionForFolder } from '../../../common/promptSyntax/config/promptFileLocations.js';
-import { getCursorAgentCreateCommandId, getCursorSkillCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_COMMAND_COMMAND_ID, NEW_CURSOR_USER_COMMAND_COMMAND_ID, NEW_CURSOR_RULE_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_INSTRUCTIONS_COMMAND_ID, NEW_PROMPT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
+import { getCursorAgentCreateCommandId, getCursorCommandCreateCommandId, getCursorSkillCreateCommandId, INewPromptOptions, NEW_AGENT_COMMAND_ID, NEW_CURSOR_AGENT_COMMAND_ID, NEW_CURSOR_COMMAND_COMMAND_ID, NEW_CURSOR_USER_COMMAND_COMMAND_ID, NEW_CURSOR_RULE_COMMAND_ID, NEW_CURSOR_SKILL_COMMAND_ID, NEW_CURSOR_USER_AGENT_COMMAND_ID, NEW_CURSOR_USER_SKILL_COMMAND_ID, NEW_INSTRUCTIONS_COMMAND_ID, NEW_PROMPT_COMMAND_ID, NEW_SKILL_COMMAND_ID, registerNewPromptFileActions } from '../../../browser/promptSyntax/newPromptFileActions.js';
 import { getTarget } from '../../../common/promptSyntax/languageProviders/promptFileAttributes.js';
 import { PromptsType, Target } from '../../../common/promptSyntax/promptTypes.js';
+
+suite('Cursor command create command preference', () => {
+	test('Customizations Commands create prefers Cursor project and user commands', () => {
+		assert.strictEqual(getCursorCommandCreateCommandId(false), NEW_CURSOR_COMMAND_COMMAND_ID);
+		assert.strictEqual(getCursorCommandCreateCommandId(true), NEW_CURSOR_USER_COMMAND_COMMAND_ID);
+	});
+});
 
 suite('New Cursor User Command', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
