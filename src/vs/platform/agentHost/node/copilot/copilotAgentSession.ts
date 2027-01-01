@@ -3836,7 +3836,7 @@ export class CopilotAgentSession extends Disposable {
 			hook_event_name: 'preCompact',
 			...(typeof product.version === 'string' && product.version.trim() ? { cursor_version: product.version } : {}),
 			...(workspaceFolder ? { workspace_roots: [workspaceFolder] } : {}),
-			...(model ? { model } : {}),
+			...(model ? { model, model_id: model } : {}),
 			...(generationId ? { generation_id: generationId } : {}),
 			transcript_path: transcriptPath,
 		});

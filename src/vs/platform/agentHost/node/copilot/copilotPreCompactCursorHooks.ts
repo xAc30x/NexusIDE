@@ -81,6 +81,7 @@ export interface IPreCompactHookInput {
 	readonly cursor_version?: string;
 	readonly workspace_roots?: readonly string[];
 	readonly model?: string;
+	readonly model_id?: string;
 	readonly generation_id?: string;
 	readonly transcript_path?: string;
 }
