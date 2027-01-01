@@ -121,7 +121,34 @@ suite('AgentHostTabCompletionService', () => {
 			suffix: '',
 			workspaceFolder: root,
 		}), { insertText: '1;' });
-		assert.deepStrictEqual(seenCommon, { workspace_roots: [root], user_email: 'dev@example.com' });
+		assert.deepStrictEqual(seenCommon, { workspace_roots: [root], user_email: 'dev@example.com', code_remote: false });
+	});
+
+	test('beforeTabFileRead marks a remote Agent Host connection', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-tab-'));
+		const file = URI.file(join(root, 'main.ts'));
+		await fs.writeFile(file.fsPath, 'const x = ', 'utf8');
+		let seenCommon: unknown;
+		const service = createService({
+			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
+			env: { ANTHROPIC_API_KEY: 'test-key' },
+			collectBeforeTabFileReadCommands: async () => [{ command: 'guard-tab' }],
+			allowBeforeTabFileRead: async (_commands, _input, _runCommand, common) => {
+				seenCommon = common;
+				return true;
+			},
+			fetch: async () => new Response(JSON.stringify({
+				content: [{ type: 'text', text: '1;' }],
+			}), { status: 200 }),
+		});
+
+		assert.deepStrictEqual(await service.complete({
+			resource: file.toString(),
+			prefix: 'const x = ',
+			suffix: '',
+			workspaceFolder: root,
+		}, undefined, 'ssh'), { insertText: '1;' });
+		assert.deepStrictEqual(seenCommon, { workspace_roots: [root], user_email: null, code_remote: true });
 	});
 
 	test('reportTabFileEdit runs afterTabFileEdit commands', async () => {
@@ -153,7 +180,7 @@ suite('AgentHostTabCompletionService', () => {
 		assert.deepStrictEqual(run.commands, [{ command: 'format-tab' }]);
 		assert.strictEqual(run.input.file_path, file.fsPath);
 		assert.deepStrictEqual(run.input.edits, edits);
-		assert.deepStrictEqual(run.common, { workspace_roots: [root], user_email: null });
+		assert.deepStrictEqual(run.common, { workspace_roots: [root], user_email: null, code_remote: false });
 	});
 });
 
