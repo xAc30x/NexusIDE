@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { promises as fs } from 'fs';
+import { promises as fs, unlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -230,5 +230,26 @@ suite('copilotAfterAgentThoughtCursorHooks', () => {
 			hook_event_name: 'afterAgentThought',
 			transcript_path: '/copilot-home/session-state/sess-1/events.jsonl',
 		});
+	});
+
+	test('runAfterAgentThoughtHooks sets CURSOR_TRANSCRIPT_PATH from stdin transcript_path', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-thought-transcript-env-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, process.env.CURSOR_TRANSCRIPT_PATH || '');\n`);
+		try {
+			await runAfterAgentThoughtHooks(
+				[`node ${scriptPath}`],
+				{
+					text: 'think',
+					transcript_path: '/copilot-home/session-state/sess-1/events.jsonl',
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), '/copilot-home/session-state/sess-1/events.jsonl');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 });

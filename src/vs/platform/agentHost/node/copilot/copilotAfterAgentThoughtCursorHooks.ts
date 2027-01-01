@@ -120,11 +120,24 @@ export async function runAfterAgentThoughtHooks(
 	}
 }
 
+function cursorTranscriptPathEnvFromStdin(stdin: string): Record<string, string> | undefined {
+	try {
+		const parsed = JSON.parse(stdin) as { transcript_path?: unknown };
+		if (typeof parsed.transcript_path === 'string' && parsed.transcript_path.trim()) {
+			return { CURSOR_TRANSCRIPT_PATH: parsed.transcript_path };
+		}
+	} catch {
+		// Non-JSON stdin is fine.
+	}
+	return undefined;
+}
+
 function runShellCommand(command: string, stdin: string): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
+			env: { ...process.env, ...cursorTranscriptPathEnvFromStdin(stdin) },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});
