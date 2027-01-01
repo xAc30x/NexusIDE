@@ -84,4 +84,31 @@ suite('handleModeSwitch', () => {
 			confirms: 1,
 		});
 	});
+
+	test('switching Ask and Agent with history asks to start a new chat', async () => {
+		const instantiationService = store.add(new TestInstantiationService());
+		let confirms = 0;
+		instantiationService.stub(IDialogService, upcastPartial<IDialogService>({
+			confirm: async () => {
+				confirms++;
+				return { confirmed: true };
+			},
+		}));
+		const model = upcastPartial<IChatModel>({
+			editingSession: upcastPartial<IChatEditingSession>({ entries: constObservable([]) }),
+		});
+
+		const askToAgent = await instantiationService.invokeFunction(handleModeSwitch, ChatModeKind.Ask, ChatModeKind.Agent, 2, model, ChatMode.Ask.id, ChatMode.Agent.id);
+		const emptyAskToAgent = await instantiationService.invokeFunction(handleModeSwitch, ChatModeKind.Ask, ChatModeKind.Agent, 0, model, ChatMode.Ask.id, ChatMode.Agent.id);
+
+		assert.deepStrictEqual({
+			askToAgent,
+			emptyAskToAgent,
+			confirms,
+		}, {
+			askToAgent: { needToClearSession: true },
+			emptyAskToAgent: { needToClearSession: false },
+			confirms: 1,
+		});
+	});
 });
