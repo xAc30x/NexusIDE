@@ -134,14 +134,14 @@ export async function collectClaudeCursorAfterAgentThoughtCommands(workspaceFold
 			continue;
 		}
 		seen.add(file.path);
-		for (const command of await readAfterAgentThoughtCommands(file.path)) {
-			commands.push({ command, cwd: file.cwd });
+		for (const entry of await readAfterAgentThoughtCommands(file.path)) {
+			commands.push({ command: entry.command, cwd: file.cwd, ...(entry.matcher ? { matcher: entry.matcher } : {}) });
 		}
 	}
 	return commands;
 }
 
-async function readAfterAgentThoughtCommands(filePath: string): Promise<readonly string[]> {
+async function readAfterAgentThoughtCommands(filePath: string): Promise<readonly { readonly command: string; readonly matcher?: string }[]> {
 	let raw: unknown;
 	try {
 		raw = JSON.parse(await fs.readFile(filePath, 'utf8'));
@@ -159,17 +159,36 @@ async function readAfterAgentThoughtCommands(filePath: string): Promise<readonly
 	if (!Array.isArray(entries)) {
 		return [];
 	}
-	const commands: string[] = [];
+	const commands: { command: string; matcher?: string }[] = [];
 	for (const entry of entries) {
 		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
 			continue;
 		}
 		const command = (entry as { command?: unknown }).command;
 		if (typeof command === 'string' && command.trim()) {
-			commands.push(command);
+			const matcher = (entry as { matcher?: unknown }).matcher;
+			commands.push({
+				command,
+				...(typeof matcher === 'string' && matcher.trim() ? { matcher } : {}),
+			});
 		}
 	}
 	return commands;
+}
+
+/**
+ * Cursor {@code matcher}: empty/undefined/{@code *} matches everything; otherwise
+ * treat as a RegExp against {@code AgentThought}. Invalid patterns fail open.
+ */
+function afterAgentThoughtMatcherMatches(matcher: string | undefined): boolean {
+	if (!matcher || matcher === '*') {
+		return true;
+	}
+	try {
+		return new RegExp(matcher).test('AgentThought');
+	} catch {
+		return true;
+	}
 }
 
 /**
@@ -191,6 +210,10 @@ export async function runClaudeCursorAfterAgentThoughtHooks(
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
+		const matcher = typeof entry === 'string' ? undefined : entry.matcher;
+		if (!afterAgentThoughtMatcherMatches(matcher)) {
+			continue;
+		}
 		try {
 			await runner(command, stdin, cwd);
 		} catch {
