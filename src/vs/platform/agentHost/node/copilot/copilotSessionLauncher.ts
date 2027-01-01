@@ -594,6 +594,20 @@ export function getCopilotWorkingDirectoryTrust(plan: Pick<CopilotSessionLaunchP
 	return trusted ? 'session' : undefined;
 }
 
+/** Trusted file-scheme project roots whose Cursor hooks a session should run. */
+function cursorCompatTrustedProjectRoots(plan: Pick<CopilotSessionLaunchPlan, 'workingDirectory' | 'additionalDirectories'>, trust: IAgentHostWorkspaceTrust | undefined): readonly URI[] {
+	const roots: URI[] = [];
+	for (const directory of [plan.workingDirectory, ...(plan.additionalDirectories ?? [])]) {
+		if (!directory || directory.scheme !== Schemas.file || roots.some(root => root.toString() === directory.toString())) {
+			continue;
+		}
+		if (directory === plan.workingDirectory || isAgentHostWorkspaceTrusted(directory, trust)) {
+			roots.push(directory);
+		}
+	}
+	return roots;
+}
+
 /**
  * Whether the hooks declared by custom agents run in a session. Their source folder is not always known (agents copied
  * from other locations, or taken from another chat), so they run only when every folder of the session is trusted.
@@ -1680,7 +1694,7 @@ export class CopilotSessionLauncher implements ICopilotSessionLauncher {
 		const cursorCompatHooksPromise = !hooksEnabled || plan.workspace?.kind === 'virtual'
 			? Promise.resolve([])
 			: scanCursorCompatHooks(
-				repositoryHooksEnabled ? plan.workingDirectory : undefined,
+				repositoryHooksEnabled ? cursorCompatTrustedProjectRoots(plan, workspaceTrust) : undefined,
 				URI.file(homedir()),
 				this._fileService,
 			);
