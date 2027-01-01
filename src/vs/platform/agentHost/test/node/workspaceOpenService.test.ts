@@ -15,13 +15,13 @@ import { AgentHostWorkspaceOpenService } from '../../node/workspaceOpen/workspac
 
 suite('AgentHostWorkspaceOpenService', () => {
 
-	ensureNoDisposablesAreLeakedInTestSuite();
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('runs workspaceOpen once for a trusted multi-root workspace', async () => {
 		const first = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-a-'));
 		const second = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-b-'));
 		const runs: unknown[] = [];
-		const service = createService({
+		const service = createService(store, {
 			trust: { enabled: true, trustedUris: [URI.file(first).toString(), URI.file(second).toString()] },
 			collect: async roots => {
 				runs.push({ collect: roots });
@@ -49,7 +49,7 @@ suite('AgentHostWorkspaceOpenService', () => {
 		const first = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-a-'));
 		const second = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-b-'));
 		const seen: string[][] = [];
-		const service = createService({
+		const service = createService(store, {
 			trust: { enabled: true, trustedUris: [URI.file(first).toString(), URI.file(second).toString()] },
 			run: async (_commands, common) => {
 				seen.push([...(common as { workspace_roots: string[] }).workspace_roots]);
@@ -68,7 +68,7 @@ suite('AgentHostWorkspaceOpenService', () => {
 		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-'));
 		const plugin = await fs.mkdtemp(join(tmpdir(), 'nexus-open-plugin-'));
 		const missing = join(plugin, 'missing');
-		const service = createService({
+		const service = createService(store, {
 			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
 			run: async () => [plugin, missing],
 		});
@@ -78,14 +78,29 @@ suite('AgentHostWorkspaceOpenService', () => {
 		assert.deepStrictEqual(service.getWorkspaceOpenPluginPaths(), [plugin]);
 	});
 
+	test('fires onDidChangePluginPaths after workspaceOpen stores pluginPaths', async () => {
+		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-'));
+		const plugin = await fs.mkdtemp(join(tmpdir(), 'nexus-open-plugin-'));
+		const service = createService(store, {
+			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
+			run: async () => [plugin],
+		});
+		let changes = 0;
+		store.add(service.onDidChangePluginPaths(() => { changes++; }));
+
+		await service.notifyWorkspaceOpen({ workspaceRoots: [root] });
+		await service.whenWorkspaceOpenSettled();
+		assert.strictEqual(changes, 1);
+	});
+
 	test('skips workspaceOpen when a root is untrusted or there are no folders', async () => {
 		const root = await fs.mkdtemp(join(tmpdir(), 'nexus-open-svc-'));
 		let ran = 0;
-		const untrusted = createService({
+		const untrusted = createService(store, {
 			trust: { enabled: true, trustedUris: [] },
 			run: async () => { ran++; return []; },
 		});
-		const empty = createService({
+		const empty = createService(store, {
 			trust: { enabled: true, trustedUris: [URI.file(root).toString()] },
 			run: async () => { ran++; return []; },
 		});
@@ -96,7 +111,7 @@ suite('AgentHostWorkspaceOpenService', () => {
 	});
 });
 
-function createService(opts: {
+function createService(store: ReturnType<typeof ensureNoDisposablesAreLeakedInTestSuite>, opts: {
 	trust: { enabled: boolean; trustedUris: string[] };
 	collect?: (workspaceFolder?: string | readonly string[]) => Promise<readonly { readonly command: string; readonly cwd?: string }[]>;
 	run?: (commands: readonly { readonly command: string; readonly cwd?: string }[], common: unknown) => Promise<readonly string[]>;
@@ -106,12 +121,12 @@ function createService(opts: {
 			return key === AgentHostWorkspaceTrustConfigKey ? opts.trust : undefined;
 		},
 	};
-	return new AgentHostWorkspaceOpenService(
+	return store.add(new AgentHostWorkspaceOpenService(
 		configurationService as never,
 		{ getAuthToken: () => undefined } as never,
 		{} as never,
 		new NullLogService(),
 		opts.collect ?? (async () => []),
 		opts.run ?? (async () => []),
-	);
+	));
 }
