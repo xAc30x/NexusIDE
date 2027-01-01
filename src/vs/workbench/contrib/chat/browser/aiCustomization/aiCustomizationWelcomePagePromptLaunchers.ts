@@ -87,7 +87,7 @@ export class PromptLaunchersAICustomizationWelcomePage extends Disposable implem
 			id: AICustomizationManagementSection.Hooks,
 			label: localize('hooks', "Hooks"),
 			icon: hookIcon,
-			description: localize('hooksDesc', "Lifecycle hooks under `.cursor/hooks.json` that run at key points in the agent session."),
+			description: localize('hooksDesc', "Lifecycle hooks under `.cursor/hooks.json` (and `~/.cursor/hooks.json`) that run at key points in the agent session."),
 			promptType: PromptsType.hook,
 		},
 		{
