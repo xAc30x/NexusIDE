@@ -542,6 +542,7 @@ async function runHookCommands(commands: readonly IParsedHookCommand[] | undefin
  * Cursor gate hooks (`beforeShellExecution` / `beforeMCPExecution`) →
  * Copilot PreToolUse {@code permissionDecision}. Maps Cursor
  * `{ permission: "deny"|"ask" }` (and native permissionDecision).
+ * {@code ask} is treated as deny (no shell/MCP ask surface on this path).
  *
  * {@link SessionHooks.onPreMcpToolCall} cannot deny (output is meta-only), so
  * beforeMCP denials are applied via PreToolUse after correlating the tool call.
@@ -569,6 +570,41 @@ function cursorGatePermissionResult(output: object | undefined): PreToolUseHookO
 				: undefined;
 		return {
 			permissionDecision: 'deny',
+			...(reason ? { permissionDecisionReason: reason } : {}),
+		};
+	}
+	return undefined;
+}
+
+/**
+ * Cursor {@code beforeReadFile} → Copilot PreToolUse permissionDecision.
+ * Preserves {@code ask} (unlike shell/MCP gates). Maps Cursor
+ * `{ permission: "deny"|"ask" }` and honors {@link IParsedHookCommand.failClosed}
+ * denials from {@link runHookCommands}.
+ */
+function cursorReadFilePermissionResult(output: object | undefined): PreToolUseHookOutput | undefined {
+	if (!output || typeof output !== 'object') {
+		return undefined;
+	}
+	const parsed = output as {
+		permission?: unknown;
+		user_message?: unknown;
+		permissionDecision?: unknown;
+		permissionDecisionReason?: unknown;
+		agent_message?: unknown;
+	};
+	if (parsed.permissionDecision === 'deny' || parsed.permissionDecision === 'ask') {
+		return {
+			permissionDecision: parsed.permissionDecision,
+			...(typeof parsed.permissionDecisionReason === 'string' ? { permissionDecisionReason: parsed.permissionDecisionReason } : {}),
+		};
+	}
+	if (parsed.permission === 'deny' || parsed.permission === 'ask') {
+		const reason = typeof parsed.user_message === 'string' ? parsed.user_message
+			: typeof parsed.agent_message === 'string' ? parsed.agent_message
+				: undefined;
+		return {
+			permissionDecision: parsed.permission,
 			...(reason ? { permissionDecisionReason: reason } : {}),
 		};
 	}
@@ -898,9 +934,9 @@ export function toSdkHooks(
 				}
 			}
 			if (beforeReadFileCommands.length && isFileReadTool(input.toolName)) {
-				const readResult = await runHookCommands(beforeReadFileCommands, input);
-				if (readResult !== undefined) {
-					return readResult;
+				const readGate = cursorReadFilePermissionResult(await runHookCommands(beforeReadFileCommands, input));
+				if (readGate !== undefined) {
+					return readGate;
 				}
 			}
 			if (subagentStartCommands.length && isSubagentStartTool(input.toolName)) {
