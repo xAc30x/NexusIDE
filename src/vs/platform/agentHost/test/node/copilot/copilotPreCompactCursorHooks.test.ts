@@ -246,6 +246,27 @@ suite('copilotPreCompactCursorHooks', () => {
 		}
 	});
 
+	test('runPreCompactHooks sets CURSOR_PROJECT_DIR from stdin workspace_roots', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-compact-project-dir-'));
+		const scriptPath = join(dir, 'log-env.cjs');
+		const logPath = join(dir, 'env.log');
+		writeFileSync(scriptPath, `require('fs').writeFileSync(${JSON.stringify(logPath)}, [process.env.CURSOR_PROJECT_DIR || '', process.env.CLAUDE_PROJECT_DIR || ''].join('\\n'));\n`);
+		try {
+			await runPreCompactHooks(
+				[`node ${scriptPath}`],
+				{
+					trigger: 'auto',
+					workspace_roots: ['/ws/my-project'],
+				},
+			);
+			assert.strictEqual(await fs.readFile(logPath, 'utf8'), '/ws/my-project\n/ws/my-project');
+		} finally {
+			try { unlinkSync(scriptPath); } catch { /* ignore */ }
+			try { unlinkSync(logPath); } catch { /* ignore */ }
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('maps compaction trigger and usage percent for Cursor stdin', () => {
 		assert.strictEqual(toCursorPreCompactTrigger('manual'), 'manual');
 		assert.strictEqual(toCursorPreCompactTrigger('threshold'), 'auto');
