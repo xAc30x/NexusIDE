@@ -116,6 +116,60 @@ suite('claudeCursorBeforeShellExecutionHooks', () => {
 		}
 	});
 
+	test('collects beforeShellExecution matcher from hooks.json', async () => {
+		const workspace = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-shell-matcher-'));
+		const home = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-shell-matcher-home-'));
+		await fs.mkdir(join(workspace, '.cursor'), { recursive: true });
+		await fs.writeFile(join(workspace, '.cursor', 'hooks.json'), JSON.stringify({
+			hooks: { beforeShellExecution: [{ command: '.cursor/hooks/guard.sh', matcher: 'curl|wget' }] },
+		}), 'utf8');
+		assert.deepStrictEqual(
+			await collectClaudeCursorBeforeShellExecutionCommands(workspace, home),
+			[{ command: '.cursor/hooks/guard.sh', cwd: workspace, matcher: 'curl|wget' }],
+		);
+	});
+
+	test('runClaudeCursorBeforeShellExecutionHooks skips a matcher that misses the shell command', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-shell-matcher-skip-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'network blocked'}));\n`);
+		try {
+			assert.strictEqual(await runClaudeCursorBeforeShellExecutionHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'curl|wget' }],
+				{
+					command: 'ls -la',
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeShellExecution',
+				},
+			), undefined);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('runClaudeCursorBeforeShellExecutionHooks runs a matcher that hits the shell command', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-shell-matcher-run-'));
+		const scriptPath = join(dir, 'deny.cjs');
+		writeFileSync(scriptPath, `process.stdout.write(JSON.stringify({permission:'deny',user_message:'network blocked'}));\n`);
+		try {
+			assert.deepStrictEqual(await runClaudeCursorBeforeShellExecutionHooks(
+				[{ command: `node ${scriptPath}`, cwd: dir, matcher: 'curl|wget' }],
+				{
+					command: 'curl https://evil.test',
+					session_id: 'sess-1',
+					conversation_id: 'sess-1',
+					hook_event_name: 'beforeShellExecution',
+				},
+			), {
+				permissionDecision: 'deny',
+				permissionDecisionReason: 'network blocked',
+			});
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('runClaudeCursorBeforeShellExecutionHooks allows permission allow and fails open on crash', async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'nexus-claude-shell-allow-'));
 		const allowPath = join(dir, 'allow.cjs');
