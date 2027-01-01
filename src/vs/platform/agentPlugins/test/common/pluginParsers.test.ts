@@ -1017,6 +1017,7 @@ suite('pluginParsers', () => {
 				{ type: 'AfterFileEdit', originalId: 'afterFileEdit', commands: ['echo edit'] },
 				{ type: 'AfterAgentResponse', originalId: 'afterAgentResponse', commands: ['echo response'] },
 				{ type: 'WorkspaceOpen', originalId: 'workspaceOpen', commands: ['echo open'] },
+				{ type: 'AfterAgentThought', originalId: 'afterAgentThought', commands: ['echo thought'] },
 			]);
 		});
 

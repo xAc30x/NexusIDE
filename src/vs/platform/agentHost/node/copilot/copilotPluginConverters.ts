@@ -1380,6 +1380,10 @@ export function toSdkHooks(
 			// Executed by the IDE workspace-open host path, not SessionHooks.
 			continue;
 		}
+		if (group.type === 'AfterAgentThought') {
+			// Executed by the afterAgentThought host path, not SessionHooks.
+			continue;
+		}
 		const sdkKey = HOOK_TYPE_TO_SDK_KEY[group.type];
 		if (!sdkKey) {
 			continue;

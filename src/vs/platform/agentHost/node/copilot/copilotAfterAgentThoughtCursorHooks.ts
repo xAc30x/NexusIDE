@@ -9,6 +9,8 @@ import { homedir } from 'os';
 import { join } from '../../../../base/common/path.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import product from '../../../product/common/product.js';
+import type { IParsedHookGroup } from '../../../agentPlugins/common/pluginParsers.js';
+import { URI } from '../../../../base/common/uri.js';
 
 /**
  * Cursor `afterAgentThought` commands. Project `.cursor`/`.nexuside` hooks.json
@@ -21,6 +23,7 @@ import product from '../../../product/common/product.js';
 export interface ICursorCompatHookCommand {
 	readonly command: string;
 	readonly cwd: string;
+	readonly env?: Readonly<Record<string, string>>;
 }
 
 export async function collectAfterAgentThoughtCommands(workspaceFolder: string | readonly string[] | undefined, userHome: string = homedir()): Promise<readonly ICursorCompatHookCommand[]> {
@@ -43,6 +46,37 @@ export async function collectAfterAgentThoughtCommands(workspaceFolder: string |
 		seen.add(file.path);
 		for (const command of await readAfterAgentThoughtCommands(file.path)) {
 			commands.push({ command, cwd: file.cwd });
+		}
+	}
+	return commands;
+}
+
+/** Plugin afterAgentThought hooks run after project and user hooks. */
+export function collectAfterAgentThoughtPluginCommands(plugins: readonly { readonly hooks: readonly IParsedHookGroup[]; readonly pluginDir?: URI }[]): readonly ICursorCompatHookCommand[] {
+	const commands: ICursorCompatHookCommand[] = [];
+	for (const plugin of plugins) {
+		const pluginDir = plugin.pluginDir;
+		if (!pluginDir || pluginDir.scheme !== 'file') {
+			continue;
+		}
+		for (const group of plugin.hooks) {
+			if (group.originalId !== 'afterAgentThought' && group.type !== 'AfterAgentThought') {
+				continue;
+			}
+			for (const entry of group.commands) {
+				const command = entry.command?.trim();
+				if (!command || !afterAgentThoughtMatcherMatches(entry.matcher)) {
+					continue;
+				}
+				commands.push({
+					command,
+					cwd: entry.cwd?.fsPath ?? pluginDir.fsPath,
+					env: {
+						...(entry.env ?? {}),
+						CURSOR_PLUGIN_ROOT: pluginDir.fsPath,
+					},
+				});
+			}
 		}
 	}
 	return commands;
@@ -118,19 +152,20 @@ export interface IAfterAgentThoughtHookInput {
 export async function runAfterAgentThoughtHooks(
 	commands: readonly (string | ICursorCompatHookCommand)[],
 	input: IAfterAgentThoughtHookInput,
-	runCommand?: (command: string, stdin: string, cwd?: string) => Promise<string>,
+	runCommand?: (command: string, stdin: string, cwd?: string, env?: Readonly<Record<string, string>>) => Promise<string>,
 	codeRemote?: boolean,
 ): Promise<void> {
 	if (!commands.length) {
 		return;
 	}
 	const stdin = JSON.stringify(input);
-	const runner = runCommand ?? ((command, hookStdin, cwd) => runShellCommand(command, hookStdin, codeRemote, cwd));
+	const runner = runCommand ?? ((command, hookStdin, cwd, env) => runShellCommand(command, hookStdin, codeRemote, cwd, env));
 	for (const entry of commands) {
 		const command = typeof entry === 'string' ? entry : entry.command;
 		const cwd = typeof entry === 'string' ? undefined : entry.cwd;
+		const env = typeof entry === 'string' ? undefined : entry.env;
 		try {
-			await runner(command, stdin, cwd);
+			await runner(command, stdin, cwd, env);
 		} catch {
 			// Fail-open: hook failures do not affect the agent turn.
 		}
@@ -188,13 +223,13 @@ function cursorCodeRemoteEnv(codeRemote?: boolean): Record<string, string> | und
 	return codeRemote ? { CURSOR_CODE_REMOTE: 'true' } : undefined;
 }
 
-function runShellCommand(command: string, stdin: string, codeRemote?: boolean, cwd?: string): Promise<string> {
+function runShellCommand(command: string, stdin: string, codeRemote?: boolean, cwd?: string, hookEnv?: Readonly<Record<string, string>>): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const shell = isWindows ? 'cmd.exe' : '/bin/sh';
 		const shellArgs = isWindows ? ['/c', command] : ['-c', command];
 		const child = spawn(shell, shellArgs, {
 			...(cwd ? { cwd } : {}),
-			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...cursorCodeRemoteEnv(codeRemote), ...cursorVersionEnv() },
+			env: { ...process.env, ...cursorProjectDirEnvFromStdin(stdin), ...cursorTranscriptPathEnvFromStdin(stdin), ...cursorUserEmailEnvFromStdin(stdin), ...cursorCodeRemoteEnv(codeRemote), ...cursorVersionEnv(), ...hookEnv },
 			stdio: ['pipe', 'pipe', 'pipe'],
 			timeout: 30_000,
 		});
