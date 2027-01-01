@@ -124,6 +124,31 @@ suite('copilotPreCompactCursorHooks', () => {
 		});
 	});
 
+	test('runPreCompactHooks forwards Cursor common stdin transcript_path', async () => {
+		const seen: string[] = [];
+		await runPreCompactHooks(
+			['compact'],
+			{
+				trigger: 'auto',
+				context_usage_percent: 90,
+				conversation_id: 'conv-9',
+				hook_event_name: 'preCompact',
+				transcript_path: '/copilot-home/session-state/sess-1/events.jsonl',
+			},
+			async (_cmd, stdin) => {
+				seen.push(stdin);
+				return '';
+			},
+		);
+		assert.deepStrictEqual(JSON.parse(seen[0]), {
+			trigger: 'auto',
+			context_usage_percent: 90,
+			conversation_id: 'conv-9',
+			hook_event_name: 'preCompact',
+			transcript_path: '/copilot-home/session-state/sess-1/events.jsonl',
+		});
+	});
+
 	test('maps compaction trigger and usage percent for Cursor stdin', () => {
 		assert.strictEqual(toCursorPreCompactTrigger('manual'), 'manual');
 		assert.strictEqual(toCursorPreCompactTrigger('threshold'), 'auto');
