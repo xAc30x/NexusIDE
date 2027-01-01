@@ -883,6 +883,13 @@ suite('copilotPluginConverters', () => {
 			return { command: `node ${filePath}`, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
 		}
 
+		function echoStdoutCmd(stdout: string): { command: string; cleanup: () => void } {
+			const dir = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
+			const filePath = `${dir}/vscode-test-hook-stdout-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`;
+			writeFileSync(filePath, `process.stdout.write(${JSON.stringify(stdout)});\n`);
+			return { command: `node ${filePath}`, cleanup: () => { try { unlinkSync(filePath); } catch { /* ignore */ } } };
+		}
+
 		test('onUserPromptTransformed returns the replacement prompt', async () => {
 			const expected = { modifiedTransformedPrompt: 'Host context with plugin guidance' };
 			const { command, cleanup } = echoJsonCmd(expected);
@@ -1219,6 +1226,15 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(await hooks.onPreToolUse!(nonMatching, { sessionId: 'test' }), undefined);
 		});
 
+		test('PreToolUse denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('not-json');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('PreToolUse', command)]);
+			const result = await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/x' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
 		test('PreToolUse matcher runs only for matching Cursor tool types', async () => {
 			const { command, cleanup } = echoJsonCmd({ permissionDecision: 'deny', permissionDecisionReason: 'shell only' });
 			disposables.add(toDisposable(() => cleanup()));
@@ -1266,6 +1282,45 @@ suite('copilotPluginConverters', () => {
 			assert.strictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), undefined);
 		});
 
+		test('BeforeShellExecution denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('not-json');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+			assert.ok(typeof result.permissionDecisionReason === 'string' && result.permissionDecisionReason.includes('invalid JSON'));
+		});
+
+		test('BeforeShellExecution denies a null JSON response', async () => {
+			const { command, cleanup } = echoStdoutCmd('null');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('BeforeShellExecution denies an invalid permission value', async () => {
+			const { command, cleanup } = echoJsonCmd({ permission: 'maybe' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const result = await hooks.onPreToolUse!(shellInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
+		});
+
+		test('BeforeShellExecution allows an empty JSON object', async () => {
+			const { command, cleanup } = echoJsonCmd({});
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeShellExecution', command)]);
+			const shellInput = { toolName: 'bash', toolArgs: { command: 'echo hi' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			assert.strictEqual(await hooks.onPreToolUse!(shellInput, { sessionId: 'test' }), undefined);
+		});
+
 		test('AfterShellExecution runs only for shell tools', async () => {
 			const expected = { additionalContext: 'audited' };
 			const { command, cleanup } = echoJsonCmd(expected);
@@ -1306,6 +1361,18 @@ suite('copilotPluginConverters', () => {
 				permissionDecision: 'deny',
 				permissionDecisionReason: 'mcp blocked',
 			});
+		});
+
+		test('BeforeMCPExecution denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('{');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeMCPExecution', command)]);
+			const mcpInput = { toolCallId: 'mcp-bad-1', serverName: 'demo', toolName: 'search', arguments: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			const toolInput = { toolCallId: 'mcp-bad-1', toolName: 'search', toolArgs: {}, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' };
+			assert.strictEqual(await hooks.onPreMcpToolCall!(mcpInput, { sessionId: 'test' }), undefined);
+			const result = await hooks.onPreToolUse!(toolInput, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
 		});
 
 		test('BeforeMCPExecution failClosed denies via PreToolUse when the hook crashes', async () => {
@@ -1365,6 +1432,15 @@ suite('copilotPluginConverters', () => {
 				await hooks.onPreToolUse!({ toolName: 'bash', toolArgs: { command: 'cat .env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' }),
 				undefined,
 			);
+		});
+
+		test('BeforeReadFile denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('not-json');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('BeforeReadFile', command)]);
+			const result = await hooks.onPreToolUse!({ toolName: 'view', toolArgs: { path: '/.env' }, timestamp: new Date(0), workingDirectory: '/', sessionId: 'test' }, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
 		});
 
 		test('BeforeReadFile maps Cursor permission deny onto PreToolUse', async () => {
@@ -1721,6 +1797,21 @@ suite('copilotPluginConverters', () => {
 				permissionDecisionReason: 'no explore agents',
 			});
 			assert.strictEqual(await hooks.onPreToolUse!(otherInput, { sessionId: 'test' }), undefined);
+		});
+
+		test('SubagentStart denies malformed JSON without failClosed', async () => {
+			const { command, cleanup } = echoStdoutCmd('not-json');
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([makeHookGroup('SubagentStart', command)]);
+			const result = await hooks.onPreToolUse!({
+				toolName: 'task',
+				toolArgs: { description: 'Explore auth', subagent_type: 'explore' },
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+			}, { sessionId: 'test' });
+			assert.ok(result);
+			assert.strictEqual(result.permissionDecision, 'deny');
 		});
 
 		test('SubagentStart ask is treated as deny', async () => {

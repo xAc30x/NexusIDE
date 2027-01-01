@@ -683,12 +683,38 @@ async function runBeforeSubmitPromptCommands(
 	return undefined;
 }
 
+const CURSOR_PERMISSION_VALUES = new Set(['allow', 'deny', 'ask']);
+
+function cursorMalformedPermissionDeny(reason: string): { readonly permissionDecision: 'deny'; readonly permissionDecisionReason: string } {
+	return { permissionDecision: 'deny', permissionDecisionReason: reason };
+}
+
+/**
+ * Cursor permission hooks block on invalid JSON or a response that does not
+ * match the hook schema, even when {@link IParsedHookCommand.failClosed} is false.
+ * `{}` remains a no-opinion allow. Crash/timeout still fail open unless failClosed.
+ */
+function cursorMalformedPermissionResponse(parsed: unknown): string | undefined {
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+		return 'Hook returned a non-object JSON response';
+	}
+	const output = parsed as { permission?: unknown; permissionDecision?: unknown };
+	if (output.permission !== undefined && (typeof output.permission !== 'string' || !CURSOR_PERMISSION_VALUES.has(output.permission))) {
+		return 'Hook returned an invalid permission value';
+	}
+	if (output.permissionDecision !== undefined && (typeof output.permissionDecision !== 'string' || !CURSOR_PERMISSION_VALUES.has(output.permissionDecision))) {
+		return 'Hook returned an invalid permissionDecision value';
+	}
+	return undefined;
+}
+
 /**
  * Runs a list of hook commands sequentially, passing `input` as JSON stdin.
  * Returns the parsed output of the first command that emits a valid JSON object,
  * or `undefined` if no command produces parseable JSON output.
  * Command failures are swallowed — hooks are non-fatal — unless
  * {@link IParsedHookCommand.failClosed} is set (Cursor gate hooks).
+ * Cursor permission hooks also deny malformed JSON and invalid permission values.
  */
 async function runHookCommands(
 	commands: readonly IParsedHookCommand[] | undefined,
@@ -703,6 +729,7 @@ async function runHookCommands(
 	userEmail?: string,
 	codeRemote?: boolean,
 	workspaceRoots?: readonly string[],
+	denyMalformedPermissionResponse?: boolean,
 ): Promise<object | undefined> {
 	if (!commands) {
 		return undefined;
@@ -714,6 +741,13 @@ async function runHookCommands(
 			if (output.trim()) {
 				try {
 					const parsed = JSON.parse(output);
+					if (denyMalformedPermissionResponse) {
+						const malformed = cursorMalformedPermissionResponse(parsed);
+						if (malformed) {
+							return cursorMalformedPermissionDeny(malformed);
+						}
+						return parsed;
+					}
 					if (parsed && typeof parsed === 'object') {
 						return parsed;
 					}
@@ -724,6 +758,9 @@ async function runHookCommands(
 						};
 					}
 				} catch {
+					if (denyMalformedPermissionResponse) {
+						return cursorMalformedPermissionDeny('Hook returned invalid JSON');
+					}
 					if (cmd.failClosed) {
 						return {
 							permissionDecision: 'deny',
@@ -1342,7 +1379,8 @@ export function toSdkHooks(
 		commands: readonly IParsedHookCommand[] | undefined,
 		input: unknown,
 		hookEventName: string,
-	) => runHookCommands(commands, input, sessionEnv, hookEventName, currentModel(), currentGenerationId(), transcriptPath, currentModelId(), currentModelParams(), currentUserEmail(), currentCodeRemote(), currentWorkspaceRoots());
+		denyMalformedPermissionResponse?: boolean,
+	) => runHookCommands(commands, input, sessionEnv, hookEventName, currentModel(), currentGenerationId(), transcriptPath, currentModelId(), currentModelParams(), currentUserEmail(), currentCodeRemote(), currentWorkspaceRoots(), denyMalformedPermissionResponse);
 	const executeSessionHookCommand = (
 		hook: IParsedHookCommand,
 		stdin?: string,
@@ -1419,7 +1457,7 @@ export function toSdkHooks(
 		return record;
 	};
 	const evaluateBeforeMcpGate = async (input: PreMcpToolCallHookInput): Promise<McpGateRecord> => {
-		const output = await runSessionHookCommands(beforeMcpCommands, input, 'beforeMCPExecution');
+		const output = await runSessionHookCommands(beforeMcpCommands, input, 'beforeMCPExecution', true);
 		const denied = cursorGatePermissionResult(output);
 		const record: McpGateRecord = {
 			...(denied ? { denied } : {}),
@@ -1439,7 +1477,7 @@ export function toSdkHooks(
 			}
 			if (beforeShellCommands.length && isShellExecutionTool(input.toolName)) {
 				const matched = filterHooksByMatcher(beforeShellCommands, shellCommandFromToolArgs(input.toolArgs));
-				const denied = cursorGatePermissionResult(await runSessionHookCommands(matched, input, 'beforeShellExecution'));
+				const denied = cursorGatePermissionResult(await runSessionHookCommands(matched, input, 'beforeShellExecution', true));
 				if (denied !== undefined) {
 					return denied;
 				}
@@ -1455,7 +1493,7 @@ export function toSdkHooks(
 			if (beforeReadFileCommands.length && isFileReadTool(input.toolName)) {
 				const matched = filterHooksByToolMatcher(beforeReadFileCommands, input.toolName) ?? [];
 				if (matched.length) {
-					const readGate = cursorReadFilePermissionResult(await runSessionHookCommands(matched, input, 'beforeReadFile'));
+					const readGate = cursorReadFilePermissionResult(await runSessionHookCommands(matched, input, 'beforeReadFile', true));
 					if (readGate !== undefined) {
 						return readGate;
 					}
@@ -1468,14 +1506,14 @@ export function toSdkHooks(
 				);
 				if (matched.length) {
 					const denied = subagentStartPermissionResult(
-						await runSessionHookCommands(matched, cursorSubagentStartInput(input), 'subagentStart'),
+						await runSessionHookCommands(matched, cursorSubagentStartInput(input), 'subagentStart', true),
 					);
 					if (denied !== undefined) {
 						return denied;
 					}
 				}
 			}
-			return runSessionHookCommands(filterHooksByToolMatcher(preToolCommands, input.toolName), input, 'preToolUse');
+			return runSessionHookCommands(filterHooksByToolMatcher(preToolCommands, input.toolName), input, 'preToolUse', true);
 		};
 	}
 
