@@ -9689,6 +9689,80 @@ suite('ClaudeAgentSession (Phase 7 §3.2)', () => {
 		}, undefined, { signal: new AbortController().signal }), {});
 		await assert.rejects(() => fs.readFile(`${workspace}/after-response-stdin.json`, 'utf8'));
 	});
+
+	test('PreCompact fires Cursor preCompact before compaction', async () => {
+		const workspace = await fs.mkdtemp(`${os.tmpdir()}/nexus-claude-precompact-`);
+		await fs.mkdir(`${workspace}/.cursor`, { recursive: true });
+		await fs.writeFile(`${workspace}/precompact-hook.cjs`, `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>require('fs').writeFileSync('precompact-stdin.json', data));\n`);
+		await fs.writeFile(`${workspace}/.cursor/hooks.json`, JSON.stringify({
+			hooks: { preCompact: [{ command: 'node precompact-hook.cjs' }] },
+		}), 'utf8');
+		const sdk = new FakeClaudeAgentSdkService();
+		const workingDirectoryPendingChange = disposables.add(new Emitter<string>());
+		const fakeConfigService: IAgentConfigurationService = {
+			onDidRootConfigChange: Event.None,
+			onDidSessionConfigChange: Event.None,
+			onDidChatConfigChange: Event.None,
+			getSessionConfigValues: () => undefined,
+			getChatConfigValues: () => undefined,
+			getRootValue: () => undefined,
+			onDidChangeWorkingDirectoryPending: workingDirectoryPendingChange.event,
+		} as unknown as IAgentConfigurationService;
+		const stateManager = disposables.add(new AgentHostStateManager(new NullLogService()));
+		const sessionData = new RecordingSessionDataService(createSessionDataService());
+		const services = new ServiceCollection(
+			...claudeFileEnvServices(disposables),
+			[ILogService, new NullLogService()],
+			[IAgentConfigurationService, fakeConfigService],
+			[IAgentHostStateManager, stateManager],
+			[IAgentHostChatOwnershipService, createTestChatOwnershipService(stateManager)],
+			[IAgentHostCustomizationEnablementService, reducerBackedEnablementService(stateManager)],
+			[IAgentHostOTelService, new RecordingOTelService()],
+			[IClaudeAgentSdkService, sdk],
+			[ICopilotApiService, new FakeCopilotApiService()],
+			[IAgentHostAuthenticationService, disposables.add(new FakeAgentHostAuthenticationService())],
+			[IAgentHostGitHubEndpointService, createTestGitHubEndpointService()],
+			[IAgentSdkDownloader, new RecordingAgentSdkDownloader()],
+			[IAgentPluginManager, new FakeAgentPluginManager()],
+			[ISessionDataService, sessionData],
+		);
+		const instantiationService: IInstantiationService = disposables.add(new InstantiationService(services));
+		const session = disposables.add(ClaudeAgentSession.createProvisional(
+			'precompact-id',
+			URI.parse(buildDefaultChatUri('claude:/precompact-id')),
+			fixedChatOwnerRef(URI.parse('claude:/precompact-id')),
+			URI.file(workspace),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			new PendingRequestRegistry<CallToolResult>(),
+			'default',
+			instantiationService,
+		));
+		await session.materialize({
+			transport: { kind: 'proxy', handle: { baseUrl: 'http://127.0.0.1:0', nonce: 'n', dispose: () => { } } },
+			canUseTool: async () => ({ behavior: 'deny', message: 'unused' }),
+			onElicitation: async () => ({ action: 'cancel' }),
+			isResume: false,
+			resource: URI.parse('claude:/precompact-id'),
+			owner: fixedChatOwnerRef(URI.parse('claude:/precompact-id')),
+		});
+		const preCompact = sdk.capturedStartupOptions[0]?.hooks?.PreCompact?.[0]?.hooks?.[0];
+		assert.ok(preCompact);
+		assert.deepStrictEqual(await preCompact({
+			hook_event_name: 'PreCompact',
+			trigger: 'manual',
+			custom_instructions: null,
+			session_id: 'precompact-id',
+			transcript_path: '/tmp/transcript',
+			cwd: workspace,
+		}, undefined, { signal: new AbortController().signal }), {});
+		const stdin = JSON.parse(await fs.readFile(`${workspace}/precompact-stdin.json`, 'utf8'));
+		assert.strictEqual(stdin.trigger, 'manual');
+		assert.strictEqual(stdin.is_first_compaction, true);
+		assert.strictEqual(stdin.hook_event_name, 'preCompact');
+	});
 });
 
 suite('ClaudeAgent (Phase 7 §3.4 — _handleCanUseTool)', () => {
@@ -10777,7 +10851,7 @@ suite('ClaudeAgent (Phase 8 — file edit tracking via SDK message stream)', () 
 			userPromptSubmitHooks: opts.hooks?.UserPromptSubmit?.[0].hooks.length,
 		}, {
 			enableFileCheckpointing: true,
-			hookNames: ['PreToolUse', 'PostToolUse', 'Stop', 'UserPromptSubmit'],
+			hookNames: ['PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'UserPromptSubmit'],
 			userPromptSubmitHooks: 1,
 		});
 	});
