@@ -1057,6 +1057,7 @@ export function toSdkHooks(
 	const afterAgentResponseCommands: IParsedHookCommand[] = [];
 	const stopCommands: IParsedHookCommand[] = [];
 	const cursorStopCommands: IParsedHookCommand[] = [];
+	const cursorSubagentStopCommands: IParsedHookCommand[] = [];
 	const subagentStopCommands: IParsedHookCommand[] = [];
 	const subagentStartCommands: IParsedHookCommand[] = [];
 	const workspaceOpenCommands: IParsedHookCommand[] = [];
@@ -1105,7 +1106,11 @@ export function toSdkHooks(
 			continue;
 		}
 		if (group.type === 'SubagentStop') {
-			subagentStopCommands.push(...group.commands);
+			if (group.originalId === 'subagentStop') {
+				cursorSubagentStopCommands.push(...group.commands);
+			} else {
+				subagentStopCommands.push(...group.commands);
+			}
 			continue;
 		}
 		if (group.type === 'SubagentStart') {
@@ -1132,6 +1137,8 @@ export function toSdkHooks(
 	let sessionStartMs: number | undefined;
 	/** Cursor stop auto follow-up count for this SessionHooks instance. */
 	let stopFollowupCount = 0;
+	/** Cursor subagentStop auto follow-up count for this SessionHooks instance. */
+	let subagentStopFollowupCount = 0;
 	const runSessionHookCommands = (
 		commands: readonly IParsedHookCommand[] | undefined,
 		input: unknown,
@@ -1527,8 +1534,44 @@ export function toSdkHooks(
 	}
 
 	// Cursor subagentStop → Copilot onSubagentStop (followup keeps the child alive)
-	if (subagentStopCommands.length) {
+	if (subagentStopCommands.length || cursorSubagentStopCommands.length) {
 		hooks.onSubagentStop = async (input: SubagentStopHookInput): Promise<SubagentStopHookOutput> => {
+			const matchedCursor = filterHooksByMatcher(cursorSubagentStopCommands, input.agentType);
+			if (matchedCursor.length) {
+				const cursorInput = {
+					...input,
+					subagent_type: input.agentType,
+					status: agentStopStatus(input.stopReason),
+					summary: input.response,
+					loop_count: subagentStopFollowupCount,
+				};
+				for (const cmd of matchedCursor) {
+					const output = await runSessionHookCommands([cmd], cursorInput, 'subagentStop') as {
+						followup_message?: unknown;
+						decision?: unknown;
+						reason?: unknown;
+						modifiedResponse?: unknown;
+					} | undefined;
+					if (typeof output?.followup_message === 'string' && output.followup_message.trim()) {
+						const limit = cmd.loopLimit === undefined ? 5 : cmd.loopLimit;
+						if (limit === null || subagentStopFollowupCount < limit) {
+							subagentStopFollowupCount++;
+							return { decision: 'block', reason: output.followup_message };
+						}
+						continue;
+					}
+					if (output && output.decision === 'block' && typeof output.reason === 'string' && output.reason.trim()) {
+						return {
+							decision: 'block',
+							reason: output.reason,
+							...(typeof output.modifiedResponse === 'string' ? { modifiedResponse: output.modifiedResponse } : {}),
+						};
+					}
+					if (typeof output?.modifiedResponse === 'string') {
+						return { modifiedResponse: output.modifiedResponse };
+					}
+				}
+			}
 			const matched = filterHooksByMatcher(subagentStopCommands, input.agentType);
 			if (!matched.length) {
 				return undefined;

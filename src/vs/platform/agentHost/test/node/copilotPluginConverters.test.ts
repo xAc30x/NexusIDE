@@ -1636,6 +1636,34 @@ suite('copilotPluginConverters', () => {
 			});
 		});
 
+		test('Cursor subagentStop loop_limit 1 ignores a second followup_message', async () => {
+			const { command, cleanup } = echoJsonCmd({ followup_message: 'retry' });
+			disposables.add(toDisposable(() => cleanup()));
+			const hooks = toSdkHooks([{
+				type: 'SubagentStop',
+				commands: [{ command, loopLimit: 1 }],
+				uri: URI.file('/plugin/hooks.json'),
+				originalId: 'subagentStop',
+				customization: stubHookCustomization('SubagentStop'),
+			}]);
+			const input = {
+				timestamp: new Date(0),
+				workingDirectory: '/',
+				sessionId: 'test',
+				transcriptPath: '/tmp/t',
+				agentName: 'explore',
+				agentType: 'explore',
+				stopReason: 'end_turn' as const,
+				response: 'found auth',
+			};
+
+			assert.deepStrictEqual(await hooks.onSubagentStop!(input, { sessionId: 'test' }), {
+				decision: 'block',
+				reason: 'retry',
+			});
+			assert.strictEqual(await hooks.onSubagentStop!(input, { sessionId: 'test' }), undefined);
+		});
+
 		test('SubagentStart denies task tools via PreToolUse', async () => {
 			const { command, cleanup } = echoJsonCmd({
 				permission: 'deny',
