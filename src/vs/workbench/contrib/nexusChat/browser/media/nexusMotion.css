@@ -1,0 +1,97 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NexusIDE contributors. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* Short fades that confirm a diff or a context pill arrived or left.
+ * Motion runs only while the workbench has `.monaco-enable-motion`, which
+ * follows `workbench.reduceMotion` and the OS reduced-motion setting. */
+
+@keyframes nexus-diff-appear {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes nexus-diff-accepted {
+	from {
+		background-color: var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground));
+	}
+	to {
+		background-color: transparent;
+	}
+}
+
+@keyframes nexus-pill-enter {
+	from {
+		opacity: 0;
+		transform: translateY(2px) scale(0.96);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@keyframes nexus-pill-exit {
+	from {
+		opacity: 1;
+		transform: none;
+	}
+	to {
+		opacity: 0;
+		transform: translateY(2px) scale(0.96);
+	}
+}
+
+@keyframes nexus-surface-enter {
+	from {
+		opacity: 0;
+		transform: translateY(3px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.monaco-enable-motion .monaco-editor .nexus-inline-diff-removed,
+.monaco-enable-motion .monaco-editor .nexus-inline-diff-removed-margin,
+.monaco-enable-motion .monaco-editor .nexus-inline-diff-added,
+.monaco-enable-motion .monaco-editor .nexus-inline-diff-added-margin,
+.monaco-enable-motion .monaco-editor .nexus-inline-diff-bar {
+	animation: nexus-diff-appear 140ms ease-out;
+}
+
+.monaco-enable-motion .monaco-editor .nexus-inline-diff-accepted {
+	animation: nexus-diff-accepted 180ms ease-out;
+}
+
+.monaco-enable-motion .chat-attached-context-attachment.nexus-pill-enter,
+.monaco-enable-motion .monaco-list-row.nexus-pill-enter {
+	animation: nexus-pill-enter 140ms ease-out;
+}
+
+.nexus-pill-exit-ghost {
+	position: fixed;
+	z-index: 1000;
+	pointer-events: none;
+	margin: 0;
+}
+
+.monaco-enable-motion .nexus-pill-exit-ghost {
+	animation: nexus-pill-exit 140ms ease-out forwards;
+}
+
+.monaco-enable-motion .chat-editor-overlay-widget.nexus-surface-enter,
+.monaco-enable-motion .chat-editing-original-zone.nexus-diff-enter,
+.monaco-enable-motion .chat-editing-session-container.nexus-surface-enter {
+	animation: nexus-surface-enter 160ms ease-out;
+}
+
+.monaco-enable-motion .chat-editing-original-zone.nexus-diff-enter {
+	animation-name: nexus-diff-appear;
+}
