@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/nexusInlineDiff.css';
+import './media/nexusMotion.css';
 import { $ } from '../../../../base/browser/dom.js';
 import { Button } from '../../../../base/browser/ui/button/button.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
@@ -18,8 +19,9 @@ import { ITextModel, TrackedRangeStickiness } from '../../../../editor/common/mo
 import { ModelDecorationOptions } from '../../../../editor/common/model/textModel.js';
 import { IModelService } from '../../../../editor/common/services/model.js';
 import { localize } from '../../../../nls.js';
+import { IAccessibilityService } from '../../../../platform/accessibility/common/accessibility.js';
 import { defaultButtonStyles } from '../../../../platform/theme/browser/defaultStyles.js';
-import { IInlineDiffPlan, inlineDiffEdit } from '../common/nexusInlineDiffPlan.js';
+import { IInlineDiffPlan, inlineDiffEdit, splitInlineDiffLines } from '../common/nexusInlineDiffPlan.js';
 import { INexusInlineZoneOptions, NexusInlineZone } from './nexusInlineZone.js';
 
 /**
@@ -51,6 +53,16 @@ const removedLineDecoration = ModelDecorationOptions.register({
 	stickiness: TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
 });
 
+const acceptedLineDecoration = ModelDecorationOptions.register({
+	description: 'nexus-inline-diff-accepted',
+	className: 'nexus-inline-diff-accepted',
+	isWholeLine: true,
+	stickiness: TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+});
+
+/** How long the accepted-line flash stays on the file. Matches nexusMotion.css. */
+export const NEXUS_INLINE_DIFF_ACCEPT_FLASH_MS = 180;
+
 /**
  * Shows a suggested replacement for some lines of the editor's file as a
  * diff: the lines it removes are marked red in place, the lines it adds are
@@ -78,6 +90,7 @@ export class NexusInlineDiff extends Disposable {
 		readonly plan: IInlineDiffPlan,
 		@IModelService private readonly modelService: IModelService,
 		@ILanguageService private readonly languageService: ILanguageService,
+		@IAccessibilityService private readonly accessibilityService: IAccessibilityService,
 	) {
 		super();
 		const model = editor.getModel();
@@ -141,6 +154,7 @@ export class NexusInlineDiff extends Disposable {
 			text: edit.text,
 		}]);
 		this.editor.pushUndoStop();
+		this.flashAccepted(tracked.startLineNumber);
 		this.finish('accepted');
 	}
 
@@ -164,6 +178,42 @@ export class NexusInlineDiff extends Disposable {
 	private finish(outcome: NexusInlineDiffOutcome): void {
 		this._onDidResolve.fire(outcome);
 		this.dispose();
+	}
+
+	/**
+	 * Brief green flash on the lines Accept just wrote, so the change is
+	 * confirmed without delaying the edit. Skipped when motion is reduced.
+	 */
+	private flashAccepted(startLineNumber: number): void {
+		if (this.accessibilityService.isMotionReduced()) {
+			return;
+		}
+		const model = this.editor.getModel();
+		if (!model || this.editor.getModel() !== this.model) {
+			return;
+		}
+		const added = splitInlineDiffLines(this.replacement);
+		let start = startLineNumber;
+		let end = startLineNumber;
+		if (added.length > 0) {
+			end = Math.min(startLineNumber + added.length - 1, model.getLineCount());
+		} else if (startLineNumber > model.getLineCount()) {
+			start = Math.max(1, model.getLineCount());
+			end = start;
+		}
+		if (model.getLineCount() === 0) {
+			return;
+		}
+		const decorations = this.editor.createDecorationsCollection([{
+			range: new Range(start, 1, end, model.getLineMaxColumn(end)),
+			options: acceptedLineDecoration,
+		}]);
+		const editor = this.editor;
+		setTimeout(() => {
+			if (editor.hasModel() && editor.getModel() === model) {
+				decorations.clear();
+			}
+		}, NEXUS_INLINE_DIFF_ACCEPT_FLASH_MS);
 	}
 
 	private renderZone(): void {

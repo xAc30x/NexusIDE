@@ -81,6 +81,7 @@ Living checklist of Cursor product surface versus NexusIDE. Status is from `main
 | Hide Copilot setup prompts | Done | Narrow settings + Claude skips Agents sign-in dialog (ADR 0003) |
 | Stage 4 branding (Agent/IDE switch copy) | Partial | Permission picker uses agent-neutral copy; full Cursor chrome TBD |
 | Cursor-like dark chrome | Done | Nexus Dark + secondary side bar; compact activity bar + icon-only secondary title; layout control hidden; compact editor tab height + compact workbench density |
+| Diff and pill motion | In review | Short fades when Ctrl+K diffs appear or are accepted, when Agent review surfaces appear, and when composer context pills are added or removed; skipped when reduced motion is on |
 | Packaged public download | Partial | Pass 0 gate exists; packaging in progress |
 
 ## Verification gates

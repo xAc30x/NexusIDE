@@ -9,6 +9,10 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/tes
 import { ITestCodeEditor, withTestCodeEditor } from '../../../../../editor/test/browser/testCodeEditor.js';
 import { Range } from '../../../../../editor/common/core/range.js';
 import { EditorOption } from '../../../../../editor/common/config/editorOptions.js';
+import { IAccessibilityService } from '../../../../../platform/accessibility/common/accessibility.js';
+import { TestAccessibilityService } from '../../../../../platform/accessibility/test/common/testAccessibilityService.js';
+import { SyncDescriptor } from '../../../../../platform/instantiation/common/descriptors.js';
+import { ServiceCollection } from '../../../../../platform/instantiation/common/serviceCollection.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { NexusInlineDiff, NexusInlineDiffOutcome } from '../../browser/nexusInlineDiff.js';
 import { planInlineDiff } from '../../common/nexusInlineDiffPlan.js';
@@ -40,6 +44,12 @@ suite('NexusInlineDiff', () => {
 	function removedLines(editor: ITestCodeEditor): number[] {
 		return editor.getModel()!.getAllDecorations()
 			.filter(d => d.options.className === 'nexus-inline-diff-removed')
+			.map(d => d.range.startLineNumber);
+	}
+
+	function acceptedLines(editor: ITestCodeEditor): number[] {
+		return editor.getModel()!.getAllDecorations()
+			.filter(d => d.options.className === 'nexus-inline-diff-accepted')
 			.map(d => d.range.startLineNumber);
 	}
 
@@ -107,6 +117,28 @@ suite('NexusInlineDiff', () => {
 			diff.accept();
 			assert.deepStrictEqual(outcomes, ['discarded']);
 			assert.strictEqual(editor.getModel()!.getLineContent(2), FILE[1]);
+			disposables.dispose();
+		});
+	});
+
+	test('Accept flashes the written lines unless motion is reduced', () => {
+		class MotionOnAccessibilityService extends TestAccessibilityService {
+			override isMotionReduced(): boolean { return false; }
+		}
+
+		withTestCodeEditor(FILE, {}, (editor, _viewModel, instantiationService) => {
+			const disposables = store.add(new DisposableStore());
+			const { diff } = start(editor, instantiationService, disposables, REPLACEMENT);
+			diff.accept();
+			assert.deepStrictEqual(acceptedLines(editor), [], 'reduced motion skips the flash');
+			disposables.dispose();
+		});
+
+		withTestCodeEditor(FILE, { serviceCollection: new ServiceCollection([IAccessibilityService, new SyncDescriptor(MotionOnAccessibilityService)]) }, (editor, _viewModel, instantiationService) => {
+			const disposables = store.add(new DisposableStore());
+			const { diff } = start(editor, instantiationService, disposables, REPLACEMENT);
+			diff.accept();
+			assert.deepStrictEqual(acceptedLines(editor), [2]);
 			disposables.dispose();
 		});
 	});
